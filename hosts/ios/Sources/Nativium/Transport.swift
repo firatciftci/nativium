@@ -48,6 +48,7 @@ final class Transport: NSObject, URLSessionDataDelegate {
   private var files: Set<UInt32> = []
   private var requests: Dictionary<Int, UInt32> = [:]
   private var tasks: Dictionary<UInt32, URLSessionDataTask> = [:]
+  private var leaving: Set<UInt32>?
 
   func start(
     _ id: UInt32, method: String, url: String, headers: Array<Array<String>>, body: Data?, credentials: Bool
@@ -276,9 +277,16 @@ final class Transport: NSObject, URLSessionDataDelegate {
     task.cancel()
   }
 
+  func leave() {
+    if leaving == nil { leaving = Set(tasks.keys) }
+  }
+
   func cancelAll() {
     files.removeAll()
-    for id in Array(tasks.keys) { cancel(id) }
+    for id in leaving ?? Set(tasks.keys) { cancel(id) }
+    leaving = nil
+    tasks = [:]
+    requests = [:]
   }
 
   func invalidate() {

@@ -1,5 +1,6 @@
 import path from "node:path";
 import process from "node:process";
+import { setTimeout as delay } from "node:timers/promises";
 import type { Dev } from "./device.ts";
 import {
   isEventually,
@@ -10,7 +11,7 @@ import {
 } from "./device.ts";
 
 type Field = "input" | "area" | "edit";
-type Fault = "stale" | "undo" | "caret";
+type Fault = "stale" | "undo" | "caret" | "page";
 
 type Case = {
   name: string;
@@ -60,6 +61,12 @@ const LONG = "Buy milk, eggs, bread, and coffee beans";
 const REPLACED =
   "letters follow the focus to the field that replaces a removed one";
 const RELOADED = "input keeps every letter after a reload with keys in flight";
+const GONE = "a page shows none of the frames of the page before it";
+const ORDERED = "frames show in the order that JavaScript made them";
+const NESTED =
+  "a frame made while the screen answers the page shows before the screen's own next frame";
+const ANSWERED =
+  "keys whose handler needs the screen are all answered while the page reads cookies";
 const FIELDS: Array<Field> = ["input", "area", "edit"];
 const SPIN = "typing.spin(300);";
 const rewrite = (code: string): string =>
@@ -272,7 +279,12 @@ const PLANTS: Array<[Fault, string]> = [
       ? []
       : [[planted, name]],
   ),
-  ...(platform === "ios" ? [["caret", REPLACED] as [Fault, string]] : []),
+  ...(platform === "ios"
+    ? ([
+        ["caret", REPLACED],
+        ["page", GONE],
+      ] satisfies Array<[Fault, string]>)
+    : []),
 ];
 const only = isControl ? PLANTS.map(([, name]) => name) : process.argv.slice(2);
 const results: Array<[string, boolean]> = [];
@@ -430,6 +442,13 @@ async function prepare(): Promise<void> {
   );
   if (!hasCopied)
     throw new Error("the page could not write the clipboard after a tap");
+  if (!(isControl && platform === "ios")) {
+    return;
+  }
+
+  await hasBegun("input");
+  await evaluate('__nativium.keys(["insert:a", "insert:b"], 12)');
+  await settled();
 }
 
 async function runReplaced(): Promise<void> {
@@ -460,11 +479,7 @@ async function runReplaced(): Promise<void> {
   );
 }
 
-async function runReloaded(): Promise<void> {
-  await hasBegun("input");
-  await evaluate(
-    `(() => { __nativium.keys(${JSON.stringify(typed(LETTERS))}, 12); location.reload(); })()`,
-  );
+async function reloaded(): Promise<void> {
   const isBack = await isEventually(
     async () =>
       (await evaluate(
@@ -473,6 +488,14 @@ async function runReloaded(): Promise<void> {
     60_000,
   );
   if (!isBack) throw new Error("the page did not come back from its reload");
+}
+
+async function runReloaded(): Promise<void> {
+  await hasBegun("input");
+  await evaluate(
+    `(() => { __nativium.keys(${JSON.stringify(typed(LETTERS))}, 12); location.reload(); })()`,
+  );
+  await reloaded();
   await evaluate(SETUP);
   await run({
     name: RELOADED,
@@ -482,6 +505,128 @@ async function runReloaded(): Promise<void> {
   });
 }
 
+const strays = async (): Promise<number> =>
+  Number(
+    await evaluate("__nativium.stats().nodes - __nativium.layout().length / 5"),
+  );
+
+const strayed = (before: number, after: number): string =>
+  `: the screen has ${after} elements that aren't laid out in the page, and had ${before} before`;
+
+const refused = async (): Promise<number> =>
+  Number(await evaluate("__nativium.stats().refused"));
+
+async function runGone(): Promise<void> {
+  await evaluate("location.reload()");
+  await reloaded();
+  const before = await strays();
+  const refusedBefore = await refused();
+  await evaluate(SETUP);
+  await evaluate(
+    `(() => {
+      __nativium.keys([], 0, ${JSON.stringify(isControl ? "page" : "")});
+      const rows = Array.from({ length: 500 }, () => {
+        const row = document.createElement("div");
+        row.style.cssText = "position: fixed; top: 0; width: 60px; height: 2px; background: red";
+        return row;
+      });
+      document.body.append(...rows);
+      let turn = 0;
+      const churn = () => {
+        turn += 1;
+        for (const row of rows) row.style.opacity = turn % 2 ? "0.9" : "";
+        typing.spin(50);
+        setTimeout(churn);
+      };
+      setTimeout(churn);
+      location.reload();
+    })()`,
+  );
+  await reloaded();
+  const after = await strays();
+  const hasRefused = (await refused()) > refusedBefore;
+  check(
+    GONE,
+    before === after && hasRefused,
+    `${strayed(before, after)}; ${hasRefused ? "it" : "it never"} refused a frame`,
+    ["page", !hasRefused],
+  );
+  await evaluate("__nativium.keys([], 0)");
+  await evaluate(SETUP);
+}
+
+async function runOrdered(): Promise<void> {
+  await evaluate("typing.make()");
+  const before = await strays();
+  await evaluate(
+    `(() => {
+      __nativium.keys(["hold:0", "hold:400"], 300);
+      setTimeout(() => {
+        const row = document.createElement("div");
+        row.style.cssText = "width: 60px; height: 20px; background: red";
+        typing.host.append(row);
+        setTimeout(() => {
+          row.remove();
+          typing.host.offsetHeight;
+          document.cookie;
+        });
+      }, 500);
+    })()`,
+  );
+  await evaluate("new Promise((resolve) => setTimeout(resolve, 1500))");
+  const between = await strays();
+  check(ORDERED, before === between, strayed(before, between));
+  await evaluate(
+    `(() => {
+      const box = document.createElement("div");
+      box.style.cssText = "width: 60px; height: 20px; overflow: scroll";
+      box.innerHTML = "<div style='height: 900px'></div>";
+      typing.host.append(box);
+      for (let turn = 0; turn < 300; turn += 1)
+        __nativium.bounce(0, () => {
+          box.style.opacity = turn % 2 ? "0.9" : "";
+          box.scrollTop = turn;
+          return 0;
+        });
+      box.remove();
+    })()`,
+  );
+  await evaluate("new Promise((resolve) => setTimeout(resolve, 200))");
+  const after = await strays();
+  check(NESTED, between === after, strayed(between, after));
+}
+
+async function runAnswered(): Promise<void> {
+  if (!(await hasBegun("input"))) {
+    check(ANSWERED, false, ": the field never took the focus");
+    return;
+  }
+  await evaluate(
+    `(() => {
+      typing.answered = 0;
+      typing.field.addEventListener("keydown", () => {
+        __nativium.layout();
+        typing.answered += 1;
+      });
+      const churn = () => {
+        const end = performance.now() + 50;
+        while (performance.now() < end) document.cookie;
+        if (typing.answered < 100) setTimeout(churn);
+      };
+      setTimeout(churn);
+      __nativium.keys(Array(100).fill("hardware:a"), 10);
+    })()`,
+  );
+  const isAnswered = await Promise.race([
+    isEventually(
+      async () => (await evaluate("typing.answered")) === 100,
+      20_000,
+    ),
+    delay(30_000, false),
+  ]);
+  check(ANSWERED, isAnswered, ": the app stopped answering");
+}
+
 const RUNS: Array<[string, () => Promise<void>]> = [
   ...CASES.map((test): [string, () => Promise<void>] => [
     test.name,
@@ -489,6 +634,13 @@ const RUNS: Array<[string, () => Promise<void>]> = [
   ]),
   [REPLACED, runReplaced],
   [RELOADED, runReloaded],
+  ...(platform === "ios"
+    ? ([
+        [ORDERED, runOrdered],
+        [GONE, runGone],
+        [ANSWERED, runAnswered],
+      ] satisfies Array<[string, () => Promise<void>]>)
+    : []),
 ];
 
 try {

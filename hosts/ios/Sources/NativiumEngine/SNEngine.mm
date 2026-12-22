@@ -34,6 +34,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -78,7 +79,7 @@ NSString *string(jsi::Runtime &rt, const jsi::Value &value) {
 }
 
 jsi::String jsString(jsi::Runtime &rt, NSString *text) {
-  const char *utf8 = text.UTF8String;
+  const char *utf8 = text.UTF8String ?: "";
   return jsi::String::createFromUtf8(rt, reinterpret_cast<const uint8_t *>(utf8), strlen(utf8));
 }
 
@@ -308,6 +309,9 @@ namespace {
 
 struct Call {
   std::function<void()> body;
+  bool parks = false;
+  bool resumesClaim = false;
+  uint64_t order = 0;
   bool done = false;
 };
 
@@ -316,7 +320,12 @@ struct Bridge {
   std::condition_variable changed;
   std::deque<std::shared_ptr<Call>> toJs;
   std::deque<std::shared_ptr<Call>> toUi;
-  int parked = 0;
+  std::shared_ptr<Call> waits;
+  bool isParked() const { return waits != nullptr && !waits->done; }
+  bool isClaimed = false;
+  uint64_t order = 0;
+  uint64_t heldUpTo = 0;
+  std::vector<std::shared_ptr<Call>> held;
   std::atomic<uint64_t> uiWaits{0};
 };
 
@@ -383,19 +392,30 @@ void postJs(dispatch_block_t block, double milliseconds) {
   CFRelease(timer);
 }
 
-void serve(Bridge &bridge, std::deque<std::shared_ptr<Call>> &inbox, std::unique_lock<std::mutex> &guard, bool isJs) {
-  while (!inbox.empty()) {
+void finish(Bridge &bridge, const std::shared_ptr<Call> &call) {
+  if (call->parks && call->order <= bridge.heldUpTo) {
+    bridge.held.push_back(call);
+    return;
+  }
+  if (call->resumesClaim) bridge.isClaimed = true;
+  call->done = true;
+  bridge.changed.notify_all();
+}
+
+bool serve(Bridge &bridge, std::deque<std::shared_ptr<Call>> &inbox, std::unique_lock<std::mutex> &guard, bool isJs) {
+  bool hasServed = false;
+  while (!inbox.empty() && !(isJs && bridge.isClaimed)) {
     auto next = inbox.front();
     inbox.pop_front();
-    int parked = bridge.parked;
-    if (isJs) bridge.parked = 0;
+    auto waits = isJs ? std::exchange(bridge.waits, nullptr) : nullptr;
     guard.unlock();
     next->body();
     guard.lock();
-    if (isJs) bridge.parked = parked;
-    next->done = true;
-    bridge.changed.notify_all();
+    if (isJs) bridge.waits = waits;
+    finish(bridge, next);
+    hasServed = true;
   }
+  return hasServed;
 }
 
 void serve(bool ui) {
@@ -407,7 +427,7 @@ void serve(bool ui) {
 bool isParked() {
   Bridge &shared = bridge();
   std::lock_guard<std::mutex> guard(shared.lock);
-  return shared.parked > 0;
+  return shared.isParked();
 }
 
 void signalUi() {
@@ -435,25 +455,45 @@ void enqueue(bool toUi, std::function<void()> body) {
 
 void rendezvous(bool toUi, bool serves, std::function<void()> body) {
   Bridge &shared = bridge();
-  auto call = std::make_shared<Call>(Call{std::move(body)});
-  {
-    std::lock_guard<std::mutex> guard(shared.lock);
-    (toUi ? shared.toUi : shared.toJs).push_back(call);
-    if (toUi && serves) shared.parked++;
-    shared.changed.notify_all();
+  auto call = std::make_shared<Call>(Call{std::move(body), toUi && serves});
+  std::unique_lock<std::mutex> guard(shared.lock);
+  if (call->parks) {
+    call->order = ++shared.order;
+    shared.waits = call;
   }
+  if (!toUi && serves) call->resumesClaim = std::exchange(shared.isClaimed, false);
+  (toUi ? shared.toUi : shared.toJs).push_back(call);
+  shared.changed.notify_all();
+  guard.unlock();
   if (toUi) signalUi();
   else signalJs();
-  std::unique_lock<std::mutex> guard(shared.lock);
+  guard.lock();
   auto &inbox = toUi ? shared.toJs : shared.toUi;
-  while (!call->done) {
-    if (serves && !inbox.empty()) {
-      serve(shared, inbox, guard, toUi);
-      continue;
-    }
-    shared.changed.wait(guard);
+  while (!call->done)
+    if (!serves || !serve(shared, inbox, guard, toUi)) shared.changed.wait(guard);
+  if (call->parks) shared.waits = nullptr;
+  NSCAssert(!toUi || !shared.isClaimed, @"JavaScript went on while the UI thread used the core");
+}
+
+template <typename Body>
+bool claimCore(bool waits, Body &&body) {
+  if (![NSThread isMainThread]) return false;
+  Bridge &shared = bridge();
+  std::unique_lock<std::mutex> guard(shared.lock);
+  while (!shared.isParked()) {
+    if (!waits) return false;
+    if (!serve(shared, shared.toUi, guard, false)) shared.changed.wait(guard);
   }
-  if (toUi && serves) shared.parked--;
+  bool wasClaimed = std::exchange(shared.isClaimed, true);
+  uint64_t heldUpTo = std::exchange(shared.heldUpTo, shared.order);
+  guard.unlock();
+  body();
+  guard.lock();
+  shared.isClaimed = wasClaimed;
+  shared.heldUpTo = heldUpTo;
+  for (const auto &call : std::exchange(shared.held, {})) finish(shared, call);
+  shared.changed.notify_all();
+  return true;
 }
 
 bool isMeasuring = false;
@@ -464,6 +504,7 @@ void onUi(bool serves, std::function<void()> body) {
     return;
   }
   if (serves) {
+    NSCAssert(onJavaScriptThread(), @"only JavaScript's thread waits for the UI thread this way");
     rendezvous(true, true, std::move(body));
     return;
   }
@@ -489,18 +530,44 @@ bool withJs(std::function<void()> body) {
   return true;
 }
 
+std::atomic<uint64_t> refusedFrames{0};
+#if DEBUG
+std::atomic<bool> skipsPageCheck{false};
+#else
+constexpr bool skipsPageCheck = false;
+#endif
+
+bool outlivesPage(SEL selector) {
+  std::string_view name = sel_getName(selector);
+  for (std::string_view kept : {"engineStorage", "engineCookie", "engineSetCookie", "engineSend:"})
+    if (name.starts_with(kept)) return true;
+  return false;
 }
 
+}
+
+@interface SNEngine ()
+@property(nonatomic, readonly) BOOL isOpen;
+- (void)tick:(CADisplayLink *)link;
+- (void)drainPorts;
+- (void)drainUnits;
+- (void)resumeAfterDialog;
+- (void)post:(dispatch_block_t)block;
+- (void)post:(dispatch_block_t)block after:(double)milliseconds;
+@end
+
 @interface SNMainDelegate : NSProxy
-- (instancetype)initWithTarget:(id<SNEngineDelegate>)target;
+- (instancetype)initWithTarget:(id<SNEngineDelegate>)target page:(SNEngine *)page;
 @end
 
 @implementation SNMainDelegate {
   __weak id<SNEngineDelegate> _target;
+  __weak SNEngine *_page;
 }
 
-- (instancetype)initWithTarget:(id<SNEngineDelegate>)target {
+- (instancetype)initWithTarget:(id<SNEngineDelegate>)target page:(SNEngine *)page {
   _target = target;
+  _page = page;
   return self;
 }
 
@@ -518,15 +585,11 @@ bool withJs(std::function<void()> body) {
     [invocation invokeWithTarget:_target];
     return;
   }
-  if (invocation.selector == @selector(engineApply:) && ![NSThread isMainThread]) {
-    __weak id<SNEngineDelegate> target = _target;
-    enqueue(true, [invocation, target] { [invocation invokeWithTarget:target]; });
-    return;
-  }
   bool isObject = invocation.methodSignature.methodReturnType[0] == '@';
+  bool isKept = outlivesPage(invocation.selector) || (invocation.selector == @selector(engineOpenURL:) && _page.isOpen);
   id kept = nil;
   onUi(true, [&] {
-    [invocation invokeWithTarget:_target];
+    [invocation invokeWithTarget:isKept || _page.isOpen ? _target : nil];
     if (!isObject) return;
     __unsafe_unretained id result = nil;
     [invocation getReturnValue:&result];
@@ -542,15 +605,6 @@ constexpr uint32_t TickChanged = 4;
 
 @interface SNFrameTarget : NSObject
 @property(nonatomic, weak) SNEngine *engine;
-@end
-
-@interface SNEngine ()
-- (void)tick:(CADisplayLink *)link;
-- (void)drainPorts;
-- (void)drainUnits;
-- (void)resumeAfterDialog;
-- (void)post:(dispatch_block_t)block;
-- (void)post:(dispatch_block_t)block after:(double)milliseconds;
 @end
 
 static void wakePorts(void *context) {
@@ -610,7 +664,10 @@ static void wakePorts(void *context) {
   std::atomic<bool> _framePending;
   std::atomic<bool> _woken;
   bool _ticking;
-  bool _isClosed;
+  std::atomic<bool> _isClosed;
+  bool _leaves;
+  uint64_t _committed;
+  uint64_t _applied;
   int _depth;
   int _taskDepth;
   bool _batching;
@@ -642,7 +699,7 @@ static bool measureView(void *context, uint32_t node, float knownWidth, float kn
   SNEngine *engine = (__bridge SNEngine *)context;
   CGSize size = CGSizeMake(-1, -1);
   onUi(false, [&] {
-    id<SNEngineDelegate> owner = engine->_owner;
+    id<SNEngineDelegate> owner = engine.isOpen ? engine->_owner : nil;
     if (owner != nil)
       size = [owner engineMeasure:node
                           width:knownWidth >= 0 ? knownWidth : availableWidth
@@ -684,6 +741,30 @@ static bool attempt(jsi::Runtime &rt, Body &&body, bool &ok) {
   }
 }
 
+static void deliver(SNEngine *engine, SnCommit *commit) {
+  uint64_t order = ++engine->_committed;
+  auto apply = [engine, commit, order] {
+    id<SNEngineDelegate> owner = engine.isOpen || skipsPageCheck ? engine->_owner : nil;
+    if (owner == nil) {
+      refusedFrames++;
+      sn_commit_free(commit);
+      return;
+    }
+    if (order <= engine->_applied) {
+      report(OS_LOG_TYPE_ERROR, "a frame arrived after a newer one");
+      NSCAssert(NO, @"a frame arrived after a newer one");
+    }
+    engine->_applied = order;
+    [owner engineApply:commit from:engine];
+  };
+  if ([NSThread isMainThread]) {
+    serve(true);
+    apply();
+  } else {
+    enqueue(true, apply);
+  }
+}
+
 static void settle(SNEngine *engine) {
   if (engine->_settling) return;
   engine->_settling = true;
@@ -691,7 +772,7 @@ static void settle(SNEngine *engine) {
     engine->_applyPending = false;
     SNProduce produce = engine->_produce;
     SnCommit *commit = produce == nil || engine->_core == nullptr ? nullptr : produce(engine->_core);
-    if (commit != nullptr) [engine->_delegate engineApply:commit];
+    if (commit != nullptr) deliver(engine, commit);
   }
   engine->_settling = false;
   if (engine->_core != nullptr && sn_core_animating(engine->_core)) [engine wake];
@@ -737,12 +818,17 @@ static bool enter(SNEngine *engine, Body &&body) {
     sn_core_task(engine->_core, start, CACurrentMediaTime() * 1000, !engine->_frames.empty());
     if (sn_core_animating(engine->_core)) [engine wake];
   }
+  if (std::exchange(engine->_leaves, false)) [engine->_delegate engineLeave];
   return ok;
 }
 
 static void applied(SNEngine *engine) {
   if (engine->_core == nullptr) return;
   engine->_applyPending = true;
+  if ([NSThread isMainThread]) {
+    [engine wake];
+    return;
+  }
   if (engine->_depth == 0 && engine->_taskDepth == 0 && !engine->_batching) settle(engine);
   if (sn_core_animating(engine->_core)) [engine wake];
 }
@@ -994,7 +1080,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   if ((self = [super init])) {
     _core = core;
     _owner = delegate;
-    _delegate = (id<SNEngineDelegate>)[[SNMainDelegate alloc] initWithTarget:delegate];
+    _delegate = (id<SNEngineDelegate>)[[SNMainDelegate alloc] initWithTarget:delegate page:self];
     sn_core_set_view_measure(core, (__bridge void *)self, measureView);
     SNInstallImageCodec();
     _portsWake = new PortsWake{self};
@@ -1024,6 +1110,10 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
 + (NSThread *)javaScriptThread {
   javaScriptLoop();
   return javaScriptThreadObject;
+}
+
+- (BOOL)isOpen {
+  return !_isClosed;
 }
 
 - (void)close {
@@ -1184,6 +1274,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     values[@"accessible"] = @(stats.accessible);
     values[@"sent"] = @(stats.sent);
     values[@"uiWaits"] = @(static_cast<double>(bridge().uiWaits.load()));
+    values[@"refused"] = @(static_cast<double>(refusedFrames.load()));
     return jsi::Value(object(rt, values));
   });
   method(host, "sweep", 4, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
@@ -1315,6 +1406,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     NSString *name = string(rt, args[0]);
     double base = [engine->_delegate engineNativeModule:name hash:string(rt, args[1])];
     if (base < 0) nativium::detail::moduleError(rt, name.UTF8String, base);
+    if (base == 0 && !engine.isOpen) throw jsi::JSError(rt, "the page is closed");
     return jsi::Value(base);
   });
   for (const char *name : {"nativeObserve", "nativeObserveDirect"})
@@ -1354,7 +1446,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     return jsi::Value::undefined();
   });
   method(host, "reload", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
-    [engine->_delegate engineReload:count >= 1 && args[0].isString() ? string(rt, args[0]) : nil];
+    if ([engine->_delegate engineReload:count >= 1 && args[0].isString() ? string(rt, args[0]) : nil]) engine->_leaves = true;
     return jsi::Value::undefined();
   });
   method(host, "prerender", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
@@ -1454,14 +1546,18 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     NSMutableArray<NSString *> *steps = [NSMutableArray array];
     jsi::Array listed = args[0].asObject(rt).asArray(rt);
     for (size_t index = 0; index < listed.size(rt); index++) [steps addObject:string(rt, listed.getValueAtIndex(rt, index))];
-    [engine->_delegate engineKeys:steps gap:args[1].asNumber() planted:count >= 3 && args[2].isString() ? string(rt, args[2]) : @""];
+    NSString *planted = count >= 3 && args[2].isString() ? string(rt, args[2]) : @"";
+#if DEBUG
+    skipsPageCheck = [planted isEqualToString:@"page"];
+#endif
+    [engine->_delegate engineKeys:steps gap:args[1].asNumber() planted:planted];
     return jsi::Value::undefined();
   });
   method(host, "field", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
     NSString *field = [engine->_delegate engineField];
     return field == nil ? jsi::Value::null() : jsi::Value(jsString(rt, field));
   });
-  method(host, "bounce", 2, [](SNEngine *, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+  method(host, "bounce", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     double depth = args[0].asNumber();
     jsi::Function next = args[1].asObject(rt).asFunction(rt);
     jsi::Value out;
@@ -1474,6 +1570,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
           failure = std::current_exception();
         }
       });
+      [engine render];
     });
     if (failure) std::rethrow_exception(failure);
     return out;
@@ -1485,6 +1582,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     jsi::Object store(rt);
     method(store, "load", 0, [scope](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
       id items = [engine->_delegate engineStorageLoad:scope];
+      if (items == nil) throw jsi::JSError(rt, "the page's storage is closed");
       if ([items isKindOfClass:NSError.class]) throw jsi::JSError(rt, [items localizedDescription].UTF8String);
       return jsi::Value(jsString(rt, items));
     });
@@ -2090,18 +2188,13 @@ static jsi::Object fieldObject(jsi::Runtime &rt, SNFieldText *field) {
   [self wake];
 }
 
-static bool isInline() {
-  return [NSThread isMainThread] && isParked();
-}
-
 - (void)render {
   void (^body)(void) = ^{
     if (_core == nullptr) return;
     _applyPending = true;
     settle(self);
   };
-  if (isInline()) body();
-  else [self toJs:body];
+  if (!claimCore(false, body)) [self toJs:body];
 }
 
 - (void)later:(void (^)(struct SnCore *))block {
@@ -2110,8 +2203,7 @@ static bool isInline() {
     block(_core);
     if (sn_core_animating(_core)) [self wake];
   };
-  if (isInline()) body();
-  else [self toJs:body];
+  if (!claimCore(false, body)) [self toJs:body];
 }
 
 - (void)now:(void (^)(struct SnCore *))block {
@@ -2120,8 +2212,13 @@ static bool isInline() {
     takeScrolls(self);
     block(_core);
   };
-  if (isInline()) body();
-  else withJs(body);
+  if (!claimCore(false, body)) withJs(body);
+}
+
+- (void)borrow:(void (NS_NOESCAPE ^)(struct SnCore *))block {
+  claimCore(true, [&] {
+    if (_core != nullptr) block(_core);
+  });
 }
 
 - (void)scrolled:(uint32_t)target x:(double)x y:(double)y {

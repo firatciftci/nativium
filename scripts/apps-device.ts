@@ -470,6 +470,32 @@ function leavesDuring(kind: Dialog, expected: string): Step {
   return { name: `answer ${kind}() after a navigation`, check: hasLeft };
 }
 
+async function hasLeftTwice(target: Target): Promise<boolean> {
+  let beacons = 0;
+  const server = createServer((request, response) => {
+    if (request.url === "/beacon") beacons += 1;
+    response.statusCode = 204;
+    response.end();
+  });
+  const port = await listen(server, "127.0.0.1");
+  try {
+    await target.read(
+      `globalThis.hasAsked = true; setTimeout(() => { location.href = "/?to=first"; navigator.sendBeacon("http://127.0.0.1:${port}/beacon", "left"); location.href = "/?to=last"; }), 1`,
+    );
+    const hasFollowed = await isShowing(
+      target,
+      '(globalThis.hasAsked === true ? "same page" : "next page") + ", " + location.search',
+      "next page, ?to=last",
+    );
+    await delay(2000);
+    if (beacons !== 1) say(`  wanted 1 beacon, got ${beacons}`);
+    return hasFollowed && beacons === 1;
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+}
+
 function deviceShell(...args: Array<string>): string {
   return run(adb, ["-s", serial ?? "", "shell", ...args]);
 }
@@ -1220,6 +1246,17 @@ const APPS: Record<string, App> = {
   ]),
   lab: {
     ...ladder("lab", "Lab", [
+      ...(platform === "ios"
+        ? [
+            leavesDuring("alert", "undefined"),
+            leavesDuring("confirm", "true"),
+            leavesDuring("prompt", "typed"),
+            {
+              name: "a task that navigates twice sends its beacon and ends at the second page",
+              check: hasLeftTwice,
+            },
+          ]
+        : []),
       acts(
         ["tap", ".dialog-trigger"],
         'document.querySelector("#edit-profile").open === true',

@@ -54,12 +54,13 @@ FOUNDATION_EXPORT void SNSetWorkerNatives(SNWorkerNatives natives);
 FOUNDATION_EXPORT void SNSetCanvasWindow(uint32_t canvas, void *_Nullable window);
 FOUNDATION_EXPORT void SNWatchHealth(NSString *directory);
 
+@class SNEngine;
 @class SNFieldText;
 
 NS_SWIFT_UI_ACTOR
 @protocol SNEngineDelegate <NSObject>
 
-- (void)engineApply:(struct SnCommit *)commit NS_SWIFT_NAME(engineApply(_:));
+- (void)engineApply:(struct SnCommit *)commit from:(SNEngine *)page NS_SWIFT_NAME(engineApply(_:from:));
 - (CGSize)engineMeasure:(uint32_t)node
                   width:(float)width
                  height:(float)height
@@ -79,7 +80,8 @@ NS_SWIFT_UI_ACTOR
 - (double)engineNativeModule:(NSString *)name hash:(NSString *)hash NS_SWIFT_NAME(engineNativeModule(_:hash:));
 - (void)engineSetEnv:(NSDictionary<NSString *, NSNumber *> *)env;
 - (void)engineSend:(NSString *)text;
-- (void)engineReload:(nullable NSString *)url;
+- (BOOL)engineReload:(nullable NSString *)url;
+- (void)engineLeave;
 - (void)enginePrerender:(NSString *)url;
 - (void)engineCancelPrerender:(NSString *)url;
 - (NSString *)engineCookie:(NSString *)url;
@@ -161,6 +163,7 @@ NS_SWIFT_UI_ACTOR
 - (void)render;
 - (void)later:(void (NS_SWIFT_SENDABLE ^)(struct SnCore *core))block NS_SWIFT_NAME(later(_:));
 - (void)now:(void (NS_SWIFT_SENDABLE ^)(struct SnCore *core))block NS_SWIFT_NAME(now(_:));
+- (void)borrow:(void (NS_NOESCAPE ^)(struct SnCore *core))block NS_SWIFT_NAME(borrow(_:));
 - (void)setNativeCall:(SNNativeCall)call
               observe:(SNNativeObserve)observe
               control:(SNNativeControl)control

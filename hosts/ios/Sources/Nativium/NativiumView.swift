@@ -1105,7 +1105,10 @@ final class Answer<Value>: @unchecked Sendable {
       x: min(max(0, offset.x), limit.x) - scroller.origin.x, y: min(max(0, offset.y), limit.y) - scroller.origin.y)
   }
 
-  public func engineApply(_ commit: OpaquePointer) {
+  public func engineApply(_ commit: OpaquePointer, from page: SNEngine) {
+    #if DEBUG
+      assert(page === engine || FieldLink.planted == "page", "a frame arrived from a page that's gone")
+    #endif
     apply(commit)
   }
 
@@ -1120,7 +1123,9 @@ final class Answer<Value>: @unchecked Sendable {
   }
 
   public func engineLayout() -> Data {
-    renderer.layout(core)
+    var layout = Data()
+    engine?.borrow { core in layout = renderer.layout(core) }
+    return layout
   }
 
   public func engineRequest(
@@ -1196,7 +1201,7 @@ final class Answer<Value>: @unchecked Sendable {
   }
 
   public func engineLoadFont(_ index: UInt32) {
-    coreSide.syncFonts(core)
+    engine?.borrow { core in coreSide.syncFonts(core) }
     let all = coreSide.text.all
     guard Int(index) < all.count else { return }
     fonts.load(all[Int(index)])
@@ -1345,7 +1350,7 @@ final class Answer<Value>: @unchecked Sendable {
     let paper = printPaper()
     var margins = Array(repeating: Float(96 / 2.54), count: 4)
     printTitle = title
-    sn_core_begin_print(core, Float(paper.width), Float(paper.height), &margins, scope)
+    engine?.borrow { core in sn_core_begin_print(core, Float(paper.width), Float(paper.height), &margins, scope) }
   }
 
   public func engineLoadLazyImages() {
@@ -1353,10 +1358,13 @@ final class Answer<Value>: @unchecked Sendable {
   }
 
   public func engineEndPrint() {
-    let job = printJob()
-    sn_core_end_print(core)
+    var ended: PrintJob?
+    engine?.borrow { core in
+      ended = printJob(core)
+      sn_core_end_print(core)
+    }
     scheduleRender()
-    guard let job else { return }
+    guard let job = ended else { return }
     let title = printTitle
     Task { @MainActor in
       let deadline = Date().addingTimeInterval(10)
@@ -1422,7 +1430,7 @@ final class Answer<Value>: @unchecked Sendable {
     }
   }
 
-  private func printJob() -> PrintJob? {
+  private func printJob(_ core: OpaquePointer) -> PrintJob? {
     let geometry = sn_core_page_geometry(core)
     let values = UnsafeBufferPointer(start: geometry.ptr, count: geometry.len).map { CGFloat($0) }
     let pages = stride(from: 0, to: values.count - 6, by: 7).map { Array(values[$0 ..< $0 + 7]) }
@@ -1578,7 +1586,7 @@ final class Answer<Value>: @unchecked Sendable {
   }
 
   public func navigate(to url: URL) {
-    engineReload(url.absoluteString)
+    if engineReload(url.absoluteString) { engineLeave() }
   }
 
   private func sameOrigin(_ url: String) -> URL? {
@@ -1588,11 +1596,16 @@ final class Answer<Value>: @unchecked Sendable {
     return next
   }
 
-  public func engineReload(_ url: String?) {
+  public func engineReload(_ url: String?) -> Bool {
     if let url {
-      guard let next = sameOrigin(url) else { return }
+      guard let next = sameOrigin(url) else { return false }
       self.url = next
     }
+    transport.leave()
+    return true
+  }
+
+  public func engineLeave() {
     DispatchQueue.main.async { [weak self] in self?.onReload?() }
   }
 
@@ -1739,8 +1752,14 @@ final class Answer<Value>: @unchecked Sendable {
   }
 
   private func press(_ step: String) {
-    guard let target = typingTarget, let colon = step.firstIndex(of: ":") else { return }
+    guard let colon = step.firstIndex(of: ":") else { return }
     let value = String(step[step.index(after: colon)...])
+    if step[..<colon] == "hold" {
+      Thread.sleep(forTimeInterval: (Double(value) ?? 0) / 1000)
+      render()
+      return
+    }
+    guard let target = typingTarget else { return }
     let insert = { if let control = target as? any TextControl { control.insert(value) } else { target.insertText(value) } }
     switch step[..<colon] {
     case "insert": insert()

@@ -54,10 +54,10 @@
           "bug": "picking a menu item with keepopen closes the nv-menu, in dev and in release",
           "differences": [
             "document.querySelector(\"nv-menu[for=options]\").open: wanted true, got false",
-            "step 12 of 38 failed",
+            "step 16 of 42 failed",
             "lab dev FAILED",
             "document.querySelector(\"nv-menu[for=options]\").open: wanted true, got false",
-            "step 12 of 38 failed",
+            "step 16 of 42 failed",
             "lab release checks FAILED",
             "lab release FAILED"
           ]

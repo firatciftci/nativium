@@ -397,7 +397,7 @@ export const SUITES: Record<string, Suite> = {
     script: "scripts/typing-device.ts",
     minutes: 20,
     guards:
-      "every key typed while JavaScript works reaches the field, the page, and the caret, in order",
+      "every key typed while JavaScript works reaches the field, the page, and the caret, in order, and on iOS frames show in the order they were made and never on a page that replaced theirs",
     platforms: ["ios", "android"],
     reads: {
       areas: [...ENGINE, ...appAreas("apps/lab")],
