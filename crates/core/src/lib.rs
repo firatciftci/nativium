@@ -1911,9 +1911,10 @@ impl Core {
                         return Err(OpError::MissingNode(id));
                     }
                 }
-                let slotted = self.tree.flat_child_above(args[1], args[0]);
+                let target = self.tree.flat_target(args[0]).unwrap_or(args[0]);
+                let slotted = self.tree.slotted_through(args[1], target);
                 if self.tree.is_composed_ancestor(args[1], args[0])
-                    || slotted.is_some_and(|id| self.tree.node(id).slot != Some(args[1]))
+                    || slotted.is_none() && self.tree.is_flat_ancestor(args[1], target)
                     || self.tree.is_shadow_root(args[1])
                     || anchor.is_some_and(|anchor| {
                         anchor == args[1] || self.tree.dom_parent(anchor) != Some(args[0])
@@ -1922,7 +1923,9 @@ impl Core {
                     return Err(OpError::Hierarchy);
                 }
                 if let Some(id) = slotted {
-                    self.flat_changed(args[1]);
+                    if let Some(slot) = self.tree.node(id).slot {
+                        self.flat_changed(slot);
+                    }
                     self.tree.leave_slot(id);
                     self.unlinked.push(id);
                 }
@@ -1957,6 +1960,8 @@ impl Core {
                 let target = self.tree.flat_target(args[0]);
                 if let Some(target) = target {
                     self.layout.invalidate(&self.tree, target);
+                } else {
+                    self.unlinked.extend(&moved);
                 }
                 for &id in &moved {
                     self.invalidate(id, RESTYLE_SUBTREE);
@@ -2348,20 +2353,26 @@ impl Core {
             self.tree.assign(slot, nodes);
         }
         let mut unlinked = std::mem::take(&mut self.unlinked);
-        for id in self.tree.take_reflow() {
+        let mut changed = self.tree.take_reflow();
+        for id in changed.clone() {
             unlinked.extend(self.tree.children(id));
-            let touched = self.tree.reflat(id);
-            for changed in std::iter::once(id).chain(touched) {
-                self.flat_changed(changed);
-            }
+            changed.extend(self.tree.reflat(id));
+        }
+        for id in changed {
+            self.flat_changed(id);
         }
         unlinked.retain(|&id| self.tree.get(id).is_some_and(|node| node.parent.is_none()));
+        let mut lifted = false;
         while let Some(id) = unlinked.pop() {
+            lifted |= self.layout.is_lifted(&self.tree, id);
             if let Some(style) = self.styles.get_mut(id)
                 && style.take().is_some()
             {
                 unlinked.extend(self.tree.children(id));
             }
+        }
+        if lifted {
+            self.layout.invalidate(&self.tree, tree::HTML);
         }
         rejected
     }

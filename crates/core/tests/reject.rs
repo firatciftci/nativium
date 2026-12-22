@@ -141,6 +141,35 @@ fn a_slot_moves_into_the_node_it_holds() {
     );
 }
 
+#[test]
+fn a_tree_that_holds_a_slot_moves_into_the_node_the_slot_shows() {
+    for into_shadow in [false, true] {
+        let mut core = Core::new(Box::new(Ahem));
+        let mut batch = Batch::default();
+        batch.create(2, "div").insert(BODY, 2);
+        batch.op(&[op::ATTACH_SHADOW, 2, 3]);
+        batch.create(4, "div").insert(3, 4);
+        batch.create(5, "slot").insert(4, 5);
+        batch.create(6, "p").insert(2, 6);
+        batch.create(7, "b").insert(6, 7);
+        batch.op(&[op::ATTACH_SHADOW, 6, 8]);
+        batch.op(&[op::ASSIGN_SLOT, 5, op::NONE, op::ASSIGN_SLOT, 5, 6]);
+        batch.send(&mut core).expect("ops apply");
+        assert!(width(&mut core, 6).is_some());
+        let mut batch = Batch::default();
+        batch.insert(if into_shadow { 8 } else { 6 }, 4);
+        batch.op(&[op::ASSIGN_SLOT, 5, op::NONE]);
+        batch.send(&mut core).expect("the move applies");
+        assert_eq!(width(&mut core, 6), None);
+        assert_eq!(width(&mut core, 4), None);
+        let mut batch = Batch::default();
+        batch.insert(BODY, 6);
+        batch.send(&mut core).expect("the move back applies");
+        assert!(width(&mut core, 6).is_some());
+        assert_eq!(width(&mut core, 4).is_some(), into_shadow);
+    }
+}
+
 fn page() -> Batch {
     let mut batch = Batch::default();
     let css = batch.string("p { height: 10px }");

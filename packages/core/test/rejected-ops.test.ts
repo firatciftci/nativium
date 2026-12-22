@@ -412,6 +412,30 @@ describe("a batch with an op the engine rejects", () => {
     await app.destroy();
   });
 
+  it.each([false, true])(
+    "moves a tree that holds a slot into the node the slot shows, with the batch lost: %s",
+    async (isLost) => {
+      const app = launch(build);
+      const reports: Array<string> = [];
+      rejections.report = (message) => {
+        reports.push(message);
+      };
+      app.settle();
+      findAll();
+      const root = element("host").attachShadow({ mode: "open" });
+      root.innerHTML = "<div><slot></slot></div>";
+      app.settle();
+      expect(app.rect(element("light")).width).toBe(50);
+      if (isLost) plantOps(999);
+      element("light").append(root.firstChild!);
+      app.settle();
+      expect(app.rect(element("light")).width).toBe(0);
+      await Promise.resolve();
+      expect(reports).toHaveLength(isLost ? 1 : 0);
+      await app.destroy();
+    },
+  );
+
   it("keeps the page when the rebuild never reaches the engine", async () => {
     const app = launch(build);
     const reports: Array<string> = [];

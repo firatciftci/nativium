@@ -1147,9 +1147,16 @@ impl Tree {
             .any(|id| id == ancestor)
     }
 
-    pub fn flat_child_above(&self, ancestor: NodeId, id: NodeId) -> Option<NodeId> {
-        std::iter::successors(Some(id), |&id| self.node(id).parent)
-            .find(|&id| self.node(id).parent == Some(ancestor))
+    pub fn is_flat_ancestor(&self, ancestor: NodeId, id: NodeId) -> bool {
+        std::iter::successors(Some(id), |&id| self.node(id).parent).any(|id| id == ancestor)
+    }
+
+    pub fn slotted_through(&self, moved: NodeId, id: NodeId) -> Option<NodeId> {
+        std::iter::successors(Some(id), |&id| self.node(id).parent).find(|&id| {
+            self.node(id)
+                .slot
+                .is_some_and(|slot| self.is_composed_ancestor(moved, slot))
+        })
     }
 
     pub fn leave_slot(&mut self, id: NodeId) {

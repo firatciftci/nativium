@@ -970,7 +970,7 @@ impl Layout<'_> {
                     || Control::of(self.tree, node).is_some();
                 match style.display {
                     Display::Contents => {
-                        let nodes: Vec<NodeId> = self.tree.children(node).collect();
+                        let nodes = self.rendered(node);
                         for child in nodes {
                             self.inline_node(builder, child, owner, children);
                         }
@@ -982,7 +982,7 @@ impl Layout<'_> {
                         builder.boxes.push(inline_box);
                         let (open, close) = controls(style);
                         builder.push(ItemKind::Open, node, node, index, u32::from(index), open);
-                        let nodes: Vec<NodeId> = self.tree.children(node).collect();
+                        let nodes = self.rendered(node);
                         self.ruby_columns(builder, node, nodes, index, children);
                         builder.push(ItemKind::Close, node, node, index, u32::from(index), close);
                     }
@@ -993,7 +993,7 @@ impl Layout<'_> {
                         builder.boxes.push(inline_box);
                         let (open, close) = controls(style);
                         builder.push(ItemKind::Open, node, node, index, u32::from(index), open);
-                        let nodes: Vec<NodeId> = self.tree.children(node).collect();
+                        let nodes = self.rendered(node);
                         let mut parts = Vec::new();
                         for child in nodes {
                             if self.is_part(child) {
