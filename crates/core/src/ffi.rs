@@ -3879,8 +3879,9 @@ pub struct SnDelivery {
 
 struct WakeContext(usize);
 
-static DELIVERED: std::sync::Mutex<Option<HashMap<u32, crate::ports::Message>>> =
-    std::sync::Mutex::new(None);
+thread_local! {
+    static DELIVERED: std::cell::RefCell<Option<(u32, crate::ports::Message)>> = const { std::cell::RefCell::new(None) };
+}
 
 /// # Safety
 /// `wake` must stay callable with `context`, from any thread, until `sn_ports_detach`
@@ -3910,11 +3911,9 @@ pub extern "C" fn sn_ports_wake(runtime: u32) {
 #[unsafe(no_mangle)]
 pub extern "C" fn sn_ports_detach(runtime: u32) {
     crate::ports::with(|router| router.detach(runtime));
-    if let Ok(mut delivered) = DELIVERED.lock()
-        && let Some(map) = delivered.as_mut()
-    {
-        map.remove(&runtime);
-    }
+    DELIVERED.with(|slot| {
+        slot.borrow_mut().take_if(|(reader, _)| *reader == runtime);
+    });
 }
 
 /// # Safety
@@ -3977,34 +3976,31 @@ pub extern "C" fn sn_ports_transfer(from: u32, port: u32, to: u32) -> bool {
 }
 
 /// # Safety
-/// `out` must be writable. What it points to stays valid until the next `sn_ports_next` or
-/// `sn_ports_detach` for `runtime`.
+/// `out` must be writable. What it points to stays valid until the next `sn_ports_next`, or the
+/// `sn_ports_detach` of `runtime`, on the same thread. Another thread's detach leaves it alone.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_ports_next(runtime: u32, out: *mut SnDelivery) -> bool {
-    let Some(message) = crate::ports::with(|router| router.next(runtime)) else {
-        return false;
-    };
-    let Ok(mut delivered) = DELIVERED.lock() else {
-        return false;
-    };
-    let map = delivered.get_or_insert_with(HashMap::default);
-    map.insert(runtime, message);
-    let Some(message) = map.get(&runtime) else {
-        return false;
-    };
-    unsafe {
-        *out = SnDelivery {
-            port: message.port,
-            json: SnStr::of(&message.json),
-            data: SnBytes {
-                ptr: message.data.as_ptr(),
-                len: message.data.len(),
-            },
-            ports: message.ports.as_ptr(),
-            count: message.ports.len(),
+    let next = crate::ports::with(|router| router.next(runtime));
+    DELIVERED.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        *slot = next.map(|message| (runtime, message));
+        let Some((_, message)) = slot.as_ref() else {
+            return false;
         };
-    }
-    true
+        unsafe {
+            *out = SnDelivery {
+                port: message.port,
+                json: SnStr::of(&message.json),
+                data: SnBytes {
+                    ptr: message.data.as_ptr(),
+                    len: message.data.len(),
+                },
+                ports: message.ports.as_ptr(),
+                count: message.ports.len(),
+            };
+        }
+        true
+    })
 }
 
 #[repr(C)]
