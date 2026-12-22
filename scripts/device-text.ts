@@ -15,7 +15,6 @@ import {
 import { isScaled } from "./device-plants.ts";
 import { isEventually, LAB_READY, startDev } from "./device.ts";
 import { expectations } from "./expectations.ts";
-import { InfraError } from "./infra.ts";
 import { leased } from "./simctl.ts";
 import { compareStructure, measureStructure } from "./text-structure.ts";
 
@@ -433,14 +432,10 @@ function installedChromium(): string | undefined {
   return /versionName=(\S+)/.exec(listed)?.[1];
 }
 
-function chromiumVersion(): string {
+function chromiumVersion(): string | undefined {
   const installed = installedChromium();
-  if (installed != null) return installed;
   const apk = process.env.SN_CHROMIUM_APK;
-  if (apk == null)
-    throw new InfraError(
-      `${CHROMIUM} isn't installed: set SN_CHROMIUM_APK to a ChromePublic.apk built for this emulator's ABI (${shell("getprop", "ro.product.cpu.abi").trim()}); the Android_Arm64 Chromium snapshots fit arm64-v8a only`,
-    );
+  if (installed != null || apk == null) return installed;
   output(adb, ["-s", serial ?? "", "install", "-r", apk]);
   const version = installedChromium();
   if (version == null)
@@ -500,6 +495,7 @@ async function native(): Promise<Result> {
 
 let expected: Result;
 let fitBrowser = "Chromium";
+let isFitApproximate = platform === "ios";
 let actual: Result;
 
 function vertically(
@@ -546,9 +542,18 @@ try {
       "Chromium on the Mac (an approximation: Safari has no text-fit)";
   } else {
     expected = await chrome(CHROME);
-    fitBrowser = `Chromium ${chromiumVersion()}`;
-    const fitted = await chrome(CHROMIUM);
-    expected.fits = fitted.fits;
+    const version = chromiumVersion();
+    if (version != null) {
+      fitBrowser = `Chromium ${version}`;
+      const fitted = await chrome(CHROMIUM);
+      expected.fits = fitted.fits;
+    } else {
+      const emulated = await oracle(expected.dpr);
+      expected.fits = emulated.fits;
+      isFitApproximate = true;
+      fitBrowser =
+        "Chromium on the host (an approximation: this device has no Chromium that supports text-fit)";
+    }
   }
   actual = await native();
 } finally {
@@ -627,7 +632,7 @@ for (const [at, [style, text]] of FITS.entries()) {
         (style.includes("text-fit") ? 63 : tolerance + 2),
     )
   )
-    (platform === "ios" ? approximate : differences.fits).push(
+    (isFitApproximate ? approximate : differences.fits).push(
       `${style} "${text}": ${fitBrowser} ${browserBox.join(" ")}, native ${nativeBox.join(" ")} (box height, then each line's left, top, width, and height in 1/64 device px)`,
     );
 }
