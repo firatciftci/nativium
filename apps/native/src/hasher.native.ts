@@ -9,6 +9,9 @@ export interface Hasher {
   sum(values: Array<number>): number;
   /** Hashes bytes with 32-bit FNV-1a and returns the hex digest. */
   digest(data: Uint8Array): Promise<string>;
+  /** Raises `offered` with the numbers, and returns what the listener answered, backward. */
+  offer(values: Array<number>): Array<number>;
+  offered: Event<Array<number>, Array<number>>;
   /** Fires once per half of the bytes hashed. */
   progress: Event<{ done: number }>;
 }

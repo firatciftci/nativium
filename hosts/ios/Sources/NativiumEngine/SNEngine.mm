@@ -311,6 +311,8 @@ struct Call {
   std::function<void()> body;
   bool parks = false;
   bool resumesClaim = false;
+  bool runsPage = true;
+  std::shared_ptr<Call> raisedBy;
   uint64_t order = 0;
   bool done = false;
 };
@@ -321,6 +323,7 @@ struct Bridge {
   std::deque<std::shared_ptr<Call>> toJs;
   std::deque<std::shared_ptr<Call>> toUi;
   std::shared_ptr<Call> waits;
+  std::shared_ptr<Call> runs;
   bool isParked() const { return waits != nullptr && !waits->done; }
   bool isClaimed = false;
   uint64_t order = 0;
@@ -402,16 +405,28 @@ void finish(Bridge &bridge, const std::shared_ptr<Call> &call) {
   bridge.changed.notify_all();
 }
 
+std::shared_ptr<Call> take(Bridge &bridge, std::deque<std::shared_ptr<Call>> &inbox, bool isJs) {
+  if (isJs && bridge.isClaimed) return nullptr;
+  auto found = std::find_if(inbox.begin(), inbox.end(), [&](const auto &call) {
+    return !isJs || bridge.waits == nullptr || !call->runsPage || call->raisedBy == bridge.waits;
+  });
+  if (found == inbox.end()) return nullptr;
+  auto call = *found;
+  inbox.erase(found);
+  return call;
+}
+
 bool serve(Bridge &bridge, std::deque<std::shared_ptr<Call>> &inbox, std::unique_lock<std::mutex> &guard, bool isJs) {
   bool hasServed = false;
-  while (!inbox.empty() && !(isJs && bridge.isClaimed)) {
-    auto next = inbox.front();
-    inbox.pop_front();
+  while (auto next = take(bridge, inbox, isJs)) {
     auto waits = isJs ? std::exchange(bridge.waits, nullptr) : nullptr;
+    auto runs = bridge.runs;
+    if (next->parks) bridge.runs = next;
     guard.unlock();
     next->body();
     guard.lock();
     if (isJs) bridge.waits = waits;
+    if (next->parks) bridge.runs = runs;
     finish(bridge, next);
     hasServed = true;
   }
@@ -424,10 +439,10 @@ void serve(bool ui) {
   serve(shared, ui ? shared.toUi : shared.toJs, guard, !ui);
 }
 
-bool isParked() {
+uint64_t callInside() {
   Bridge &shared = bridge();
   std::lock_guard<std::mutex> guard(shared.lock);
-  return shared.isParked();
+  return shared.runs == nullptr ? 0 : shared.runs->order;
 }
 
 void signalUi() {
@@ -442,26 +457,30 @@ void signalJs() {
   });
 }
 
-void enqueue(bool toUi, std::function<void()> body) {
+void enqueue(bool toUi, std::function<void()> body, bool runsPage = true) {
   Bridge &shared = bridge();
   {
     std::lock_guard<std::mutex> guard(shared.lock);
-    (toUi ? shared.toUi : shared.toJs).push_back(std::make_shared<Call>(Call{std::move(body)}));
+    (toUi ? shared.toUi : shared.toJs).push_back(std::make_shared<Call>(Call{.body = std::move(body), .runsPage = runsPage}));
     shared.changed.notify_all();
   }
   if (toUi) signalUi();
   else signalJs();
 }
 
-void rendezvous(bool toUi, bool serves, std::function<void()> body) {
+void rendezvous(bool toUi, bool serves, std::function<void()> body, bool runsPage = true) {
   Bridge &shared = bridge();
-  auto call = std::make_shared<Call>(Call{std::move(body), toUi && serves});
+  auto call = std::make_shared<Call>(Call{.body = std::move(body), .parks = toUi && serves, .runsPage = runsPage});
   std::unique_lock<std::mutex> guard(shared.lock);
   if (call->parks) {
     call->order = ++shared.order;
     shared.waits = call;
   }
-  if (!toUi && serves) call->resumesClaim = std::exchange(shared.isClaimed, false);
+  if (!toUi && serves) {
+    NSCAssert(!shared.isClaimed || !runsPage || shared.runs != nullptr, @"an event was raised while the UI thread used the core outside a call");
+    call->raisedBy = shared.isClaimed ? shared.waits : shared.runs;
+    call->resumesClaim = std::exchange(shared.isClaimed, false);
+  }
   (toUi ? shared.toUi : shared.toJs).push_back(call);
   shared.changed.notify_all();
   guard.unlock();
@@ -475,13 +494,18 @@ void rendezvous(bool toUi, bool serves, std::function<void()> body) {
   NSCAssert(!toUi || !shared.isClaimed, @"JavaScript went on while the UI thread used the core");
 }
 
+bool isMeasuring = false;
+
+enum class Claim { Inside, Parked, Waits };
+
 template <typename Body>
-bool claimCore(bool waits, Body &&body) {
+bool claimCore(Claim claim, Body &&body) {
   if (![NSThread isMainThread]) return false;
   Bridge &shared = bridge();
   std::unique_lock<std::mutex> guard(shared.lock);
+  if (claim == Claim::Inside && (shared.runs == nullptr || isMeasuring)) return false;
   while (!shared.isParked()) {
-    if (!waits) return false;
+    if (claim == Claim::Parked) return false;
     if (!serve(shared, shared.toUi, guard, false)) shared.changed.wait(guard);
   }
   bool wasClaimed = std::exchange(shared.isClaimed, true);
@@ -495,8 +519,6 @@ bool claimCore(bool waits, Body &&body) {
   shared.changed.notify_all();
   return true;
 }
-
-bool isMeasuring = false;
 
 void onUi(bool serves, std::function<void()> body) {
   if ([NSThread isMainThread]) {
@@ -515,7 +537,7 @@ void onUi(bool serves, std::function<void()> body) {
   });
 }
 
-bool withJs(std::function<void()> body) {
+bool withJs(std::function<void()> body, bool runsPage = true) {
   if (onJavaScriptThread()) {
     body();
     return true;
@@ -525,13 +547,14 @@ bool withJs(std::function<void()> body) {
     report(OS_LOG_TYPE_ERROR, "the UI thread called into JavaScript while JavaScript waited for a native measurement");
     return false;
   }
-  if (isMain && !isParked()) bridge().uiWaits++;
-  rendezvous(false, isMain, std::move(body));
+  if (isMain && callInside() == 0) bridge().uiWaits++;
+  rendezvous(false, isMain, std::move(body), runsPage);
   return true;
 }
 
 std::atomic<uint64_t> refusedFrames{0};
 #if DEBUG
+std::atomic<uint64_t> chainWaits{0};
 std::atomic<bool> skipsPageCheck{false};
 #else
 constexpr bool skipsPageCheck = false;
@@ -656,7 +679,7 @@ static void wakePorts(void *context) {
   std::map<uint32_t, std::pair<float, float>> _scrolls;
   std::mutex _scrollsLock;
   std::mutex _inputsLock;
-  std::deque<dispatch_block_t> _inputs;
+  std::deque<std::pair<uint64_t, dispatch_block_t>> _inputs;
   CADisplayLink *_link;
   uint64_t _dueGeneration;
   std::atomic<double> _frameLag;
@@ -984,12 +1007,13 @@ static bool withNatives(SNEngine *engine, const std::function<void(void *)> &bod
                                   jsi::String::createFromAscii(rt, "the page is closed")));
 }
 
-static jsi::Value callThrough(jsi::Runtime &rt, SNNativeCall call, void *context, uint8_t *scratch, size_t scratchSize,
+static jsi::Value callThrough(jsi::Runtime &rt, SNNativeCall call, void *context, const std::shared_ptr<Scratch> &scratch,
                               const jsi::Value *args, size_t count, SNEngine *page = nil) {
   constexpr size_t limit = 16;
   if (count == 0 || count > limit + 1) throw jsi::JSError(rt, "nativeCall takes a slot and at most 16 arguments");
   SNValue values[limit];
   std::vector<std::string> strings;
+  nativium::detail::HeldBuffers buffers(rt);
   size_t size = count - 1;
   for (size_t i = 0; i < size; i++) {
     const jsi::Value &arg = args[i + 1];
@@ -1008,37 +1032,30 @@ static jsi::Value callThrough(jsi::Runtime &rt, SNNativeCall call, void *context
       value.pointer = text.data();
       value.length = text.size();
     } else if (arg.isObject()) {
-      jsi::Object object = arg.getObject(rt);
-      if (object.isArrayBuffer(rt)) {
-        jsi::ArrayBuffer buffer = object.getArrayBuffer(rt);
+      if (auto bytes = buffers.hold(arg.getObject(rt))) {
         value.tag = SNValueBytes;
-        value.pointer = buffer.data(rt);
-        value.length = buffer.size(rt);
-      } else {
-        jsi::Value inner = object.getProperty(rt, "buffer");
-        if (inner.isObject() && inner.getObject(rt).isArrayBuffer(rt)) {
-          jsi::ArrayBuffer buffer = inner.getObject(rt).getArrayBuffer(rt);
-          auto offset = static_cast<size_t>(object.getProperty(rt, "byteOffset").asNumber());
-          value.tag = SNValueBytes;
-          value.pointer = buffer.data(rt) + offset;
-          value.length = static_cast<size_t>(object.getProperty(rt, "byteLength").asNumber());
-        }
+        value.pointer = bytes->data;
+        value.length = bytes->length;
       }
     }
   }
   auto slot = static_cast<uint32_t>(args[0].asNumber());
-  if (page == nil) return nativeResult(rt, call(context, slot, values, size, scratch, scratchSize), scratch, scratchSize);
+  std::shared_ptr<Scratch> arguments = scratch;
+  uint8_t *data = arguments == nullptr ? nullptr : arguments->data();
+  size_t length = arguments == nullptr ? 0 : arguments->size();
+  auto finish = [&](const SNValue &value) {
+    return nativeResult(rt, value, scratch == nullptr ? nullptr : scratch->data(), scratch == nullptr ? 0 : scratch->size());
+  };
+  if (page == nil) return finish(call(context, slot, values, size, data, length));
   std::optional<OwnedValue> owned;
-  if (!withNatives(page, [&](void *natives) { owned.emplace(call(natives, slot, values, size, scratch, scratchSize)); }))
+  if (!withNatives(page, [&](void *natives) { owned.emplace(call(natives, slot, values, size, data, length)); }))
     closedError(rt);
-  return nativeResult(rt, owned->view(), scratch, scratchSize);
+  return finish(owned->view());
 }
 
 static jsi::Value nativeCall(SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
   if (engine->_nativeCall == nullptr) throw jsi::JSError(rt, "this app links no native modules");
-  Scratch *scratch = engine->_scratch.get();
-  return callThrough(rt, engine->_nativeCall, engine->_nativeContext, scratch == nullptr ? nullptr : scratch->data(),
-                     scratch == nullptr ? 0 : scratch->size(), args, count, engine);
+  return callThrough(rt, engine->_nativeCall, engine->_nativeContext, engine->_scratch, args, count, engine);
 }
 
 static jsi::Value computed(SNEngine *engine, jsi::Runtime &rt, const jsi::Value &id, const jsi::Value &property) {
@@ -1290,6 +1307,9 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     values[@"accessible"] = @(stats.accessible);
     values[@"sent"] = @(stats.sent);
     values[@"uiWaits"] = @(static_cast<double>(bridge().uiWaits.load()));
+#if DEBUG
+    values[@"chainWaits"] = @(static_cast<double>(chainWaits.load()));
+#endif
     values[@"refused"] = @(static_cast<double>(refusedFrames.load()));
     return jsi::Value(object(rt, values));
   });
@@ -1577,9 +1597,21 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   method(host, "bounce", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     double depth = args[0].asNumber();
     jsi::Function next = args[1].asObject(rt).asFunction(rt);
+    if (depth < 0) {
+      auto *interrupt = new jsi::Function(std::move(next));
+      dispatch_async(dispatch_get_main_queue(), ^{
+        withJs([engine, interrupt] {
+          if (engine->_runtime == nullptr) return;
+          interrupt->call(*engine->_runtime);
+          delete interrupt;
+        });
+      });
+      return jsi::Value::undefined();
+    }
     jsi::Value out;
     std::exception_ptr failure;
     onUi(true, [&] {
+      uint64_t waits = bridge().uiWaits;
       withJs([&] {
         try {
           out = next.call(rt, depth);
@@ -1587,6 +1619,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
           failure = std::current_exception();
         }
       });
+      chainWaits += bridge().uiWaits - waits;
       [engine render];
     });
     if (failure) std::rethrow_exception(failure);
@@ -1716,16 +1749,19 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
 }
 
 - (void)withJs:(std::function<void()>)body {
+  uint64_t inside = callInside();
   withJs([&] {
-    [self drainInputs];
+    if (inside == 0) [self drainInputs];
+    else [self drainInputsRaisedBy:inside];
     body();
   });
 }
 
 - (void)queueInput:(dispatch_block_t)input {
+  uint64_t inside = callInside();
   {
     std::lock_guard<std::mutex> guard(_inputsLock);
-    _inputs.push_back([input copy]);
+    _inputs.emplace_back(inside, [input copy]);
   }
   postJs(^{
     [self takeInput];
@@ -1737,7 +1773,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   {
     std::lock_guard<std::mutex> guard(_inputsLock);
     if (_inputs.empty()) return NO;
-    input = _inputs.front();
+    input = _inputs.front().second;
     _inputs.pop_front();
   }
   input();
@@ -1747,6 +1783,16 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
 - (void)drainInputs {
   while ([self takeInput]) {
   }
+}
+
+- (void)drainInputsRaisedBy:(uint64_t)call {
+  size_t count = 0;
+  {
+    std::lock_guard<std::mutex> guard(_inputsLock);
+    for (size_t i = 0; i < _inputs.size(); i++)
+      if (_inputs[i].first == call) count = i + 1;
+  }
+  for (size_t i = 0; i < count; i++) [self takeInput];
 }
 
 - (void)fire:(uint32_t)id {
@@ -2211,7 +2257,7 @@ static jsi::Object fieldObject(jsi::Runtime &rt, SNFieldText *field) {
     _applyPending = true;
     settle(self);
   };
-  if (!claimCore(false, body)) [self toJs:body];
+  if (!claimCore(Claim::Inside, body)) [self toJs:body];
 }
 
 - (void)later:(void (^)(struct SnCore *))block {
@@ -2220,7 +2266,7 @@ static jsi::Object fieldObject(jsi::Runtime &rt, SNFieldText *field) {
     block(_core);
     if (sn_core_animating(_core)) [self wake];
   };
-  if (!claimCore(false, body)) [self toJs:body];
+  if (!claimCore(Claim::Parked, body)) [self toJs:body];
 }
 
 - (void)now:(void (^)(struct SnCore *))block {
@@ -2229,11 +2275,11 @@ static jsi::Object fieldObject(jsi::Runtime &rt, SNFieldText *field) {
     takeScrolls(self);
     block(_core);
   };
-  if (!claimCore(false, body)) withJs(body);
+  if (!claimCore(Claim::Parked, body)) withJs(body, false);
 }
 
 - (void)borrow:(void (NS_NOESCAPE ^)(struct SnCore *))block {
-  claimCore(true, [&] {
+  claimCore(Claim::Waits, [&] {
     if (_core != nullptr) block(_core);
   });
 }
@@ -2439,7 +2485,7 @@ extern "C" void SNSetWorkerNatives(SNWorkerNatives natives) { workerNatives = na
 extern "C" void SNSetCanvasWindow(uint32_t canvas, void *window) { nativium::setUnitWindow(canvas, window); }
 
 static void pingJavaScriptThread() {
-  enqueue(false, [] { nativium::HealthWatch::answer(); });
+  enqueue(false, [] { nativium::HealthWatch::answer(); }, false);
 }
 
 extern "C" void SNWatchHealth(NSString *directory) {
@@ -2519,7 +2565,7 @@ class SwiftWorkerNative final : public nativium::WorkerNative {
   }
 
   jsi::Value call(jsi::Runtime &rt, const jsi::Value *args, size_t count) override {
-    return callThrough(rt, natives_.call, context_, scratch_, scratchSize_, args, count);
+    return callThrough(rt, natives_.call, context_, scratch_, args, count);
   }
 
   void observe(jsi::Runtime &, uint32_t slot, bool active, double object) override {
@@ -2530,16 +2576,12 @@ class SwiftWorkerNative final : public nativium::WorkerNative {
 
   void release() override { natives_.release(context_); }
 
-  void scratch(jsi::Runtime &, uint8_t *data, size_t size) override {
-    scratch_ = data;
-    scratchSize_ = size;
-  }
+  void scratch(jsi::Runtime &, const std::shared_ptr<Scratch> &scratch) override { scratch_ = scratch; }
 
  private:
   SNWorkerNatives natives_;
   void *context_;
-  uint8_t *scratch_ = nullptr;
-  size_t scratchSize_ = 0;
+  std::shared_ptr<Scratch> scratch_;
 };
 
 static std::unique_ptr<nativium::WorkerNative> swiftWorkerNative(std::shared_ptr<nativium::WorkerPort> port) {

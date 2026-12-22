@@ -3,6 +3,7 @@ import UIKit
 
 final class MeterView: UIProgressView, MeterViewSpec {
   private let events: MeterEvents
+  private var shade: UIUserInterfaceStyle?
 
   init(events: MeterEvents) {
     self.events = events
@@ -19,8 +20,27 @@ final class MeterView: UIProgressView, MeterViewSpec {
     if changed.contains(.label) { accessibilityLabel = props.label }
   }
 
+  override func systemLayoutSizeFitting(
+    _ size: CGSize, withHorizontalFittingPriority horizontal: UILayoutPriority,
+    verticalFittingPriority vertical: UILayoutPriority
+  ) -> CGSize {
+    if let shade {
+      self.shade = nil
+      window?.overrideUserInterfaceStyle = shade
+      window?.updateTraitsIfNeeded()
+    }
+    return super.systemLayoutSizeFitting(
+      size, withHorizontalFittingPriority: horizontal, verticalFittingPriority: vertical)
+  }
+
   func ping() -> Int {
     events.pinged(MeterPing(level: Double(progress * 100))) ?? -1
+  }
+
+  func shade(isShaded: Bool) -> Int {
+    shade = isShaded ? (traitCollection.userInterfaceStyle == .dark ? .light : .dark) : nil
+    if !isShaded { window?.overrideUserInterfaceStyle = .unspecified }
+    return ping()
   }
 
   func close() {

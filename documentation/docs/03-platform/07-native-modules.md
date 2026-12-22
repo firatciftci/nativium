@@ -120,6 +120,8 @@ If the native code throws an error, your code receives a `DOMException`.
 
 Synchronous methods and events run on the main thread, so keep them quick. On iOS, JavaScript waits on its own thread while a synchronous method runs. On Android, JavaScript runs on the main thread.
 
+If a synchronous method raises an event, the event's listeners run before the method returns. Any other event waits until the current JavaScript task ends.
+
 Asynchronous methods run on other threads. If an asynchronous method needs UIKit or a View, mark it `@MainActor` in Swift or wrap it in `withContext(Dispatchers.Main)` in Kotlin.
 
 ## On the web

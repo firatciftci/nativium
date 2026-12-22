@@ -6,6 +6,8 @@ final class HasherModule: HasherSpec {
 
   func sum(values: [Double]) throws -> Double { values.reduce(0, +) }
 
+  func offer(values: [Double]) throws -> [Double] { (emitOffered(values) ?? []).reversed() }
+
   @concurrent func digest(data: Data) async throws -> String {
     var hash: UInt32 = 0x811C_9DC5
     let half = (data.count + 1) / 2

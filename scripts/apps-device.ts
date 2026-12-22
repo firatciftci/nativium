@@ -583,6 +583,14 @@ const keepsResultsApart: Step = {
   },
 };
 
+const NESTED = [
+  "Nested 5 (1000 <4 bottom 1 7 7> 199990000 3 3) 6 1024 2048",
+  "TypeError then moved",
+  "7 shrunk 4 1024 1024",
+  "4 late 199990000 5 5",
+  "task interrupted",
+].join(" | ");
+
 const opensOverNavigation = survives(
   "open a link before the page navigates and asks again",
   async (target) => {
@@ -1461,7 +1469,37 @@ const APPS: Record<string, App> = {
             ),
           ]),
       ...(platform === "ios" || platform === "android"
-        ? [keepsResultsApart]
+        ? [
+            acts(
+              [
+                "eval",
+                '[...document.querySelectorAll("button")].find((button) => button.textContent === "Nest").click()',
+              ],
+              text(".nested"),
+              NESTED,
+            ),
+            acts(
+              [
+                "eval",
+                '[...document.querySelectorAll("button")].find((button) => button.textContent === "Hash").click()',
+              ],
+              text(".hashed"),
+              "Hashed main | worker 242 cfd26861 progress 2 lab NotSupportedError offered 242 124750",
+            ),
+            ...(platform === "ios"
+              ? [
+                  acts(
+                    [
+                      "eval",
+                      '[...document.querySelectorAll("button")].find((button) => button.textContent === "Shade").click()',
+                    ],
+                    text(".shaded"),
+                    "Shaded and back",
+                  ),
+                ]
+              : []),
+            keepsResultsApart,
+          ]
         : []),
     ],
   },
@@ -1595,7 +1633,11 @@ async function isWorking(
 const BOUNCE = `(() => {
   const bounce = globalThis.__nativium?.bounce;
   if (typeof bounce !== "function") return "";
-  const waits = globalThis.__nativium.stats().uiWaits;
+  let interruptions = 0;
+  bounce(-1, () => { interruptions += 1; });
+  const free = performance.now() + 100;
+  while (performance.now() < free);
+  const waits = globalThis.__nativium.stats().chainWaits;
   const box = document.createElement("div");
   document.body.append(box);
   globalThis.__bounced = 0;
@@ -1608,7 +1650,7 @@ const BOUNCE = `(() => {
   const reached = bounce(6, next);
   const children = box.childElementCount;
   box.remove();
-  return [reached, children, globalThis.__nativium.stats().uiWaits - waits].join(" ");
+  return [reached, children, globalThis.__nativium.stats().chainWaits - waits, interruptions].join(" ");
 })()`;
 
 async function canBounce(target: Target): Promise<boolean> {
@@ -1616,9 +1658,9 @@ async function canBounce(target: Target): Promise<boolean> {
   if (chained === "") return true;
   await delay(500);
   const posted = await target.read("String(globalThis.__bounced)");
-  if (chained === "6 7 0" && posted === "7") return true;
+  if (chained === "6 7 0 0" && posted === "7") return true;
   say(
-    `  nested sync chain and timers: wanted 6 7 0, 7, got ${chained}, ${posted}`,
+    `  nested sync chain and timers: wanted 6 7 0 0, 7, got ${chained}, ${posted}`,
   );
   return false;
 }

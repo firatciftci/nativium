@@ -1,6 +1,15 @@
-import type { Int } from "@nativium/core/native";
+import type { Event, Int } from "@nativium/core/native";
 import { defineModule } from "@nativium/core/native";
 import type { Probe } from "./device.native.ts";
+
+/** What `ask` was given, what the listener answered, and what `ask` read. */
+export interface Asked {
+  label: string;
+  answer: string;
+  total: number;
+  before: Int;
+  after: Int;
+}
 
 /** Works with probes that the Device spec declares. */
 export interface Lab {
@@ -12,6 +21,12 @@ export interface Lab {
   finish(label: string, ms: number): Promise<string>;
   /** Sends `label` every `ms` milliseconds. A wait that started always ends, even when the page is gone. */
   trickle(label: string, ms: number): ReadableStream<string>;
+  /** Raises `asked`, and sums `data` before and after the listener answers. */
+  ask(label: string, values: Array<number>, data: Uint8Array): Asked;
+  /** Raises `interrupted` from outside every call, as soon as the main thread is free. */
+  interrupt(): void;
+  asked: Event<string, string>;
+  interrupted: Event<void, Int>;
 }
 
 export default defineModule<Lab>("Lab", {

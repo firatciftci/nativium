@@ -20,6 +20,8 @@ class MeterView(context: Context, private val events: MeterEvents) :
 
   override fun ping(): Int = events.pinged(MeterPing(progress.toDouble())) ?: -1
 
+  override fun shade(isShaded: Boolean): Int = ping()
+
   override fun close() {
     ping()
   }

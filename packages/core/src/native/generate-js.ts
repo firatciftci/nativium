@@ -307,11 +307,13 @@ function argumentsOf(
   list: string;
   direct: Array<string>;
   prefix: string;
+  isWritten: boolean;
   signal: string;
   guard: (body: string) => string;
 } {
   const names = params.map((_, index) => `a${index}`);
   const direct: Array<string> = owner == null ? [] : ["o"];
+  const checks: Array<string> = [];
   const writes: Array<string> = [];
   let signal = "";
   let hasCallback = false;
@@ -325,22 +327,34 @@ function argumentsOf(
     } else if (isDirect(param.type, isDeferredCall)) {
       const value = directValue(param.type, name);
       if (hasCallback && value !== name) {
-        writes.push(`const b${index} = ${value};`);
+        checks.push(`const b${index} = ${value};`);
         direct.push(`b${index}`);
       } else direct.push(value);
     } else writes.push(encode(param.type, name));
   }
   const isGuarded =
     writes.length > 0 ||
+    checks.length > 0 ||
     params.some(({ type }) => type.kind === "int" || type.kind === "enum");
   return {
     list: [...(owner == null ? [] : ["o"]), ...names].join(", "),
     direct,
-    prefix: writes.length === 0 ? "" : `const w = n.w(); ${writes.join(" ")} `,
+    prefix: checks.map((check) => `${check} `).join("") + written(writes),
+    isWritten: writes.length > 0,
     signal,
     guard: (body) =>
       isGuarded ? guarded(body, `[${names.join(", ")}]`) : body,
   };
+}
+
+function written(writes: Array<string>): string {
+  return writes.length === 0
+    ? ""
+    : `const w = n.w(); ${writes.join(" ")} n.sent(w); `;
+}
+
+function isRead(type: SpecType): boolean {
+  return objectOf(type) == null && !isDirectResult(type);
 }
 
 function guarded(body: string, args: string): string {
@@ -350,7 +364,7 @@ function guarded(body: string, args: string): string {
 function functionMake(member: FunctionMember, owner: ClassSpec | null): string {
   const { returns } = member;
   const isDeferredCall = isDeferred(member);
-  const { list, direct, prefix, signal, guard } = argumentsOf(
+  const { list, direct, prefix, isWritten, signal, guard } = argumentsOf(
     member.params,
     isDeferredCall,
     owner,
@@ -364,7 +378,8 @@ function functionMake(member: FunctionMember, owner: ClassSpec | null): string {
   }
   const args = ["id", ...direct].join(", ");
   const body = result(returns, `h.nativeCall(${args})`);
-  return `(n, id) => { const h = n.h; return (${list}) => { ${guard(`${prefix}return ${body};`)} }; }`;
+  const ready = !isWritten && isRead(returns) ? "n.ready(); " : "";
+  return `(n, id) => { const h = n.h; return (${list}) => { ${guard(`${prefix}${ready}return ${body};`)} }; }`;
 }
 
 function directValue(type: SpecType, value: string): string {
@@ -389,7 +404,9 @@ function make({ slot, owner }: OwnedSlot): string {
       return `(n, id) => { const h = n.h; return (${list}) => { ${guard(`${prefix}return h.nativeCall(${["id", ...direct].join(", ")});`)} }; }`;
     }
     case "get": {
-      return `(n, id) => { const h = n.h; return (${o}) => ${result(slot.member.type, `h.nativeCall(id${self})`)}; }`;
+      const { type } = slot.member;
+      const body = result(type, `h.nativeCall(id${self})`);
+      return `(n, id) => { const h = n.h; return (${o}) => ${isRead(type) ? `{ n.ready(); return ${body}; }` : body}; }`;
     }
     case "set": {
       const { type } = slot.member;
@@ -397,7 +414,7 @@ function make({ slot, owner }: OwnedSlot): string {
         isDirect(type) && type.kind !== "int" && type.kind !== "enum";
       const body = isDirect(type)
         ? `h.nativeCall(id${self}, ${directValue(type, "v")});`
-        : `const w = n.w(); ${encode(type, "v")} h.nativeCall(id${self});`;
+        : `${written([encode(type, "v")])}h.nativeCall(id${self});`;
       return `(n, id) => { const h = n.h; return (${o}${self === "" ? "" : ", "}v) => { ${isPlain ? body : guarded(body, "[v]")} }; }`;
     }
     case "event": {

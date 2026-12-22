@@ -12,6 +12,8 @@ export interface Meter {
   methods: {
     /** Asks the app for a number through the pinged event and returns it. */
     ping(): Int;
+    /** Does what `ping` does. On iOS, the window also turns from light to dark or back when the meter is next measured, until `isShaded` is false. */
+    shade(isShaded: boolean): Int;
     /** Measures the native view's width on the main thread. */
     currentWidth(): Promise<number>;
   };

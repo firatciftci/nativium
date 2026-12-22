@@ -5,6 +5,7 @@ import {
   permissionDetails,
 } from "@nativium/core/native";
 import WestCamera from "@west/camera";
+import type { Asked } from "./lab.native.ts";
 import type { Meter } from "./meter.native.ts";
 import Contacts from "./contacts.native.ts";
 import Device, { Probe } from "./device.native.ts";
@@ -30,9 +31,77 @@ const LINES = [
   "hashed",
   "late",
   "cameras",
+  "nested",
+  "shaded",
 ];
 
 const LATE = 6000;
+
+const MANY = Array.from({ length: 20_000 }, (_, index) => index);
+
+function describe({ label, answer, total, before, after }: Asked): string {
+  return [label.length, answer, total, before, after].join(" ");
+}
+
+function nested(done: (line: string) => void): void {
+  const long = "inner".repeat(200);
+  const bytes = new Uint8Array(1024).fill(1);
+  const growing = new Uint8Array(
+    new ArrayBuffer(1024, { maxByteLength: 4096 }),
+  );
+  growing.fill(1);
+  const order: Array<string> = [];
+  let moved = "";
+  const move = (): string => {
+    try {
+      structuredClone(bytes.buffer, { transfer: [bytes.buffer] });
+      return "moved";
+    } catch (error) {
+      return error instanceof Error ? error.name : String(error);
+    }
+  };
+  const stopAsked = Lab.on("asked", (label) => {
+    if (label === "deep") return "bottom";
+    if (label === long)
+      return `<${describe(Lab.ask("deep", [1], new Uint8Array([7])))}>`;
+    if (label === "outer") {
+      const inner = Lab.ask(long, MANY, new Uint8Array([1, 2]));
+      bytes.fill(2);
+      moved = move();
+      return `(${describe(inner)})`;
+    }
+    if (label === "growing") {
+      growing.fill(3);
+      growing.buffer.resize(0);
+      return "shrunk";
+    }
+    return label;
+  });
+  const lines: Array<string> = [];
+  const stopInterrupted = Lab.on("interrupted", () => {
+    order.push("interrupted");
+    Lab.ask("thief", [9, 9, 9], new Uint8Array([9]));
+    setTimeout(() => {
+      stopAsked();
+      stopInterrupted();
+      const [outer, grown, late] = lines;
+      done(
+        `Nested ${outer} | ${moved} then ${move()} | ${grown} | ${late} | ${order.join(" ")}`,
+      );
+    }, 0);
+    return 1;
+  });
+  lines.push(
+    describe(Lab.ask("outer", [1, 2, 3], bytes)),
+    describe(Lab.ask("growing", [4], growing)),
+  );
+  Lab.interrupt();
+  const end = performance.now() + 200;
+  while (performance.now() < end);
+  lines.push(describe(Lab.ask("late", MANY, new Uint8Array([5]))));
+  Lab.ask("task", MANY, new Uint8Array([5]));
+  order.push("task");
+}
 
 async function first(stream: ReadableStream<string>): Promise<string> {
   const reader = stream.getReader();
@@ -66,7 +135,7 @@ function weighed(lead: Probe): number {
 export default function app(body: HTMLElement): () => void {
   const row = (...labels: Array<string>): string =>
     `<div class="actions">${labels.map((label) => `<button>${label}</button>`).join(" ")}</div>`;
-  body.innerHTML = `<main><h1></h1> <native-volume class="slider" style="display: block; align-self: stretch" aria-label="Volume"></native-volume> <p class="volume"></p> <native-action text="Send"></native-action> <native-card content="note" style="display: block; align-self: stretch"></native-card> <div id="note"><p>Notes from the page</p></div> ${row("Tap", "Battery", "Tick", "Reset")} <div class="meter" style="align-self: stretch"></div> <p class="pinged"></p> ${row("Ping")} ${row("Count", "Wait", "Abort", "Steps")} ${row("Probe", "Stamp")} ${row("People", "Settings", "Hash", "Late")} ${LINES.slice(
+  body.innerHTML = `<main><h1></h1> <native-volume class="slider" style="display: block; align-self: stretch" aria-label="Volume"></native-volume> <p class="volume"></p> <native-action text="Send"></native-action> <native-card content="note" style="display: block; align-self: stretch"></native-card> <div id="note"><p>Notes from the page</p></div> ${row("Tap", "Battery", "Tick", "Reset")} <div class="meter" style="align-self: stretch"></div> <p class="pinged"></p> ${row("Ping")} ${row("Count", "Wait", "Abort", "Steps")} ${row("Probe", "Stamp")} ${row("People", "Settings", "Hash", "Late", "Nest", "Shade")} ${LINES.slice(
     2,
   )
     .map((line) => `<p class="${line}"></p>`)
@@ -112,14 +181,23 @@ export default function app(body: HTMLElement): () => void {
     "cameras",
     `Cameras ${EastCamera.describe({ east: "one" })}, ${WestCamera.describe({ west: "two" })}`,
   );
+  line("nested", "Nested idle");
+  line("shaded", "Shaded idle");
   showPeople();
   showTaps();
 
+  let isResizing = false;
+  const gauge = body.querySelector<HTMLElement>(".meter") ?? body;
+  const resize = (): void => {
+    gauge.style.fontSize = gauge.style.fontSize === "" ? "32px" : "";
+    gauge.getBoundingClientRect();
+  };
   const meterProps = (): ViewProps<Meter> => ({
     level: volume,
     label: "Level",
     onpinged: ({ level }: { level: number }) => {
       if (late.length > 0) late.push(Lab.finish(page, LATE));
+      if (isResizing) resize();
       return Math.round(level * 2);
     },
   });
@@ -128,10 +206,7 @@ export default function app(body: HTMLElement): () => void {
     slider.value = volume;
     slider.addEventListener("change", () => setVolume(slider.value));
   }
-  const meter = meterView.mount(
-    body.querySelector(".meter") ?? body,
-    meterProps(),
-  );
+  const meter = meterView.mount(gauge, meterProps());
   function setVolume(value: number): void {
     volume = value;
     line("volume", `Volume ${volume}`);
@@ -276,6 +351,25 @@ export default function app(body: HTMLElement): () => void {
       "late",
       `Late ${own} of ${labels.length} from this page, ${crossed} from the last`,
     );
+  });
+
+  on("Nest", () => nested((text) => line("nested", text)));
+  const dark = matchMedia("(prefers-color-scheme: dark)");
+  on("Shade", () => {
+    dark.addEventListener(
+      "change",
+      () => {
+        line("shaded", "Shaded and back");
+        meter?.methods.shade(false);
+      },
+      { once: true },
+    );
+    isResizing = true;
+    meter?.methods.shade(true);
+    isResizing = false;
+    setTimeout(() => {
+      body.dataset.shade = "changed";
+    }, 1000);
   });
 
   let watched: PermissionStatus | null = null;

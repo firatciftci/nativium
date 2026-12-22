@@ -14,7 +14,14 @@ async function hash(values: Array<number>): Promise<string> {
   } catch (error) {
     refused = error instanceof Error ? error.name : String(error);
   }
-  return `${Hasher.thread} ${Hasher.sum(values)} ${digest} progress ${progress} lab ${refused}`;
+  const many = Array.from({ length: 500 }, (_, index) => index);
+  const unoffer = Hasher.on("offered", (offered) => [
+    Hasher.sum(many),
+    Hasher.sum(offered),
+  ]);
+  const offered = Hasher.offer(values);
+  unoffer();
+  return `${Hasher.thread} ${Hasher.sum(values)} ${digest} progress ${progress} lab ${refused} offered ${offered.join(" ")}`;
 }
 
 addEventListener("message", (event: MessageEvent<Array<number>>) => {

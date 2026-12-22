@@ -1,5 +1,8 @@
 package dev.nativium.example
 
+import android.os.Handler
+import android.os.Looper
+import java.nio.ByteBuffer
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -23,6 +26,18 @@ class LabModule : LabSpec() {
         emit(label)
       }
     }
+
+  override fun ask(label: String, values: List<Double>, data: ByteBuffer): Asked {
+    val before = sum(data)
+    val answer = emitAsked(label) ?: "nobody"
+    return Asked(label, answer, values.sum(), before, sum(data))
+  }
+
+  override fun interrupt() {
+    Handler(Looper.getMainLooper()).post { emitInterrupted() }
+  }
+
+  private fun sum(data: ByteBuffer): Int = (0 until data.limit()).sumOf { data.get(it).toInt() and 0xFF }
 
   private suspend fun elapse(ms: Double) = withContext(NonCancellable) { delay(ms.toLong()) }
 }

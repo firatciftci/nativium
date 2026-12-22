@@ -54,7 +54,9 @@ type Receiver = { module: ModuleState; slot: number };
 type Held = { handle: number; name: string; created: string | null };
 
 type Shared = {
+  scratch: (size: number) => ArrayBuffer;
   writer: Writer;
+  isWriting: boolean;
   pending: Map<number, Pending>;
   streams: Map<number, Stream>;
   callbacks: Map<number, Callback>;
@@ -84,13 +86,42 @@ function settle(): void {
   connection.settle();
 }
 
+function grown(state: Shared, size: number, writer: Writer): ArrayBuffer {
+  state.writer = writer;
+  state.isWriting = true;
+  return state.scratch(size);
+}
+
+function ready(state: Shared): void {
+  if (!state.isWriting) return;
+  state.writer = new Writer(state.scratch(256), (size, writer) =>
+    grown(state, size, writer),
+  );
+  state.isWriting = false;
+}
+
+function start(state: Shared): Writer {
+  ready(state);
+  state.isWriting = true;
+  return state.writer.reset();
+}
+
+function sent(state: Shared, writer: Writer): void {
+  if (writer !== state.writer) writer.move();
+  state.isWriting = false;
+}
+
 function sharedOf(host: Host): Shared {
   const existing = shared.get(host);
   if (existing != null) return existing;
-  const grow = (size: number): ArrayBuffer =>
+  const scratch = (size: number): ArrayBuffer =>
     host.nativeScratch?.(size) ?? new ArrayBuffer(size);
   const state: Shared = {
-    writer: new Writer(grow(256), grow),
+    scratch,
+    writer: new Writer(scratch(256), (size, writer) =>
+      grown(state, size, writer),
+    ),
+    isWriting: false,
     pending: new Map(),
     streams: new Map(),
     callbacks: new Map(),
@@ -147,7 +178,7 @@ function sharedOf(host: Host): Shared {
     stream.pulled = null;
   };
   host.nativeInvoke = (id, data) => {
-    const writer = state.writer.reset();
+    let writer: Writer | null = null;
     try {
       const callback = state.callbacks.get(id);
       if (callback == null)
@@ -161,16 +192,17 @@ function sharedOf(host: Host): Shared {
           : callback.fn(
               data == null ? undefined : callback.decode(new Reader(data)),
             );
-      writer.reset();
+      writer = start(state);
       writer.u8(0);
       callback.encode?.(writer, result);
     } catch (error) {
-      writer.reset();
+      writer = writer?.reset() ?? start(state);
       writer.u8(1);
       writer.str(error instanceof Error ? error.name : "Error");
       writer.str(error instanceof Error ? error.message : String(error));
     }
     settle();
+    sent(state, writer);
     return writer.offset;
   };
   host.nativeRelease = (id) => {
@@ -185,9 +217,11 @@ function sharedOf(host: Host): Shared {
       instance = wrapper == null ? null : (instances.get(wrapper) ?? null);
       if (instance == null) return;
     }
-    const result = receiver.module.receive(receiver.slot, data, instance);
+    const answer = receiver.module.receive(receiver.slot, data, instance);
     settle();
-    return result;
+    if (answer == null) return;
+    sent(state, answer);
+    return answer.offset;
   };
   return state;
 }
@@ -305,9 +339,17 @@ class NativeBinding implements Binding {
   }
 
   w(): Writer {
-    const writer = this.state.writer.reset();
+    const writer = start(this.state);
     writer.objects = this;
     return writer;
+  }
+
+  sent(writer: Writer): void {
+    sent(this.state, writer);
+  }
+
+  ready(): void {
+    ready(this.state);
   }
 
   index(values: Array<string>, value: unknown): number {
@@ -821,29 +863,29 @@ export class ModuleState {
     slot: number,
     data: ArrayBuffer | null,
     instance: Instance | null,
-  ): unknown {
+  ): Writer | null {
     const event = this.descriptor.slots[slot];
     const observers = instance?.observers ?? this.observers;
     if (event?.k === "o") {
       this.changed(slot - 1, observers);
-      return undefined;
+      return null;
     }
-    if (event?.k !== "e") return undefined;
+    if (event?.k !== "e") return null;
     const detail =
       data == null
         ? undefined
         : event.decode(new Reader(data, data.byteLength, this.binding));
     const result = this.dispatch(event.name, detail, observers);
     if (result === undefined || event.answer == null || this.host == null)
-      return undefined;
-    const writer = sharedOf(this.host).writer.reset();
+      return null;
+    const writer = start(sharedOf(this.host));
     writer.objects = this.binding;
     try {
       event.answer(writer, result);
     } catch (error) {
       throw answerError(this.descriptor, event, result, error);
     }
-    return writer.offset;
+    return writer;
   }
 
   get supported(): boolean {

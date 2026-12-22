@@ -17,9 +17,11 @@ export default function mount(
   };
   update(props);
   element.append(meter);
+  const ping = (): number => props.onpinged?.({ level: props.level }) ?? 0;
   return {
     methods: {
-      ping: () => props.onpinged?.({ level: props.level }) ?? 0,
+      ping,
+      shade: ping,
       currentWidth: async () => meter.getBoundingClientRect().width,
     },
     update,

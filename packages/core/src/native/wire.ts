@@ -48,14 +48,16 @@ const Json = {
   Object: 6,
 } as const;
 
+type Grow = (size: number, writer: Writer) => ArrayBuffer;
+
 export class Writer {
   private view: DataView;
   private bytes: Uint8Array;
-  private readonly grow: (size: number) => ArrayBuffer;
+  private readonly grow: Grow;
   offset = 0;
   objects: Objects | null = null;
 
-  constructor(buffer: ArrayBuffer, grow: (size: number) => ArrayBuffer) {
+  constructor(buffer: ArrayBuffer, grow: Grow) {
     this.view = new DataView(buffer);
     this.bytes = new Uint8Array(buffer);
     this.grow = grow;
@@ -64,15 +66,18 @@ export class Writer {
   private reserve(size: number): number {
     const at = this.offset;
     const end = at + size;
-    if (end > this.bytes.byteLength) {
-      const next = this.grow(Math.max(end, this.bytes.byteLength * 2));
-      const bytes = new Uint8Array(next);
-      bytes.set(this.bytes.subarray(0, at));
-      this.view = new DataView(next);
-      this.bytes = bytes;
-    }
+    if (end > this.bytes.byteLength)
+      this.move(Math.max(end, this.bytes.byteLength * 2));
     this.offset = end;
     return at;
+  }
+
+  move(size = this.bytes.byteLength): void {
+    const next = this.grow(size, this);
+    const bytes = new Uint8Array(next);
+    bytes.set(this.bytes.subarray(0, this.offset));
+    this.view = new DataView(next);
+    this.bytes = bytes;
   }
 
   get buffer(): ArrayBuffer {

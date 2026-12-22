@@ -635,7 +635,8 @@ class NativeLink {
     if (closed_ || id >= slots_.size() || slots_[id].method == nullptr)
       throw jsi::JSError(rt, nativium::detail::callHost(rt, "nativeError", jsi::String::createFromAscii(rt, "NotFoundError"),
                                         jsi::String::createFromUtf8(rt, "no native slot " + std::to_string(id))));
-    const Slot& slot = slots_[id];
+    const Slot slot = slots_[id];
+    nativium::detail::HeldBuffers buffers(rt);
     jvalue values[16];
     jobject locals[16];
     size_t localCount = 0;
@@ -668,23 +669,8 @@ class NativeLink {
         }
         case 'B':
         case 'N': {
-          uint8_t* data = nullptr;
-          size_t length = 0;
-          if (arg.isObject()) {
-            jsi::Object object = arg.getObject(rt);
-            if (object.isArrayBuffer(rt)) {
-              jsi::ArrayBuffer buffer = object.getArrayBuffer(rt);
-              data = buffer.data(rt);
-              length = buffer.size(rt);
-            } else {
-              jsi::Value inner = object.getProperty(rt, "buffer");
-              if (inner.isObject() && inner.getObject(rt).isArrayBuffer(rt)) {
-                jsi::ArrayBuffer buffer = inner.getObject(rt).getArrayBuffer(rt);
-                data = buffer.data(rt) + static_cast<size_t>(object.getProperty(rt, "byteOffset").asNumber());
-                length = static_cast<size_t>(object.getProperty(rt, "byteLength").asNumber());
-              }
-            }
-          }
+          auto [data, length] = arg.isObject() ? buffers.hold(arg.getObject(rt)).value_or(nativium::detail::HeldBuffers::Bytes{})
+                                               : nativium::detail::HeldBuffers::Bytes{};
           if (slot.args[i] == 'N') {
             jobject view = e->NewDirectByteBuffer(length > 0 ? data : reinterpret_cast<uint8_t*>(&values[i]),
                                                   static_cast<jlong>(length));
@@ -823,7 +809,9 @@ class AndroidWorkerNative final : public nativium::WorkerNative {
 
   double control(jsi::Runtime& rt, double target, int op) override { return link_->control(rt, env(), target, op); }
 
-  void scratch(jsi::Runtime& rt, uint8_t* data, size_t size) override { link_->scratch(rt, env(), data, size); }
+  void scratch(jsi::Runtime& rt, const std::shared_ptr<nativium::detail::Scratch>& scratch) override {
+    link_->scratch(rt, env(), scratch->data(), scratch->size());
+  }
 
  private:
   JNIEnv* env() const {

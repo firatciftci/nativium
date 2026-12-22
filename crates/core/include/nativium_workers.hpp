@@ -185,6 +185,10 @@ struct NativeOutcome {
   std::vector<uint8_t> bytes;
 };
 
+namespace detail {
+class Scratch;
+}
+
 class WorkerNative {
  public:
   virtual ~WorkerNative() = default;
@@ -192,7 +196,7 @@ class WorkerNative {
   virtual facebook::jsi::Value call(facebook::jsi::Runtime &rt, const facebook::jsi::Value *args, size_t count) = 0;
   virtual void observe(facebook::jsi::Runtime &rt, uint32_t slot, bool active, double object) = 0;
   virtual double control(facebook::jsi::Runtime &rt, double target, int op) = 0;
-  virtual void scratch(facebook::jsi::Runtime &rt, uint8_t *data, size_t size) = 0;
+  virtual void scratch(facebook::jsi::Runtime &rt, const std::shared_ptr<detail::Scratch> &scratch) = 0;
   virtual void release() {}
 };
 
@@ -274,6 +278,54 @@ class Scratch final : public jsi::MutableBuffer {
 
  private:
   std::vector<uint8_t> bytes_;
+};
+
+class HeldBuffers final {
+ public:
+  struct Bytes {
+    uint8_t *data = nullptr;
+    size_t length = 0;
+  };
+
+  explicit HeldBuffers(jsi::Runtime &rt) : rt_(rt) {}
+  HeldBuffers(const HeldBuffers &) = delete;
+  HeldBuffers &operator=(const HeldBuffers &) = delete;
+  ~HeldBuffers() {
+    for (const auto &buffer : held_) detachables_->setDetachable(buffer, true);
+  }
+
+  std::optional<Bytes> hold(const jsi::Object &object) {
+    if (object.isArrayBuffer(rt_)) {
+      jsi::ArrayBuffer buffer = object.getArrayBuffer(rt_);
+      size_t length = buffer.size(rt_);
+      return hold(std::move(buffer), 0, length);
+    }
+    jsi::Value inner = object.getProperty(rt_, "buffer");
+    if (!inner.isObject() || !inner.getObject(rt_).isArrayBuffer(rt_)) return std::nullopt;
+    auto offset = static_cast<size_t>(object.getProperty(rt_, "byteOffset").asNumber());
+    auto length = static_cast<size_t>(object.getProperty(rt_, "byteLength").asNumber());
+    return hold(inner.getObject(rt_).getArrayBuffer(rt_), offset, length);
+  }
+
+ private:
+  Bytes hold(jsi::ArrayBuffer buffer, size_t offset, size_t length) {
+    if (length == 0) return {};
+    if (offset > buffer.size(rt_) || length > buffer.size(rt_) - offset)
+      throw jsi::JSError(rt_, "a buffer argument reaches past the end of its ArrayBuffer");
+    uint8_t *data = buffer.data(rt_) + offset;
+    if (detachables_ == nullptr) detachables_ = jsi::castInterface<facebook::hermes::IHermesDetachableBuffers>(&rt_);
+    jsi::Value resizable = buffer.getProperty(rt_, "resizable");
+    if (detachables_ == nullptr || !detachables_->isDetachable(buffer) || (resizable.isBool() && resizable.getBool()))
+      return {copies_.emplace_back(data, data + length).data(), length};
+    detachables_->setDetachable(buffer, false);
+    held_.push_back(std::move(buffer));
+    return {data, length};
+  }
+
+  jsi::Runtime &rt_;
+  facebook::hermes::IHermesDetachableBuffers *detachables_ = nullptr;
+  std::vector<jsi::ArrayBuffer> held_;
+  std::deque<std::vector<uint8_t>> copies_;
 };
 
 inline jsi::Value outcomeValue(jsi::Runtime &rt, const NativeOutcome &outcome) {
@@ -799,7 +851,7 @@ class Worker {
     }));
     host.setProperty(rt, "nativeScratch", detail::hostFunction(rt, "nativeScratch", 1, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t) {
       port_->scratch_ = std::make_shared<detail::Scratch>(static_cast<size_t>(args[0].asNumber()));
-      native_->scratch(rt, port_->scratch_->data(), port_->scratch_->size());
+      native_->scratch(rt, port_->scratch_);
       return jsi::Value(rt, jsi::ArrayBuffer(rt, port_->scratch_));
     }));
     host.setProperty(rt, "nativeObserve", detail::hostFunction(rt, "nativeObserve", 3, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t) {

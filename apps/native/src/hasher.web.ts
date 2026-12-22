@@ -2,6 +2,7 @@ import type { WebModule } from "@nativium/core/native";
 import type { Hasher } from "./hasher.native.ts";
 
 const listeners = new Set<(detail: { done: number }) => void>();
+const offers = new Set<(values: Array<number>) => unknown>();
 
 export default {
   get thread() {
@@ -22,8 +23,15 @@ export default {
     }
     return hash.toString(16).padStart(8, "0");
   },
-  observe: (_type, emit) => {
-    listeners.add(emit);
-    return () => listeners.delete(emit);
+  offer: (values) => {
+    let answer: Array<number> = [];
+    for (const offer of offers) answer = offer(values) as Array<number>;
+    return answer.toReversed();
+  },
+  observe: (type, emit) => {
+    const set: Set<(detail: never) => unknown> =
+      type === "offered" ? offers : listeners;
+    set.add(emit);
+    return () => set.delete(emit);
   },
 } satisfies WebModule<Hasher>;
