@@ -1647,6 +1647,7 @@ export function attachFrame(host: SNElement, owner: SNDocument | null): void {
   hostedFrames.set(host, owner);
   frameHosts.set(owner, host);
   emitFrame(host, owner);
+  bridge.didRestore(root);
 }
 
 function emitFrame(host: SNElement, owner: SNDocument): void {
@@ -6058,7 +6059,8 @@ function linkDocumentChild(
   if (node instanceof SNElement && owner !== roots().document) {
     setDocumentRoot(node, true, owner);
     const root = frameRoots.get(owner);
-    if (root != null) bridge.emit(OP.insert, root, slots(node).nodeId, NONE);
+    if (root != null && !bridge.isGone(root))
+      bridge.emit(OP.insert, root, slots(node).nodeId, NONE);
   }
   treeChanged();
   for (const hook of treeHooks.attached) hook(node);
@@ -7896,7 +7898,11 @@ function restateNodes(elements: Iterable<SNElement>): Set<number> {
     leaves.add(slots(fragment).nodeId);
     parents.add(fragment);
   }
-  for (const [host, owner] of frames) emitFrame(host, owner);
+  for (const [host, owner] of frames) {
+    emitFrame(host, owner);
+    const root = frameRoots.get(owner);
+    if (root != null) leaves.add(root);
+  }
   for (const parent of parents) restateLeaves(parent, leaves);
   for (const parent of parents) {
     restateChildren(parent);

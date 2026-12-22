@@ -1,3 +1,4 @@
+use crate::layout::Control;
 use crate::tree::{BODY, Kind, Namespace, State};
 use crate::{Core, NodeId, arity, css, op, scroll_markers};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -125,6 +126,9 @@ impl Core {
                     .then_some((args[1] as f32, args[2] as f32));
                 element.broken == is_broken
                     && element.natural.as_ref().map(|natural| natural.size) == size
+                    && element.natural.as_ref().is_none_or(|natural| {
+                        natural.intrinsic.is_none() && natural.orientation == 0
+                    })
             }),
             op::SET_LABEL => element.is_some_and(|element| {
                 Some(element.label.as_deref().unwrap_or_default()) == text(args[1])
@@ -164,6 +168,14 @@ impl Core {
             .collect();
         for id in unreached {
             self.destroy(id);
+        }
+        for &id in state.attrs.keys() {
+            if matches!(
+                self.control(id),
+                Some(Control::TextField | Control::TextArea)
+            ) {
+                self.changes.attributes.push(id);
+            }
         }
         for (&id, names) in &state.attrs {
             let stale: Vec<String> = self

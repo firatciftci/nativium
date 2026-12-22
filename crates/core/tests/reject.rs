@@ -244,3 +244,50 @@ fn a_node_the_repair_does_not_name_is_gone_until_it_is_created_again() {
     batch.send(&mut core).expect("ops apply");
     assert!(width(&mut core, 9).is_some_and(|width| width > 0.0));
 }
+
+#[test]
+fn a_reconciling_batch_clears_what_an_image_left_behind() {
+    let leftovers: [&[u32]; 2] = [
+        &[op::SET_ORIENTATION, 2, 6],
+        &[
+            op::SET_INTRINSIC_SIZE,
+            2,
+            20.0_f32.to_bits(),
+            80.0_f32.to_bits(),
+            0.25_f32.to_bits(),
+        ],
+    ];
+    for leftover in leftovers {
+        let mut core = Core::new(Box::new(Ahem));
+        let mut image = Batch::default();
+        image.create(2, "img").insert(0, BODY).insert(BODY, 2);
+        image.op(&[op::SET_NATURAL_SIZE, 2, 100, 50]);
+        image.send(&mut core).expect("ops apply");
+        let before = width(&mut core, 2);
+        let mut batch = Batch::default();
+        batch.op(leftover);
+        batch.send(&mut core).expect("ops apply");
+        assert_ne!(reconcile(&mut core, &image), "0");
+        assert_eq!(width(&mut core, 2), before);
+        assert_eq!(reconcile(&mut core, &image), "0");
+    }
+}
+
+#[test]
+fn a_reconciling_batch_draws_text_fields_again() {
+    let mut core = Core::new(Box::new(Ahem));
+    let mut batch = Batch::default();
+    batch
+        .create(2, "input")
+        .create(3, "textarea")
+        .create(4, "p");
+    batch.op(&[op::INSERT, BODY, 4, op::NONE, op::INSERT, BODY, 3, 4]);
+    batch.op(&[op::INSERT, BODY, 2, 3]).insert(0, BODY);
+    batch.send(&mut core).expect("ops apply");
+    core.take_changes();
+    assert_eq!(reconcile(&mut core, &batch), "0");
+    let mut fields = core.take_changes().attributes;
+    fields.sort_unstable();
+    fields.dedup();
+    assert_eq!(fields, [2, 3]);
+}

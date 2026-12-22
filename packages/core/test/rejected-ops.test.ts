@@ -436,6 +436,39 @@ describe("a batch with an op the engine rejects", () => {
     },
   );
 
+  it("changes the document of an iframe that left after a repair", async () => {
+    const app = launch(() => {});
+    const reports: Array<string> = [];
+    rejections.report = (message) => {
+      reports.push(message);
+    };
+    const [gone, kept] = [1, 2].map(() => {
+      const frame = document.createElement("iframe");
+      document.body.append(frame);
+      return frame;
+    }) as [HTMLIFrameElement, HTMLIFrameElement];
+    app.settle();
+    const left = gone.contentDocument!;
+    const shown = kept.contentDocument!;
+    gone.remove();
+    app.settle();
+    plantOps(REMOVE, ABSENT);
+    app.settle();
+    for (const owner of [left, shown]) {
+      owner.documentElement.remove();
+      const html = owner.createElement("html");
+      const body = owner.createElement("body");
+      body.append("changed");
+      html.append(body);
+      owner.append(html);
+      app.settle();
+    }
+    expect(drawnText(app)).toBe("changed");
+    await Promise.resolve();
+    expect(reports).toHaveLength(1);
+    await app.destroy();
+  });
+
   it("keeps the page when the rebuild never reaches the engine", async () => {
     const app = launch(build);
     const reports: Array<string> = [];
