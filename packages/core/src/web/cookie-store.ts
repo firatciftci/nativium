@@ -10,7 +10,9 @@ import {
   withEventHandlers,
 } from "./events.ts";
 import { idl, slotted } from "./idl.ts";
+import { trimmed } from "./trim.ts";
 
+const EDGES = "\t ";
 type SameSite = "strict" | "lax" | "none";
 type Item = {
   domain: string | null;
@@ -113,10 +115,6 @@ function sameSiteOf(value: unknown, type: string, where: string): SameSite {
       `${where}Failed to read the 'sameSite' property from '${type}': The provided value '${text}' is not a valid enum value of type CookieSameSite.`,
     );
   return text as SameSite;
-}
-
-function trimmed(text: string): string {
-  return text.replaceAll(/^[\t ]+|[\t ]+$/gu, "");
 }
 
 function documentURL(slot: Slot): URL {
@@ -377,13 +375,16 @@ export class CookieStore extends EventTarget {
       init.expires == null
         ? null
         : timestamp(init.expires, "CookieInit", where);
-    const name = trimmed(usv(member(init, "name", "CookieInit", where)));
+    const name = trimmed(usv(member(init, "name", "CookieInit", where)), EDGES);
     const pathOption = init.path === undefined ? "/" : usv(init.path);
     const sameSite =
       init.sameSite === undefined
         ? "strict"
         : sameSiteOf(init.sameSite, "CookieInit", where);
-    const value = trimmed(usv(member(init, "value", "CookieInit", where)));
+    const value = trimmed(
+      usv(member(init, "value", "CookieInit", where)),
+      EDGES,
+    );
     checkPair(name, value, where);
     const domain = checkedDomain(domainOption, url, where);
     const path = checkedPath(pathOption, url, where);
@@ -414,6 +415,7 @@ export class CookieStore extends EventTarget {
     const domainOption = options.domain == null ? null : usv(options.domain);
     const name = trimmed(
       usv(member(options, "name", "CookieStoreDeleteOptions", where)),
+      EDGES,
     );
     const pathOption = options.path === undefined ? "/" : usv(options.path);
     const domain = checkedDomain(domainOption, url, where);

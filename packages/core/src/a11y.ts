@@ -748,8 +748,9 @@ function withMarkers(item: AXNode): Array<AXNode> {
 type Presentation = { isTrimmed: boolean; isCollapsed: boolean };
 
 function urlBase(url: string): string {
-  const trimmed = url.replace(/\/+$/, "");
-  const segment = trimmed.slice(trimmed.lastIndexOf("/") + 1);
+  let end = url.length;
+  while (url[end - 1] === "/") end -= 1;
+  const segment = url.slice(url.lastIndexOf("/", end - 1) + 1, end);
   const dot = segment.lastIndexOf(".");
   return dot === -1 ? segment : segment.slice(0, dot);
 }

@@ -11,6 +11,7 @@ import {
 import { Request, setInitiator, synchronousFetch } from "./fetch.ts";
 import { Blob } from "./form-data.ts";
 import { idl, slotted } from "./idl.ts";
+import { HTTP_WHITESPACE, trimmed } from "./trim.ts";
 
 const UNSENT = 0;
 const OPENED = 1;
@@ -474,7 +475,7 @@ class Transfer {
         `'${key}' is not a valid HTTP header field name.`,
         "SyntaxError",
       );
-    const text = String(value).replaceAll(/^[\t\n\r ]+|[\t\n\r ]+$/g, "");
+    const text = trimmed(String(value), HTTP_WHITESPACE);
     const lower = key.toLowerCase();
     const existing = this.headers.find(
       ([header]) => header.toLowerCase() === lower,

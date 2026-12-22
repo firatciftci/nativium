@@ -3,6 +3,7 @@ import { Event, missingArguments, trust } from "./events.ts";
 import { idl } from "./idl.ts";
 import { cspViolationBody, queueReport, reportingHooks } from "./reporting.ts";
 import { backends } from "./subtle-backend.ts";
+import { ASCII_WHITESPACE, trimmed } from "./trim.ts";
 
 export type Disposition = "enforce" | "report";
 export type DeclaredPolicy = {
@@ -180,7 +181,7 @@ function parseDirective(
   directives: Map<string, Directive>,
   isMeta: boolean,
 ): void {
-  const text = token.replaceAll(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/gu, "");
+  const text = trimmed(token, ASCII_WHITESPACE);
   if (text === "") return;
   const [rawName = "", ...values] = text.split(/[\t\n\f\r ]+/u);
   const name = rawName.toLowerCase();

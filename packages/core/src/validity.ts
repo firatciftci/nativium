@@ -8,6 +8,7 @@ import {
   temporalRange,
 } from "./temporal.ts";
 import { parseColor } from "./web/canvas-sources.ts";
+import { ASCII_WHITESPACE, trimmed } from "./web/trim.ts";
 
 type Attributes = Pick<ReadonlyMap<string, string>, "get" | "has">;
 
@@ -87,12 +88,8 @@ function stripNewlines(text: string): string {
   return text.replaceAll(/[\n\r]/g, "");
 }
 
-function trimWhitespace(text: string): string {
-  return text.replaceAll(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, "");
-}
-
 function colorValue(value: string): string {
-  const color = parseColor(trimWhitespace(value));
+  const color = parseColor(trimmed(value, ASCII_WHITESPACE));
   if (color == null || color === "current") return "#000000";
   const [red, green, blue] = color;
   return `#${[red, green, blue]
@@ -140,14 +137,14 @@ export function sanitizeValue(
       return rangeValue(value, attributes);
     }
     case "url": {
-      return trimWhitespace(stripNewlines(value));
+      return trimmed(stripNewlines(value), ASCII_WHITESPACE);
     }
     case "email": {
-      const stripped = trimWhitespace(stripNewlines(value));
+      const stripped = trimmed(stripNewlines(value), ASCII_WHITESPACE);
       return attributes.has("multiple")
         ? stripped
             .split(",")
-            .map((part) => trimWhitespace(part))
+            .map((part) => trimmed(part, ASCII_WHITESPACE))
             .join(",")
         : stripped;
     }

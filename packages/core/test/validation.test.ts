@@ -106,3 +106,17 @@ it("shows the validation bubble next to the first invalid field and hides it whe
   expect(internals(app).web.bubbles).toHaveLength(4);
   await app.destroy();
 });
+
+it("trims a long run of spaces inside an email value in linear time", async () => {
+  const app = launch(Validation);
+  const email = field(app, "email");
+  const value = `a${" ".repeat(300_000)}b@c.d`;
+  const begun = performance.now();
+  email.value = ` ${value}\t`;
+  expect(email.value).toBe(value);
+  expect(email.validity.typeMismatch).toBe(true);
+  email.multiple = true;
+  expect(email.value).toBe(value);
+  expect(performance.now() - begun).toBeLessThan(2000);
+  await app.destroy();
+});

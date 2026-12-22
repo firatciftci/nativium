@@ -34,6 +34,7 @@ import {
   respondResource,
   startResource,
 } from "./performance.ts";
+import { ASCII_WHITESPACE, HTTP_WHITESPACE, trimmed } from "./trim.ts";
 import Uploads from "./uploads.native.ts";
 
 type HeadersInit = Headers | Array<[string, string]> | Record<string, string>;
@@ -86,7 +87,6 @@ function byCodePoint(a: string, b: string): number {
 }
 
 const TOKEN = /^[!#$%&'*+\-.^`|~\w]+$/;
-const EDGE_WHITESPACE = /^[\t\n\r ]+|[\t\n\r ]+$/g;
 const FORBIDDEN_IN_VALUE = /[\0\n\r]/;
 
 function headerName(name: string, context: string): string {
@@ -95,7 +95,7 @@ function headerName(name: string, context: string): string {
 }
 
 function headerValue(value: string, context: string): string {
-  const normalized = value.replaceAll(EDGE_WHITESPACE, "");
+  const normalized = trimmed(value, HTTP_WHITESPACE);
   if (FORBIDDEN_IN_VALUE.test(normalized))
     throw new TypeError(`${context}Invalid value`);
   return normalized;
@@ -1127,15 +1127,14 @@ function blobResponse(
 }
 
 const MIME_TOKEN = /^[\w!#$%&'*+.^`|~-]+\/[\w!#$%&'*+.^`|~-]+$/;
-const ASCII_WHITESPACE = /^[\t\n\f\r ]+|[\t\n\f\r ]+$/g;
 
 function dataType(type: string): string {
   const [essence = "", ...parameters] = (
     type.startsWith(";") ? `text/plain${type}` : type
   ).split(";");
-  const trimmed = essence.replaceAll(ASCII_WHITESPACE, "").toLowerCase();
-  if (!MIME_TOKEN.test(trimmed)) return "text/plain;charset=US-ASCII";
-  const kept: Array<string> = [trimmed];
+  const mime = trimmed(essence, ASCII_WHITESPACE).toLowerCase();
+  if (!MIME_TOKEN.test(mime)) return "text/plain;charset=US-ASCII";
+  const kept: Array<string> = [mime];
   for (const parameter of parameters) {
     const equals = parameter.indexOf("=");
     const name = parameter.slice(0, equals).trimStart().toLowerCase();
@@ -1153,7 +1152,7 @@ function dataResponse(
   const url = request.url.split("#", 1)[0] ?? request.url;
   const comma = url.indexOf(",");
   if (comma === -1) throw new TypeError("Failed to fetch");
-  let type = url.slice(5, comma).replaceAll(ASCII_WHITESPACE, "");
+  let type = trimmed(url.slice(5, comma), ASCII_WHITESPACE);
   let binary = url
     .slice(comma + 1)
     .replaceAll(/%([\dA-F]{2})/gi, (_, hex: string) =>

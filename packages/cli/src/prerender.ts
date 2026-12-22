@@ -58,7 +58,10 @@ export async function prerender(
                 ? target + value.slice(traffic.own.length)
                 : value,
             );
-        const answer = await fetch(new URL(request.url ?? "/", origin.url), {
+        const route = request.url ?? "/";
+        if (!route.startsWith("/"))
+          throw new Error(`${route} is not a path on this origin`);
+        const answer = await fetch(new URL(target + route), {
           method: request.method ?? "GET",
           headers,
           body: await bodyOf(request),
@@ -74,7 +77,7 @@ export async function prerender(
           answer.status === 200 &&
           !BINARY.test(type)
         )
-          responses[request.url ?? "/"] = {
+          responses[route] = {
             status: 200,
             headers: kept,
             body: body.toString("utf8"),

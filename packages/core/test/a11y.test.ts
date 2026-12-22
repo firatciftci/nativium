@@ -927,3 +927,35 @@ it("leaves an unnamed graphics symbol out of a screen reader that collapses text
   };
   expect(readerMismatches(root, reader)).toEqual([]);
 });
+
+function labelOf(url: string): string | undefined {
+  const root: AXNode = {
+    id: 1,
+    role: "RootWebArea",
+    name: "",
+    children: [{ id: 2, role: "image", kind: "image", name: "", url }],
+  };
+  const reader: ReaderTree = {
+    active: true,
+    collapsesText: true,
+    containers: [
+      {
+        surface: 0,
+        elements: [{ id: 2, kind: "image", label: "?", frame: [0, 0, 0, 0] }],
+      },
+    ],
+  };
+  const [problem = ""] = readerMismatches(root, reader);
+  return /label "\?" on the screen reader, not "(.*)"/.exec(problem)?.[1];
+}
+
+it("names an unnamed image after the last segment of its URL, however many slashes surround it", () => {
+  expect(labelOf("https://a.test/icons/cart.svg")).toBe("cart");
+  expect(labelOf("https://a.test/icons//")).toBe("icons");
+  expect(labelOf("cart.min.svg/")).toBe("cart.min");
+  expect(labelOf("cart")).toBe("cart");
+  expect(labelOf("///")).toBe("");
+  const begun = performance.now();
+  expect(labelOf(`https://a.test/${"/".repeat(300_000)}cart.svg`)).toBe("cart");
+  expect(performance.now() - begun).toBeLessThan(2000);
+});
