@@ -629,6 +629,7 @@ pub struct ComputedStyle {
     pub float: Float,
     pub clear: Float,
     pub flow_root: bool,
+    pub inline_level: bool,
     pub ruby: bool,
     pub inset: [Option<Len>; 4],
     pub width: Option<Len>,
@@ -1125,6 +1126,7 @@ impl ComputedStyle {
             float: Float::None,
             clear: Float::None,
             flow_root: false,
+            inline_level: false,
             ruby: false,
             inset: [None; 4],
             width: None,
@@ -9102,6 +9104,7 @@ impl Styler {
             )
             || is_out_of_flow
             || style.float != Float::None;
+        style.inline_level = style.display.is_inline_level();
         if blockifies {
             style.display = match style.display {
                 Display::Inline | Display::InlineBlock | Display::RubyText => Display::Block,

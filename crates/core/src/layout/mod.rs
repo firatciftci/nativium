@@ -29,7 +29,7 @@ use taffy::{
     TraverseTree,
 };
 
-use crate::style::{ComputedStyle, ContentSize, Display, Position};
+use crate::style::{ComputedStyle, ContentSize, Display, Position, TextAlign};
 use crate::text::{Fonts, TextMeasurer};
 use crate::tree::{HTML, Kind, NodeId, NodeVec, Pseudo, Tree, is_pseudo};
 use crate::values::{Len, Rgba};
@@ -1342,6 +1342,7 @@ pub fn affects_layout(a: &ComputedStyle, b: &ComputedStyle) -> bool {
         || a.generated.list_item != b.generated.list_item
         || a.generated.list_style_inside != b.generated.list_style_inside
         || a.position != b.position
+        || a.inline_level != b.inline_level
         || a.font_size != b.font_size
         || a.font_weight != b.font_weight
         || a.language != b.language
@@ -2793,8 +2794,23 @@ impl<'a> Layout<'a> {
     }
 
     fn has_inline(&self, run: &[NodeId]) -> bool {
-        run.iter()
-            .any(|&node| self.is_inline_level(node) && !self.collapsible_blank(&[node]))
+        run.iter().any(|&node| {
+            (self.is_inline_level(node) && !self.collapsible_blank(&[node]))
+                || self.is_aligned_static(node)
+        })
+    }
+
+    fn is_aligned_static(&self, node: NodeId) -> bool {
+        self.style(node)
+            .is_some_and(|style| is_out_of_flow(style) && style.inline_level)
+            && self
+                .tree
+                .node(node)
+                .parent
+                .and_then(|parent| self.style(parent))
+                .is_some_and(|style| {
+                    !matches!(style.text_align, TextAlign::Start | TextAlign::Justify)
+                })
     }
 
     fn is_part(&self, node: NodeId) -> bool {
@@ -3571,10 +3587,10 @@ impl<'a> Layout<'a> {
         };
         let rtl = style.rtl;
         let factor = match style.text_align {
-            crate::style::TextAlign::WebkitCenter if rtl => -0.5,
-            crate::style::TextAlign::WebkitCenter => 0.5,
-            crate::style::TextAlign::WebkitRight if !rtl => 1.0,
-            crate::style::TextAlign::WebkitLeft if rtl => -1.0,
+            TextAlign::WebkitCenter if rtl => -0.5,
+            TextAlign::WebkitCenter => 0.5,
+            TextAlign::WebkitRight if !rtl => 1.0,
+            TextAlign::WebkitLeft if rtl => -1.0,
             _ => return,
         };
         let (padding, border) = edges(style, inputs.parent_size.width.unwrap_or(0.0));

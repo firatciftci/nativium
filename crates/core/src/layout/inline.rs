@@ -5382,20 +5382,39 @@ impl Layout<'_> {
                     }
                     ItemKind::Oof => {
                         let child = inline.oofs[item.aux as usize];
-                        let x = ox + offset + unit.x;
-                        let y = oy + top;
-                        let position_style =
-                            self.style(item.node)
-                                .map_or(taffy::Position::Absolute, |style| match style.position {
-                                    Position::Fixed => taffy::Position::Fixed,
-                                    _ => taffy::Position::Absolute,
+                        let style = self.style(item.node).expect("styled");
+                        let (x, y) = if style.inline_level {
+                            (ox + offset + unit.x, oy + top)
+                        } else {
+                            let follows = content
+                                && units[..position].iter().any(|unit| {
+                                    !matches!(
+                                        inline.items[unit.item as usize].kind,
+                                        ItemKind::Oof | ItemKind::Float
+                                    )
                                 });
+                            (
+                                origin.0 + if rtl { width } else { 0.0 },
+                                oy + top + if follows { height } else { 0.0 },
+                            )
+                        };
+                        let position_style = match style.position {
+                            Position::Fixed => taffy::Position::Fixed,
+                            _ => taffy::Position::Absolute,
+                        };
                         oof.push(OofCandidate {
                             node: taffy::NodeId::from(child),
                             order: item.aux,
                             position: position_style,
                             static_position: Point {
-                                x: AxisStaticPosition::from_edge(x, AxisStaticEdge::Start),
+                                x: AxisStaticPosition::from_edge(
+                                    x,
+                                    if rtl {
+                                        AxisStaticEdge::End
+                                    } else {
+                                        AxisStaticEdge::Start
+                                    },
+                                ),
                                 y: AxisStaticPosition::from_edge(y, AxisStaticEdge::Start),
                             },
                         });
