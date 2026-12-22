@@ -1,0 +1,62 @@
+<div id="app">
+  <header>h</header>
+  <main><div class="fill">c</div></main>
+</div>
+<div class="column floor">
+  <p>one</p>
+  <p>one<br />two</p>
+</div>
+<div class="column">
+  <p class="scroll">one<br />two</p>
+  <p>one</p>
+</div>
+<div class="column fixed">
+  <p><b class="fill">one</b></p>
+  <p>one<br />two</p>
+</div>
+<div class="column floor">
+  <p class="px"><b class="fill">one</b></p>
+</div>
+<div class="row"><p>one</p><p>three four</p></div>
+
+<style>
+  html,
+  body {
+    height: 100%;
+  }
+  #app {
+    min-height: 100%;
+    display: flex;
+    flex-direction: column;
+  }
+  main {
+    flex: 1;
+  }
+  .fill {
+    display: block;
+    height: 100%;
+  }
+  .column {
+    display: flex;
+    flex-direction: column;
+  }
+  .floor {
+    min-height: 100px;
+  }
+  .fixed {
+    height: 100px;
+  }
+  .row {
+    display: inline-flex;
+  }
+  p {
+    flex: 1;
+    margin: 0;
+  }
+  .scroll {
+    overflow: hidden;
+  }
+  .px {
+    flex-basis: 0;
+  }
+</style>

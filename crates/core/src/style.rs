@@ -651,6 +651,7 @@ pub struct ComputedStyle {
     pub flex_grow: f32,
     pub flex_shrink: f32,
     pub flex_basis: Option<Len>,
+    pub flex_basis_percent: bool,
     pub justify_content: JustifyContent,
     pub align_items: AlignItems,
     pub align_self: Option<AlignItems>,
@@ -1148,6 +1149,7 @@ impl ComputedStyle {
             flex_grow: 0.0,
             flex_shrink: 1.0,
             flex_basis: None,
+            flex_basis_percent: false,
             justify_content: JustifyContent::NORMAL,
             align_items: AlignItems::NORMAL,
             align_self: None,
@@ -3299,6 +3301,7 @@ impl ComputedStyle {
             "flex-shrink" => self.flex_shrink = from.flex_shrink,
             "flex-basis" => {
                 self.flex_basis = from.flex_basis;
+                self.flex_basis_percent = from.flex_basis_percent;
                 self.copy_content_size(name, from);
             }
             "justify-content" | "align-items" | "align-self" | "align-content"
@@ -3775,6 +3778,7 @@ impl ComputedStyle {
                 }
                 _ => len(value)
                     .map(|v| {
+                        self.flex_basis_percent = value.ends_with('%');
                         self.flex_basis = Some(if v == Len::ZERO && value.ends_with('%') {
                             Len::ZERO_PERCENT
                         } else {

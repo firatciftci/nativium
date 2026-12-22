@@ -550,7 +550,12 @@ fn flow_style(style: &ComputedStyle) -> Style {
         flex_wrap: style.flex_wrap,
         flex_grow: style.flex_grow,
         flex_shrink: style.flex_shrink,
-        flex_basis: sized(style, "flex-basis", style.flex_basis),
+        flex_basis: match style.flex_basis {
+            Some(basis) if style.flex_basis_percent && basis == Len::ZERO => {
+                Dimension::percent(0.0)
+            }
+            basis => sized(style, "flex-basis", basis),
+        },
         justify_content: if style.spelling[crate::style::JUSTIFY_CONTENT].flips(style.rtl) {
             flip_content(style.justify_content)
         } else {
