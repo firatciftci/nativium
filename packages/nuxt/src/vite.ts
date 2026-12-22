@@ -185,8 +185,12 @@ async function dev(
     "upgrade",
     (incoming: IncomingMessage, socket: Duplex, head: Buffer) => {
       const url = incoming.url ?? "/";
-      if (url.startsWith(assets) || new URL(url, origin).pathname === HUB_PATH)
+      const pathname = URL.parse(url, origin)?.pathname;
+      if (pathname == null) {
+        socket.destroy();
         return;
+      }
+      if (pathname === HUB_PATH || url.startsWith(assets)) return;
       server.upgrade(incoming, socket, head);
     },
   );

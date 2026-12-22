@@ -1,6 +1,10 @@
 import type { Buffer } from "node:buffer";
 import type { ChildProcess } from "node:child_process";
-import { Controller, HeadlessHost } from "@nativium/core/internal/dev";
+import {
+  Controller,
+  HeadlessHost,
+  withToken,
+} from "@nativium/core/internal/dev";
 import { spawn } from "node:child_process";
 import {
   existsSync,
@@ -10,12 +14,14 @@ import {
   statSync,
 } from "node:fs";
 import { createServer } from "node:http";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import process, { env } from "node:process";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { expect, it, vi } from "vitest";
+import { onHost } from "#phones";
 import { liveServers } from "nativium/internal/servers";
 import { releaseBuild, releaseCopy } from "./release.ts";
 import { testOnVm } from "./vm.ts";
@@ -276,6 +282,88 @@ export function testFramework(name: string, title: string): void {
       host.close();
       server.close();
       rmSync(out, { recursive: true, force: true });
+    }
+  }, 300_000);
+}
+
+async function statusOf(url: string): Promise<number> {
+  const { status } = await fetch(url);
+  return status;
+}
+
+async function opened(url: string): Promise<WebSocket> {
+  const socket = new WebSocket(url);
+  await new Promise<void>((resolve, reject) => {
+    socket.addEventListener("open", () => resolve());
+    socket.addEventListener("error", () => reject(new Error("refused")));
+  });
+  return socket;
+}
+
+async function inspects(url: string): Promise<unknown> {
+  const response = await fetch(withToken(new URL("/json/list", url).href));
+  const [target] = (await response.json()) as Array<{
+    webSocketDebuggerUrl: string;
+  }>;
+  const socket = await opened(target?.webSocketDebuggerUrl ?? "");
+  const reply = new Promise((resolve) => {
+    socket.addEventListener("message", ({ data }) => {
+      resolve(JSON.parse(String(data)));
+    });
+    socket.addEventListener("close", () => resolve("closed"));
+  });
+  const expression = "6 * 7";
+  socket.send(
+    JSON.stringify({
+      id: 1,
+      method: "Runtime.evaluate",
+      params: { expression },
+    }),
+  );
+  const answer = await reply;
+  socket.close();
+  return answer;
+}
+
+async function upgrade(url: string, target: string): Promise<void> {
+  const { port, host } = new URL(url);
+  await new Promise<void>((resolve, reject) => {
+    const socket = connect(Number(port), "127.0.0.1", () => {
+      socket.write(
+        `GET ${target} HTTP/1.1\r\nHost: ${host}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n`,
+      );
+    });
+    socket.setTimeout(1000, () => socket.destroy());
+    socket.on("error", reject);
+    socket.on("close", () => resolve());
+    socket.resume();
+  });
+}
+
+export function testNetwork(name: string, title: string): void {
+  const root = fileURLToPath(
+    new URL(`../../../../frameworks/${name}`, import.meta.url),
+  );
+
+  it(`keeps ${title}'s dev server running after a broken address, and open to DevTools`, async () => {
+    const { child, output, started } = devServer(root, ["headless"]);
+    try {
+      const url = await started;
+      await vi.waitFor(async () => {
+        expect(await statusOf(onHost(url, "127.0.0.1"))).toBe(200);
+      }, SETTLE);
+      for (const target of ["//", "/__nativium/inspector/%"])
+        await upgrade(url, target);
+      expect(await statusOf(url), output.join("")).toBe(200);
+      expect(child.exitCode, output.join("")).toBeNull();
+      expect(await inspects(url)).toMatchObject({
+        id: 1,
+        result: { result: { value: 42 } },
+      });
+    } catch (error) {
+      throw new Error(`${String(error)}\n${output.join("")}`, { cause: error });
+    } finally {
+      await stop(child);
     }
   }, 300_000);
 }

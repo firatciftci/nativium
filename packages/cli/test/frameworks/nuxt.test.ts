@@ -11,6 +11,7 @@ import {
   rendersWithoutOrigin,
   stop,
   tap,
+  testNetwork,
   walkRoutes,
   webServer,
 } from "./harness.ts";
@@ -70,5 +71,7 @@ it("runs Nuxt in a release build, with its first route in the bundle and server 
     rmSync(out, { recursive: true, force: true });
   }
 }, 300_000);
+
+testNetwork("nuxt", "Nuxt");
 
 testOnVm("frameworks/nuxt");
