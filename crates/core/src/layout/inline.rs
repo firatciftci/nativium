@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use taffy::util::{MaybeMath, MaybeResolve};
 use taffy::{
     AvailableSpace, AxisStaticEdge, AxisStaticPosition, Baselines, BlockContext,
     BlockFormattingContext, FloatInsets, LayoutInput, LayoutOutput, OofCandidate, OofCandidates,
@@ -5582,6 +5583,15 @@ impl Layout<'_> {
             .filter(|_| inputs.sizing_mode == SizingMode::InherentSize)
             .and_then(|element| self.style(element))
             .and_then(|style| style.content_size("width"));
+        let bounds = [style.min_size.width, style.max_size.width].map(|bound| {
+            (inputs.sizing_mode == SizingMode::InherentSize)
+                .then(|| bound.maybe_resolve(inputs.parent_size.width, super::resolve_calc))
+                .flatten()
+                .map(|bound| match style.box_sizing {
+                    taffy::BoxSizing::BorderBox => (bound - horizontal).max(0.0),
+                    taffy::BoxSizing::ContentBox => bound,
+                })
+        });
         let mut performed: Option<(f32, Arranged)> = None;
         let mut output =
             taffy::compute_leaf_layout(inputs, &*style, super::resolve_calc, |known, available| {
@@ -5613,6 +5623,11 @@ impl Layout<'_> {
                     (None, AvailableSpace::MaxContent, None) => {
                         self.intrinsic(&mut inline, inputs.parent_size.width).1
                     }
+                };
+                let width = if known.width.is_none() {
+                    width.maybe_clamp(bounds[0], bounds[1])
+                } else {
+                    width
                 };
                 if !perform && (inputs.axis == RequestedAxis::Horizontal || known.height.is_some())
                 {

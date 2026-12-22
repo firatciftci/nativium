@@ -1,0 +1,49 @@
+<div class="a">aa bb cc</div>
+<div class="b">aa bb cc</div>
+<div class="c">aa bb cc</div>
+<div class="d">aa bb cc</div>
+<div class="flex"><div class="a">aa bb cc</div></div>
+<div class="abs"><div class="a">aa bb cc</div></div>
+<div class="host"><div class="float">aa bb cc</div></div>
+<div class="e"><p>aa bb cc</p></div>
+
+<style>
+  .a {
+    width: max-content;
+    max-width: 50px;
+  }
+  .b {
+    width: min-content;
+    min-width: 80px;
+  }
+  .c {
+    width: fit-content;
+    max-width: 50px;
+  }
+  .d {
+    width: max-content;
+    min-width: 200px;
+  }
+  .flex {
+    display: flex;
+  }
+  .abs {
+    position: relative;
+    height: 60px;
+  }
+  .abs .a {
+    position: absolute;
+  }
+  .host {
+    height: 60px;
+  }
+  .float {
+    float: left;
+    width: max-content;
+    max-width: 50px;
+  }
+  .e {
+    width: max-content;
+    max-width: 50%;
+  }
+</style>
