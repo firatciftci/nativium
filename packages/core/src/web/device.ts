@@ -1,4 +1,5 @@
 import { sourceState } from "#native/permissions";
+import { WriteQueue } from "#native/write-queue";
 import type { BatteryReading, NetworkReading } from "./device.native.ts";
 import Device from "./device.native.ts";
 import {
@@ -153,13 +154,18 @@ const current = { type: "portrait-primary", angle: 0 };
 const pendingLock: { reject: ((error: unknown) => void) | null } = {
   reject: null,
 };
+const orientationCalls = new WriteQueue();
+
+async function inTurn(call: () => Promise<void>): Promise<void> {
+  await orientationCalls.add("orientation", call);
+}
 
 async function applyLock(
   type: string,
   lock: PromiseWithResolvers<void>,
 ): Promise<void> {
   try {
-    await Device.lockOrientation(type);
+    await inTurn(async () => Device.lockOrientation(type));
     if (pendingLock.reject === lock.reject) lock.resolve();
   } catch (error) {
     if (pendingLock.reject === lock.reject) lock.reject(error);
@@ -219,7 +225,9 @@ export class ScreenOrientation extends EventTarget {
 
   unlock(): void {
     cancelLock();
-    Device.unlockOrientation();
+    void inTurn(async () => {
+      Device.unlockOrientation();
+    });
   }
 }
 

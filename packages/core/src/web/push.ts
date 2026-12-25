@@ -12,8 +12,10 @@ import { DOMException } from "./events.ts";
 import { fromBase64, toBase64 } from "./notification-objects.ts";
 import Notifications from "./notifications.native.ts";
 import {
+  closeInTurn,
   notificationPermission,
   requestNotificationPermission,
+  showInTurn,
 } from "./notifications.ts";
 import { decryptPush, enforceUserVisible } from "./push-objects.ts";
 import Native from "./push.native.ts";
@@ -37,10 +39,12 @@ const records = new EngineRecords<Array<Stored>>(
   (text) => JSON.parse(text ?? "[]") as Array<Stored>,
   (list) => (list.length === 0 ? null : JSON.stringify(list)),
 );
-const state: { deliver: Deliver | null; budget: PushBudget | null } = {
-  deliver: null,
-  budget: null,
-};
+const state: {
+  deliver: Deliver | null;
+  budget: PushBudget | null;
+  subscribing: number;
+  unregistering: Promise<void> | null;
+} = { deliver: null, budget: null, subscribing: 0, unregistering: null };
 
 function storageError(prefix: string): DOMException {
   return new DOMException(`${prefix}storage error`, "AbortError");
@@ -92,6 +96,19 @@ export async function subscribePush(
     );
   }
   useFamily("push");
+  state.subscribing += 1;
+  try {
+    const stored = await subscription(scope, encodedKey);
+    list.push(stored);
+    records.save();
+    return recordOf(stored);
+  } finally {
+    state.subscribing -= 1;
+  }
+}
+
+async function subscription(scope: string, key: string): Promise<Stored> {
+  await state.unregistering;
   let base: string;
   try {
     base = await Native.register();
@@ -104,20 +121,24 @@ export async function subscribePush(
     true,
     ["deriveBits"],
   );
-  const stored: Stored = {
+  return {
     id,
     scope,
     endpoint: `${base}${base.includes("?") ? "&" : "?"}subscription=${id}`,
-    key: encodedKey,
+    key,
     p256dh: toBase64(
       new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey)),
     ),
     auth: toBase64(crypto.getRandomValues(new Uint8Array(16))),
     privateKey: await crypto.subtle.exportKey("jwk", pair.privateKey),
   };
-  list.push(stored);
-  records.save();
-  return recordOf(stored);
+}
+
+async function unregister(): Promise<void> {
+  try {
+    await Native.unregister();
+  } catch {}
+  state.unregistering = null;
 }
 
 export async function pushSubscription(
@@ -133,10 +154,10 @@ export async function isUnsubscribed(scope: string): Promise<boolean> {
   if (index === -1) return false;
   list.splice(index, 1);
   records.save();
-  if (list.length === 0 && Native.supported)
-    try {
-      await Native.unregister();
-    } catch {}
+  if (list.length === 0 && Native.supported && state.subscribing === 0) {
+    state.unregistering = unregister();
+    await state.unregistering;
+  }
   return true;
 }
 
@@ -163,9 +184,9 @@ const visibilityHost: VisibilityHost = {
     state.budget = budget;
     budgets.save(JSON.stringify(budget));
   },
-  show: async (request) => Notifications.show(request),
+  show: showInTurn,
   close: (key) => {
-    Notifications.close([key]);
+    closeInTurn([key]);
   },
 };
 

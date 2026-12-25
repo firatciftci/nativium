@@ -4,6 +4,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-25: Calls an app doesn't await take effect in the order it made them
+
+- The hosts run each async native call as its own task, and a synchronous call can pass one that is still running, so the order has to come from our side. It comes from the module that makes the calls, not from the bridge: only the module knows which calls depend on each other (one notification's tag, for example). A rule in the bridge could only order all the calls of a module, and a notification whose picture takes 90 seconds to fail would then hold up every other one. A module sends the next call only after JavaScript has the answer to the one before it, so the order doesn't depend on which threads the host uses.
+- Notifications with one key (a scope and a tag) are shown, replaced, and closed one at a time. One that was replaced or closed before its turn is never shown, so at most one slow picture is waited for. `getNotifications()` leaves out a notification that is still being shown, and no longer drops its record, without which a tap on it did nothing on Android.
+- `screen.orientation.unlock()` runs after the `lock()` before it. The promise of that `lock()` still rejects at once, as in Chromium.
+- `pushManager.subscribe()` waits for an unregistration that is still running, and `unsubscribe()` doesn't unregister the app while another `subscribe()` is running. Two registrations don't wait for each other, because iOS may never answer one while the phone is offline.
+
 ### 2026-12-24: On iOS, a dialog waits until it can be shown
 
 - UIKit drops a view controller that is presented while another one is still opening or closing. `alert()`, `confirm()`, and `prompt()` right after a sheet closed therefore returned at once, unseen, as if the user had canceled. They now wait until the topmost controller has settled, and then for the answer. JavaScript's thread does that first wait, by asking again every 16 ms: a wait inside the dialog's own call would run in a block of the main queue, which then never drains, and UIKit needs it to finish closing the sheet.
@@ -18,6 +25,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - A worker's keepalive fetch ends with its worker or its page, because Chromium cancels it in both cases.
 - Beacons and keepalive fetches share one quota of 64 KiB of bodies in flight. A fetch over it fails with "Failed to fetch", and `sendBeacon()` returns `false`.
 - A `no-cors` request that a redirect takes to another origin sends `Origin: null` from there on, as Chromium does, also while the page is open.
+
 ### 2026-12-25: The top layer follows the document
 
 - An element in the top layer is laid out, painted, and hit only while it and every element around it have boxes. An ancestor with `display: none`, skipped contents (`content-visibility`), a closed `<details>`, or a host without a slot takes it off the screen with its `::backdrop`. It stays in the top layer, so it comes back with its ancestor, and a modal dialog that isn't drawn still blocks the page, as in Chromium.

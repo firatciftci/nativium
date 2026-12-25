@@ -4,11 +4,15 @@ import {
   sourceRequest,
   watchPermissions,
 } from "#native/permissions";
+import { WriteQueue } from "#native/write-queue";
 import type {
   NotificationRecord,
   StoredNotification,
 } from "./notification-objects.ts";
-import type { NotificationResponse } from "./notifications.native.ts";
+import type {
+  NotificationRequest,
+  NotificationResponse,
+} from "./notifications.native.ts";
 import { EngineRecords, pageRecords } from "./engine-records.ts";
 import { DOMException } from "./events.ts";
 import {
@@ -42,6 +46,29 @@ const state: {
   respond: Respond | null;
   watchers: Set<(permission: NotificationPermission) => void>;
 } = { respond: null, watchers: new Set() };
+const calls = new WriteQueue();
+const showing = new Set<string>();
+
+export async function showInTurn(
+  request: NotificationRequest,
+  isCurrent: () => boolean = () => true,
+): Promise<void> {
+  showing.add(request.id);
+  try {
+    await calls.add(request.key, async () => {
+      if (isCurrent()) await Native.show(request);
+    });
+  } finally {
+    showing.delete(request.id);
+  }
+}
+
+export function closeInTurn(keys: Array<string>): void {
+  for (const key of keys)
+    void calls.add(key, async () => {
+      Native.close([key]);
+    });
+}
 
 function fromState(value: string): NotificationPermission {
   if (value === "granted" || value === "denied") return value;
@@ -91,7 +118,10 @@ export async function showNotification(
     if (item.key === stored.key) all.delete(other);
   all.set(stored.id, stored);
   records.save();
-  await Native.show(notificationRequest(stored));
+  await showInTurn(
+    notificationRequest(stored),
+    () => records.tryRead()?.has(stored.id) === true,
+  );
 }
 
 export async function listNotifications(
@@ -100,25 +130,23 @@ export async function listNotifications(
   isTriggered: boolean,
 ): Promise<Array<NotificationRecord>> {
   if (!Native.supported) return [];
+  const all = records.tryRead() ?? new Map<string, Stored>();
+  const settled = [...all.keys()].filter((id) => !showing.has(id));
   const displayed = await Native.displayed();
   const shown = new Set(displayed.map(({ id }) => id));
   const scheduled = new Set(await Native.scheduled());
-  const all = records.tryRead() ?? new Map<string, Stored>();
   for (const { id, record } of displayed)
     if (record !== "" && !all.has(id)) all.set(id, parsed(record));
   let isPruned = false;
-  for (const id of all.keys())
-    if (!shown.has(id) && !scheduled.has(id)) {
-      all.delete(id);
-      isPruned = true;
-    }
+  for (const id of settled)
+    if (!shown.has(id) && !scheduled.has(id) && all.delete(id)) isPruned = true;
   if (isPruned) records.save();
   return [...all.values()]
     .filter(
       (stored) =>
         stored.scope === scope &&
         (tag === "" || stored.tag === tag) &&
-        (isTriggered || shown.has(stored.id)),
+        (shown.has(stored.id) || (isTriggered && scheduled.has(stored.id))),
     )
     .map((stored) => storedRecord(stored));
 }
@@ -126,7 +154,7 @@ export async function listNotifications(
 async function closeDisplayed(id: string): Promise<void> {
   const displayed = await Native.displayed();
   const record = displayed.find((shown) => shown.id === id)?.record ?? "";
-  if (record !== "") Native.close([parsed(record).key]);
+  if (record !== "") closeInTurn([parsed(record).key]);
 }
 
 export function closeNotification(id: string): void {
@@ -139,7 +167,7 @@ export function closeNotification(id: string): void {
   if (stored == null) return;
   all.delete(id);
   records.save();
-  Native.close([stored.key]);
+  closeInTurn([stored.key]);
 }
 
 export function forgetNotifications(scope: string): void {
@@ -153,7 +181,7 @@ export function forgetNotifications(scope: string): void {
     }
   if (keys.length === 0) return;
   records.save();
-  Native.close(keys);
+  closeInTurn(keys);
 }
 
 function parsed(record: string): Stored {
