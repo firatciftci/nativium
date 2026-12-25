@@ -99,6 +99,26 @@ export function longestFirst<T>(
   return items.toSorted((left, right) => orderOf(right) - orderOf(left));
 }
 
+export function isSchedulerTest(file: string): boolean {
+  return path.matchesGlob(file, "scripts/scheduler*.test.ts");
+}
+
+export function phasesOf<T>(
+  items: Array<T>,
+  fileOf: (item: T) => string,
+  workers: number,
+  isBeside = false,
+): Array<{ items: Array<T>; workers: number }> {
+  const isLast = (item: T) => !isBeside && isSchedulerTest(fileOf(item));
+  return [
+    { items: items.filter((item) => !isLast(item)), workers },
+    {
+      items: items.filter((item) => isLast(item)),
+      workers: Math.min(workers, Math.ceil(os.availableParallelism() / 4)),
+    },
+  ].filter((phase) => phase.items.length > 0);
+}
+
 export function pickAudits(
   hits: Array<{ file: string; ms: number; auditedAt: number }>,
   selected: Array<number>,

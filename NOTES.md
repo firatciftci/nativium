@@ -11,6 +11,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - For Gradle it reads `verification-metadata.xml`, which also names what the Android Gradle plugin uses while it builds. Of the packages with an advisory, only Guava was in the host itself: Media3 asks for 33.3.1, so the decoders now ask for 33.8.0. The others only run during a build, and `tools/advisories.toml` says so.
 - It doesn't cover the C and C++ libraries we build ourselves (Hermes, ANGLE, Dawn, libwebrtc, and the codecs), because no lockfile names them.
 - Prior art checked: OSV-Scanner 2.8.1 (Google, Apache-2.0) reads all four kinds of lockfile. `cargo-deny` covers only Rust, and `pnpm audit` covers only npm.
+### 2026-12-25: A part runs the scheduler's own test files after the rest, a few at a time
+
+- The scheduler's tests run a real coordinator and workers with every wait cut to a twentieth, so a second of delay on a busy machine counts as 20. In a full part they shared the machine with up to 12 workers of bundling and Chromium, and one to four of them ran out a clock in most cold gates, a different file each time. Nearly all of them passed when rerun alone.
+- `scripts/test-cache.ts` now runs `scripts/scheduler*.test.ts` after every other file, on a quarter of the machine's cores: 6 workers on muktedir and 3 on Karger. Their timeouts, controls, and results are unchanged, and a failure still fails the part. Other jobs on the same machine still load it.
+- The planner doesn't know about the second phase, so a cold part takes longer than its plan. A cold part that ran every file took 9.3 minutes on Linux and 8.2 on Karger, within the 900 s that is the vitest step's shortest limit, and no scheduler test failed. The cached times put the Linux part at about 6 minutes in the old order. Only a change to the scheduler, a script it uses, or the test cache reruns these files.
+- Prior art checked: Bazel's `exclusive` tag runs a test alone after every other test has finished.
 
 ### 2026-12-25: An app can set its build number
 
@@ -21,6 +27,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - The option is only known once the Vite config has run, and each framework runs its own, so the version is now checked after the JavaScript is bundled and before Hermes, Gradle, or Xcode start. The flag is checked before anything runs.
 - A version with a suffix (`-beta.2` or `+2`) and no number of its own builds with a warning at the end, because it's fine until the second upload. On iOS, `CFBundleShortVersionString` leaves out the suffix, since App Store Connect takes only digits and periods.
 - Prior art checked: Expo has `ios.buildNumber` (a string) and `android.versionCode`, and EAS can count them up on its servers. Flutter reads `1.0.0+1` from `pubspec.yaml` and has `--build-number`. Capacitor has no option and leaves both to the native projects.
+
 ### 2026-12-25: Every public package is packed, and every starter is built from the tarballs
 
 - `scripts/pack.ts` used to pack a list kept by hand, which had missed six integrations. It now takes every package in `packages/*` that isn't private. While it builds one, it fails if `exports`, `imports`, `bin`, or a literal `new URL("...", import.meta.url)` names a file that the package wouldn't have. That found the first bug: `@nativium/astro` pointed at `src/islands.ts`, which ships as `islands.js`.

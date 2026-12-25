@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import type { TestModule, TestSpecification } from "vitest/node";
+import type { TestModule, TestRunResult, TestSpecification } from "vitest/node";
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
@@ -42,7 +42,9 @@ import {
   auditsOf,
   disagreementsOf,
   isInPart,
+  isSchedulerTest,
   longestFirst,
+  phasesOf,
   planLine,
   reasonsOf,
   recordUpkeep,
@@ -297,7 +299,7 @@ function inputsOf(
   isOutput: (name: string) => boolean,
 ): Array<string> | undefined {
   if (entries.every((entry) => entry.kind !== "begin")) return undefined;
-  const isTooling = path.matchesGlob(file, "scripts/scheduler*.test.ts");
+  const isTooling = isSchedulerTest(file);
   const keys = new Set(modules.filter((key) => !isOutput(key.slice(5))));
   for (const entry of entries) {
     if (entry.kind === "opaque") {
@@ -326,6 +328,8 @@ const pnpmBin =
 const shuffle = shuffleOf(process.env.NATIVIUM_TEST_SHUFFLE);
 const isVitestOrder = isPlanted("vitest-order");
 const isAnyPool = isPlanted("any-pool");
+const isBeside = isPlanted("scheduler-tests-beside");
+const isLastPassOnly = isPlanted("last-pass-only");
 const times = new Map<string, number>();
 const fileOf = (specification: TestSpecification) =>
   relative(specification.moduleId) ?? specification.moduleId;
@@ -450,10 +454,23 @@ writeLastRun(
   selected.map((specification) => fileOf(specification)),
   audited,
 );
-const result =
-  selected.length > 0
-    ? await vitest.runTestSpecifications(selected)
-    : { testModules: [], unhandledErrors: [] };
+const result: TestRunResult = { testModules: [], unhandledErrors: [] };
+for (const { items, workers } of phasesOf(
+  selected,
+  fileOf,
+  vitest.config.maxWorkers,
+  isBeside,
+)) {
+  for (const { config } of vitest.projects) config.maxWorkers = workers;
+  const { testModules, unhandledErrors } =
+    await vitest.runTestSpecifications(items);
+  result.testModules = isLastPassOnly
+    ? testModules.filter(({ moduleId }) =>
+        items.some((item) => item.moduleId === moduleId),
+      )
+    : testModules;
+  result.unhandledErrors.push(...unhandledErrors);
+}
 const passed = new Map<string, number>();
 const walls = new Map<string, number>();
 const failed = new Set<string>();

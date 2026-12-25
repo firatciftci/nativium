@@ -19,7 +19,7 @@ import { expect, it, vi } from "vitest";
 import { VITEST } from "./fast-steps.ts";
 import { cache, FILES, project, repo } from "./test-cache-fixture.ts";
 import { COORDINATOR, FORBIDDEN, outermost, SANDBOX } from "./test-sandbox.ts";
-import { auditsOf, wall } from "./test-schedule.ts";
+import { auditsOf, phasesOf, wall } from "./test-schedule.ts";
 import { folderOf, GLOBAL, SCHEDULING } from "./test-store.ts";
 
 function copyHalves(root: string): void {
@@ -1129,6 +1129,86 @@ it("starts", async () => {
     expect(order(all, "vitest-order")).toEqual(["short", "middle", "long"]);
     forget();
     expect(order(all)).toEqual(["long", "middle", "short"]);
+  },
+);
+
+it(
+  "runs the scheduler's tests after the rest, a quarter of the cores' worth at a time, and keeps a failure or an unhandled error from before them, while the control scheduler-tests-beside runs them beside the rest and last-pass-only loses the failure",
+  { timeout: 240_000 },
+  () => {
+    const root = project();
+    const store = mkdtempSync(path.join(os.tmpdir(), "nativium-cache-store-"));
+    const config = path.join(root, "vitest.config.ts");
+    writeFileSync(
+      config,
+      readFileSync(config, "utf8").replace(
+        '"test/*.test.ts"]',
+        '"test/*.test.ts", "scripts/*.test.ts"],\n    maxWorkers: 2',
+      ),
+    );
+    const started = `${root}.started`;
+    mkdirSync(path.join(root, "scripts"));
+    writeFileSync(
+      path.join(root, "scripts/scheduler-late.test.ts"),
+      `import { writeFileSync } from "node:fs";
+import { it } from "vitest";
+it("starts", () => { writeFileSync(${JSON.stringify(started)}, ""); });
+`,
+    );
+    writeFileSync(
+      path.join(root, "test/beside.test.ts"),
+      `import { existsSync } from "node:fs";
+import process from "node:process";
+import { expect, it } from "vitest";
+it("waits", { timeout: 60_000 }, async () => {
+  const deadline = Date.now() + 10_000;
+  while (!existsSync(${JSON.stringify(started)}) && Date.now() < deadline)
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  console.log(existsSync(${JSON.stringify(started)}) ? "ran beside it" : "ran before it");
+  if (process.env.FIXTURE_FLAG === "stray") void Promise.reject(new Error("a stray error"));
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(process.env.FIXTURE_FLAG).not.toBe("fail");
+});
+`,
+    );
+    const both = (extra: Record<string, string>) => {
+      rmSync(started, { force: true });
+      const result = cache(
+        root,
+        store,
+        { NATIVIUM_TEST_AUDIT: "1", ...extra },
+        named("test/beside.test.ts", "scheduler-late"),
+      );
+      expect(existsSync(started), result.output).toBe(true);
+      return result;
+    };
+    const after = both({});
+    expect(after.status, after.output).toBe(0);
+    expect(after.output).toContain("ran before it");
+    expect(after.output).toContain("of 2 files, audited 0, recorded 2");
+    const stray = both({ FIXTURE_FLAG: "stray" });
+    expect(stray.output).toContain("a stray error");
+    expect(stray.status, stray.output).toBe(1);
+    const failed = both({ FIXTURE_FLAG: "fail" });
+    expect(failed.status, failed.output).toBe(1);
+    expect(failed.output).toMatch(/FAIL.*test\/beside\.test\.ts/);
+    const lost = both({
+      FIXTURE_FLAG: "fail",
+      NATIVIUM_SCHEDULER_PLANT: "last-pass-only",
+    });
+    expect(lost.status, lost.output).toBe(0);
+    const beside = both({ NATIVIUM_SCHEDULER_PLANT: "scheduler-tests-beside" });
+    expect(beside.status, beside.output).toBe(0);
+    expect(beside.output).toContain("ran beside it");
+    const files = ["test/a.test.ts", "scripts/scheduler-a.test.ts"];
+    const few = Math.ceil(os.availableParallelism() / 4);
+    expect(phasesOf(files, (file) => file, few + 1)).toEqual([
+      { items: files.slice(0, 1), workers: few + 1 },
+      { items: files.slice(1), workers: few },
+    ]);
+    expect(phasesOf(files.slice(1), (file) => file, 1)).toEqual([
+      { items: files.slice(1), workers: 1 },
+    ]);
   },
 );
 
