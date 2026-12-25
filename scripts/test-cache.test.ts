@@ -1133,7 +1133,7 @@ it("starts", async () => {
 );
 
 it(
-  "reuses a scheduler test the tracer can't see into until a file in scripts or at the root changes, never picks it to fill idle workers, and still reruns any other such test every time",
+  "reuses a scheduler test the tracer can't see into until the scheduler or a script it uses changes, never picks it to fill idle workers, and still reruns any other such test every time",
   { timeout: 240_000 },
   () => {
     const root = project();
@@ -1150,7 +1150,7 @@ it(
 import { expect, it } from "vitest";
 it("runs a tool the tracer can't see into", () => { expect(spawnSync("sleep", ["0"]).status).toBe(0); });
 `;
-    mkdirSync(path.join(root, "scripts"));
+    mkdirSync(path.join(root, "scripts/scheduler"), { recursive: true });
     writeFileSync(path.join(root, "scripts/scheduler-opaque.test.ts"), opaque);
     writeFileSync(path.join(root, "scripts/packed.test.ts"), opaque);
     writeFileSync(path.join(root, "test/opaque.test.ts"), opaque);
@@ -1169,7 +1169,11 @@ it("runs a tool the tracer can't see into", () => { expect(spawnSync("sleep", ["
       "test/module.test.ts",
       "test/opaque.test.ts",
     ]);
-    for (const name of ["scripts/worker.sh", "eslint.config.js"]) {
+    for (const name of ["scripts/storage-device.ts", "eslint.config.js"]) {
+      writeFileSync(path.join(root, name), "");
+      expect(run(root, store), name).toEqual(always);
+    }
+    for (const name of ["scripts/scheduler/worker.sh", "scripts/probe.ts"]) {
       writeFileSync(path.join(root, name), "");
       expect(run(root, store), name).toEqual([
         "scripts/packed.test.ts",

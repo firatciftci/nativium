@@ -58,6 +58,17 @@ export const GLOBAL = [
   "read:scripts/test-trace-setup.ts",
 ];
 export const TOOLING = "tooling:";
+export const SCHEDULER_INPUTS = [
+  "package.json",
+  "packages/cli/src/leases.ts",
+  "scripts/fast*",
+  "scripts/host-versions.ts",
+  "scripts/infra.ts",
+  "scripts/probe.ts",
+  "scripts/scheduler*",
+  "scripts/simctl.ts",
+  "scripts/test-*",
+];
 export const SCHEDULING = [
   "scripts/test-schedule.ts",
   "scripts/test-recording.ts",
@@ -148,14 +159,6 @@ function listing(root: string, name: string): string {
   return `dir ${digest(kept.toSorted(byName).join("\n"))}`;
 }
 
-export function suiteScripts(root: string): Array<string> {
-  const file = path.join(root, "scripts/device-suites.ts");
-  if (!existsSync(file)) return [];
-  return [
-    ...readFileSync(file, "utf8").matchAll(/^ {4}script: "([^"]+)",$/gm),
-  ].map(([, script = ""]) => script);
-}
-
 function isComplete(file: string, keys: Array<string>): boolean {
   return (
     keys.includes(`read:${file}`) && REQUIRED.every((key) => keys.includes(key))
@@ -210,12 +213,7 @@ export function fingerprints(
         return manifestPrint(path.join(root, name));
       }
       case "tooling": {
-        return treeHash(root, [
-          "scripts",
-          ":(glob)*",
-          ":(exclude)*.md",
-          ...suiteScripts(root).map((script) => `:(exclude)${script}`),
-        ]);
+        return treeHash(root, SCHEDULER_INPUTS);
       }
       case "provide": {
         return provided[name]?.() ?? `unknown ${randomUUID()}`;
