@@ -79,6 +79,12 @@ internal class WebFace(
   }
 }
 
+private fun File.replace(bytes: ByteArray) {
+  val next = File.createTempFile("font", null, parentFile)
+  next.writeBytes(bytes)
+  if (!next.renameTo(this)) throw IOException("can't replace $name")
+}
+
 internal class ShownFace(val face: WebFace, val state: WebFace.State) {
   val weight get() = face.weight
   val stretch get() = face.stretch
@@ -101,7 +107,7 @@ internal class ShownFace(val face: WebFace, val state: WebFace.State) {
     val out = bytes.copyOf(aligned + cpal.capacity())
     System.arraycopy(cpal.array(), 0, out, aligned, cpal.capacity())
     java.nio.ByteBuffer.wrap(out).putInt(record + 8, aligned).putInt(record + 12, cpal.capacity())
-    File(file.parentFile, "${file.nameWithoutExtension}-${Integer.toHexString(program.hashCode())}.ttf").apply { writeBytes(out) }
+    File(file.parentFile, "${file.nameWithoutExtension}-${Integer.toHexString(program.hashCode())}.ttf").apply { replace(out) }
   }.getOrNull()
 
   fun covers(point: Int): Boolean {
@@ -268,7 +274,7 @@ internal class Fonts(
     val file = directory.resolve(digest(url) + ".ttf")
     val written = runCatching {
       directory.mkdirs()
-      file.writeBytes(decoded)
+      file.replace(decoded)
       Typeface.Builder(file).build()
     }.getOrNull()
     if (written == null) return attempt(face, index + 1)

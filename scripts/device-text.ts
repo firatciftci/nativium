@@ -1,10 +1,12 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
+import { devAppId } from "#cli/build";
 import type { Box, TextStructure } from "./text-structure.ts";
 import {
   adbPath,
@@ -719,6 +721,49 @@ async function loaded(dev: Awaited<ReturnType<typeof startDev>>) {
     );
 }
 
+async function rewrites(dev: Awaited<ReturnType<typeof startDev>>) {
+  const load = async (family: string): Promise<void> => {
+    await dev.drive("eval", [
+      `(() => { const style = document.createElement("style"); style.textContent = "@font-face { font-family: ${family}; src: url(${base}/again/fitsans.ttf) }"; document.head.append(style); void document.fonts.load("20px ${family}").then(() => { globalThis.__loadedFont = "${family}"; }); })()`,
+    ]);
+    if (
+      !(await isEventually(
+        async () =>
+          (await dev.drive("eval", ["globalThis.__loadedFont"])) === family,
+        30_000,
+      ))
+    )
+      throw new Error(`the font ${family} never loaded`);
+  };
+  await load("Again1");
+  const newest = "ls -t cache/nativium-fonts/*.ttf | head -1";
+  const written = "stat -L -c %y,%s /proc/self/fd/0 <&3";
+  const held = spawn(
+    adb,
+    [
+      "-s",
+      serial ?? "",
+      "shell",
+      `run-as ${devAppId(lab, "android")} sh -c 'exec 3< $(${newest}); ${written}; read; ${written}'`,
+    ],
+    { stdio: ["pipe", "pipe", "inherit"] },
+  );
+  let seen = "";
+  held.stdout.setEncoding("utf8").on("data", (text: string) => {
+    seen += text;
+  });
+  if (!(await isEventually(() => seen.includes("\n"), 10_000)))
+    throw new Error("the font file on the device can't be opened");
+  await load("Again2");
+  held.stdin.end("\n");
+  await once(held, "close");
+  const [before, after] = seen.trim().split(/\s*\n/, 2);
+  if (before == null || after !== before)
+    throw new Error(
+      `a font file that was open was written again: ${before} became ${after}`,
+    );
+}
+
 async function native(): Promise<Result> {
   const dev = await startDev(lab, {
     launch: [platform],
@@ -745,6 +790,7 @@ async function native(): Promise<Result> {
     await delay(3000);
     if (platform === "android") {
       await loaded(dev);
+      await rewrites(dev);
       await moving(dev);
       await halves(dev);
       await late(dev);
