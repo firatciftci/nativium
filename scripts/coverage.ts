@@ -18,7 +18,11 @@ const ORACLE = [
   "**/*-chromium.*.test.ts",
 ];
 const BINDING = /^(crates\/[^/]+)\/npm\//;
-export const COMPILED = ["hosts/ios/**/*.swift", "hosts/android/**/*.{kt,kts}"];
+export const COMPILED = [
+  "hosts/ios/**/*.swift",
+  "hosts/android/**/*.{kt,kts}",
+  "apps/native/**/*.{swift,kt}",
+];
 const digest = (list: Array<string>) =>
   createHash("sha256").update(list.join("\n")).digest("hex").slice(0, 24);
 const byName = (left: string, right: string) => left.localeCompare(right);

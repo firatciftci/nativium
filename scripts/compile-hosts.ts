@@ -10,6 +10,7 @@ import process from "node:process";
 
 const repo = path.resolve(import.meta.dirname, "..");
 const hosts = path.join(repo, "hosts");
+export const APP = "apps/native";
 
 export function hostUnits(platform: NativePlatform): Array<string> {
   if (platform === "android")
@@ -51,7 +52,7 @@ export async function hostShell(
 if (import.meta.main) {
   const args = process.argv.slice(2);
   const target = args.find((arg) => arg !== "ios" && arg !== "android");
-  const root = target == null ? repo : path.resolve(target);
+  const root = target == null ? path.join(repo, APP) : path.resolve(target);
   const platforms = args.filter((arg) => arg !== target);
   const isAll = platforms.length === 0;
   if (isAll || platforms.includes("android"))
@@ -69,7 +70,7 @@ if (import.meta.main) {
         "-destination",
         "generic/platform=iOS Simulator",
         "-derivedDataPath",
-        path.join(root, ".nativium", "hosts-ios"),
+        path.join(repo, ".nativium", "hosts-ios"),
         "-quiet",
         "-disableAutomaticPackageResolution",
         ...xcodeCache([repo]),

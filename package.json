@@ -13,7 +13,7 @@
     "pack": "node scripts/pack.ts",
     "dev-app:ios": "node scripts/binding.ts && node scripts/build-dev-ios.ts",
     "dev-app:android": "node scripts/binding.ts && node scripts/build-dev-android.ts",
-    "compile-hosts": "node scripts/infra-exit.ts --writes \"${CARGO_TARGET_DIR:-target}\" -- node scripts/binding.ts && node scripts/infra-exit.ts --writes .nativium --writes ~/Library/Developer/Xcode/DerivedData --writes ~/.gradle -- node scripts/compile-hosts.ts",
+    "compile-hosts": "node scripts/infra-exit.ts --writes \"${CARGO_TARGET_DIR:-target}\" -- node scripts/binding.ts && node scripts/infra-exit.ts --writes .nativium --writes apps/native/.nativium --writes ~/Library/Developer/Xcode/DerivedData --writes ~/.gradle -- node scripts/compile-hosts.ts",
     "infra-exit:control": "node scripts/infra-exit-control.ts",
     "compile-hosts:control": "node scripts/compile-hosts-control.ts",
     "push:check": "node tools/push-check/check.ts",

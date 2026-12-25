@@ -5,7 +5,7 @@
   "apps/feed": ["headless", "oracle"],
   "apps/kit": ["headless"],
   "apps/lab": ["headless"],
-  "apps/native": ["headless"],
+  "apps/native": ["compile-hosts", "headless"],
   "apps/notes": ["headless"],
   "apps/todo": ["headless", "oracle"],
   "crates/audio": ["cargo", "headless", "oracle"],
