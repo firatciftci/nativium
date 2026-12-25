@@ -498,7 +498,7 @@ public class NativiumView @JvmOverloads public constructor(
     }
   }
 
-  private fun touch(target: View, down: Long, action: Int, x: Float, y: Float) {
+  private fun touch(target: View, down: Long, action: Int, x: Float, y: Float, at: Long = SystemClock.uptimeMillis()) {
     val pointer = MotionEvent.PointerProperties().apply {
       id = 0
       toolType = MotionEvent.TOOL_TYPE_FINGER
@@ -512,7 +512,7 @@ public class NativiumView @JvmOverloads public constructor(
       }
     val event =
       MotionEvent.obtain(
-        down, SystemClock.uptimeMillis(), action, 1, arrayOf(pointer), arrayOf(coords), 0, 0, 1f, 1f, 0, 0,
+        down, at, action, 1, arrayOf(pointer), arrayOf(coords), 0, 0, 1f, 1f, 0, 0,
         InputDevice.SOURCE_TOUCHSCREEN, 0,
       )
     target.dispatchTouchEvent(event)
@@ -534,14 +534,15 @@ public class NativiumView @JvmOverloads public constructor(
     val target = if (surface == NodeView.NONE) this else surfaceContainer(surface) ?: return
     val steps = maxOf(2, (duration / 16).toInt())
     val down = SystemClock.uptimeMillis()
+    fun due(step: Int) = (duration * step / steps).toLong()
     fun send(action: Int, step: Int) {
       val progress = step.toFloat() / steps
-      touch(target, down, action, x + (toX - x) * progress, y + (toY - y) * progress)
+      touch(target, down, action, x + (toX - x) * progress, y + (toY - y) * progress, down + due(step))
     }
     send(MotionEvent.ACTION_DOWN, 0)
     for (step in 1..steps) {
       val action = if (step < steps) MotionEvent.ACTION_MOVE else MotionEvent.ACTION_UP
-      postDelayed({ send(action, step) }, (duration * step / steps).toLong())
+      postDelayed({ send(action, step) }, due(step))
     }
   }
 
