@@ -13,6 +13,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - The option is only known once the Vite config has run, and each framework runs its own, so the version is now checked after the JavaScript is bundled and before Hermes, Gradle, or Xcode start. The flag is checked before anything runs.
 - A version with a suffix (`-beta.2` or `+2`) and no number of its own builds with a warning at the end, because it's fine until the second upload. On iOS, `CFBundleShortVersionString` leaves out the suffix, since App Store Connect takes only digits and periods.
 - Prior art checked: Expo has `ios.buildNumber` (a string) and `android.versionCode`, and EAS can count them up on its servers. Flutter reads `1.0.0+1` from `pubspec.yaml` and has `--build-number`. Capacitor has no option and leaves both to the native projects.
+### 2026-12-25: Everything the release builds from is pinned to exact bytes
+
+- Hermes, media3, depot_tools, and the JSI sources were fetched by tag, branch, or whatever was newest, all of which their owners can move. `scripts/hermes.ts` and the ANGLE, Dawn, and media3 builds now check out exact commits (`checkoutAt` in `scripts/depot-tools.ts` fetches one commit and nothing else). depot_tools no longer updates itself. The libwebrtc build already refused any commit but its own.
+- `hosts/android/gradle/verification-metadata.xml` lists the SHA-256 of every Maven file that building the Android host downloads, plugins included, and Gradle stops at a file that differs or isn't listed. The wrapper checks its own download with `distributionSha256Sum`. Hermes's own group is trusted, because `scripts/hermes.ts` builds it into a folder of the checkout. After you change a dependency, run `hosts/android/gradlew -p hosts/android --write-verification-metadata sha256 publishReleasePublicationToPackageRepository assembleDebug --rerun-tasks --no-build-cache`, then read the diff. It only adds lines, so remove those of the version you left. With an empty Gradle cache, the build passes with this file, and one wrong digit stops it.
+- An app's own Gradle project has no such file, because its dependencies are the app's to choose. Gradle's Java toolchain downloads, which our builds don't use, aren't covered either.
+- We check checksums and not signatures: a signature says who published a file, but the checksum already fixes which file it is.
+- Prior art checked: Gradle's dependency verification is built for this, and AndroidX checks its own build with it, signatures included. Dawn pins depot_tools by commit in its `DEPS`.
 
 ### 2026-12-25: A release build never picks the debug key by itself
 

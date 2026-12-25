@@ -12,6 +12,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { DEPOT_TOOLS, fetchDepotTools } from "#scripts/depot-tools";
 import { gnNotices, writeNotices } from "#scripts/gn-licenses";
 
 export const WEBRTC_REVISION = "af168e84bf68c2224eb4646cb142d0552276cf8e";
@@ -19,7 +20,6 @@ const BRANCH = "refs/branch-heads/8195";
 const CACHE = path.join(os.homedir(), ".cache", "nativium");
 const SOURCE = path.join(CACHE, "webrtc-src");
 const SRC = path.join(SOURCE, "src");
-const TOOLS = path.join(CACHE, "gpu-src", "depot_tools");
 const MARKER = "# nativium";
 
 const COMMON = [
@@ -98,7 +98,7 @@ const HOSTED: Record<string, Array<string>> = {
 
 const env = {
   ...process.env,
-  PATH: `${TOOLS}${path.delimiter}${process.env.PATH ?? ""}`,
+  PATH: `${DEPOT_TOOLS}${path.delimiter}${process.env.PATH ?? ""}`,
   DEPOT_TOOLS_UPDATE: "0",
   DEPOT_TOOLS_METRICS: "0",
 };
@@ -109,16 +109,7 @@ function run(command: string, args: Array<string>, cwd = SRC): void {
 
 function fetch(names: Array<string>): void {
   mkdirSync(SOURCE, { recursive: true });
-  if (!existsSync(TOOLS))
-    run(
-      "git",
-      [
-        "clone",
-        "https://chromium.googlesource.com/chromium/tools/depot_tools.git",
-        TOOLS,
-      ],
-      SOURCE,
-    );
+  fetchDepotTools();
   const systems = [...new Set(names.map((name) => TARGETS[name]!.os))];
   writeFileSync(
     path.join(SOURCE, ".gclient"),

@@ -85,6 +85,7 @@ const ENGINE = [
 const ENGINE_FILES = [
   "scripts/gpu/**",
   "scripts/hermes.ts",
+  "scripts/depot-tools.ts",
   "scripts/ios-frameworks.ts",
   "scripts/build-android-core.ts",
   "scripts/binding.ts",

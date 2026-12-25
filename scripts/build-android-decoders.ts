@@ -20,6 +20,7 @@ const LIBVPX = "1.17.0";
 const DAV1D = "1.5.5";
 const CPU_FEATURES = "0.11.0";
 const MEDIA3 = "1.11.1";
+const MEDIA3_COMMIT = "8c6678b657ede1e7883fc164ef73ed483c7796c3";
 const MESON = "1.12.1";
 const bin = path.join(
   ndk,
@@ -129,7 +130,7 @@ for (const file of MEDIA3_FILES) {
   writeFileSync(
     target,
     await download(
-      `https://raw.githubusercontent.com/androidx/media/${MEDIA3}/libraries/${file}`,
+      `https://raw.githubusercontent.com/androidx/media/${MEDIA3_COMMIT}/libraries/${file}`,
     ),
   );
 }
@@ -138,7 +139,7 @@ if (!existsSync(media3License))
   writeFileSync(
     media3License,
     await download(
-      `https://raw.githubusercontent.com/androidx/media/${MEDIA3}/LICENSE`,
+      `https://raw.githubusercontent.com/androidx/media/${MEDIA3_COMMIT}/LICENSE`,
     ),
   );
 

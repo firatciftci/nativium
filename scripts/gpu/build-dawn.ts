@@ -12,13 +12,13 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { platform } from "#core/platform";
+import { DEPOT_TOOLS, fetchDepotTools } from "#scripts/depot-tools";
 import { gnNotices, writeNotices } from "#scripts/gn-licenses";
 import { DAWN_REVISION } from "./dawn.ts";
 
 const CACHE = path.join(os.homedir(), ".cache", "nativium");
 const SOURCE = path.join(CACHE, "gpu-src");
 const DAWN = path.join(SOURCE, "dawn");
-const TOOLS = path.join(SOURCE, "depot_tools");
 
 const ARGS = [
   "is_debug=false",
@@ -55,7 +55,7 @@ const OUTPUTS = [
 
 const env = {
   ...process.env,
-  PATH: `${TOOLS}${path.delimiter}${process.env.PATH ?? ""}`,
+  PATH: `${DEPOT_TOOLS}${path.delimiter}${process.env.PATH ?? ""}`,
   DEPOT_TOOLS_UPDATE: "0",
 };
 
@@ -65,16 +65,7 @@ function run(command: string, args: Array<string>, cwd = DAWN): void {
 
 function checkout(systems: Array<string>): void {
   mkdirSync(SOURCE, { recursive: true });
-  if (!existsSync(TOOLS))
-    run(
-      "git",
-      [
-        "clone",
-        "https://chromium.googlesource.com/chromium/tools/depot_tools.git",
-        TOOLS,
-      ],
-      SOURCE,
-    );
+  fetchDepotTools();
   if (!existsSync(DAWN))
     run("git", ["clone", "https://dawn.googlesource.com/dawn", DAWN], SOURCE);
   run("git", ["fetch", "origin"]);

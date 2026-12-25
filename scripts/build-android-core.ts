@@ -4,6 +4,7 @@ import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { buildCodecs } from "./build-codecs.ts";
+import { HERMES_COMMIT } from "./hermes.ts";
 
 const PACKAGE_FLAG = "--package=";
 const JSI_ONLY = "--jsi-only";
@@ -117,7 +118,7 @@ mkdirSync(jsiDir, { recursive: true });
 for (const file of files) {
   const target = path.join(jsiDir, file);
   if (existsSync(target)) continue;
-  const url = `https://raw.githubusercontent.com/facebook/hermes/hermes-v${hermesVersion}/API/jsi/jsi/${file}`;
+  const url = `https://raw.githubusercontent.com/facebook/hermes/${HERMES_COMMIT}/API/jsi/jsi/${file}`;
   const response = await fetch(url);
   if (!response.ok) throw new Error(`${url}: ${response.status}`);
   writeFileSync(target, Buffer.from(await response.arrayBuffer()));

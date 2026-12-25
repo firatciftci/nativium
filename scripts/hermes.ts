@@ -15,9 +15,10 @@ import {
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { checkoutAt } from "./depot-tools.ts";
 
 const VERSION = "260318099.0.9";
-const TAG = `hermes-v${VERSION}`;
+export const HERMES_COMMIT = "68272abc6b3079246c1972be443f595be07dde08";
 const REPOSITORY = "https://github.com/meta/hermes.git";
 const REMOTE = "karger";
 const REMOTE_ROOT = ".cache/nativium/hermes-android";
@@ -257,20 +258,7 @@ export function pruneHermes(
 }
 
 function prepareSource(): void {
-  if (!existsSync(source)) {
-    mkdirSync(cache, { recursive: true });
-    run("git", [
-      "clone",
-      "--quiet",
-      "--depth",
-      "1",
-      "--branch",
-      TAG,
-      REPOSITORY,
-      source,
-    ]);
-  }
-  run("git", ["checkout", "--quiet", "--force", "--detach", TAG], source);
+  checkoutAt(source, REPOSITORY, HERMES_COMMIT);
   const list = patches(root);
   if (list.length > 0)
     execFileSync("git", ["am", "--quiet", "--keep-cr", ...list], {

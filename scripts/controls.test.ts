@@ -1204,10 +1204,8 @@ control(
     });
     git(root, ["init", "-q"]);
     mkdirSync(path.join(root, "scripts"));
-    copyFileSync(
-      path.join(repo, "scripts/hermes.ts"),
-      path.join(root, "scripts/hermes.ts"),
-    );
+    for (const script of ["scripts/hermes.ts", "scripts/depot-tools.ts"])
+      copyFileSync(path.join(repo, script), path.join(root, script));
     const key = hermesKey(root);
     const home = scratch({});
     for (const file of [
