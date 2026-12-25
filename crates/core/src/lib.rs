@@ -1647,6 +1647,9 @@ impl Core {
         let Some(parent) = self.tree.node(id).dom.parent else {
             return;
         };
+        if self.styler.dependencies().relative {
+            self.touched.extend(self.tree.node(id).dom.prev);
+        }
         let positional = self.tree.node(parent).positional.get();
         let is_edge = |forward: bool| {
             positional & tree::POSITIONAL_EDGE != 0
@@ -2017,11 +2020,18 @@ impl Core {
                     node.kind = Kind::Text(text(args[1])?.clone());
                 }
                 self.a11y.mark(&self.tree, args[0], false);
-                if let Some(parent) = self.tree.get(args[0]).and_then(|node| node.parent) {
+                let parent = self.tree.get(args[0]).and_then(|node| node.parent);
+                if let Some(parent) = parent {
                     self.vector_changed(parent);
+                    self.layout.invalidate(&self.tree, parent);
+                }
+                let dom_parent = self.tree.dom_parent(args[0]);
+                for parent in parent
+                    .into_iter()
+                    .chain(dom_parent.filter(|_| dom_parent != parent))
+                {
                     self.invalidate(parent, RESTYLE_SELF);
                     self.content_changed(parent);
-                    self.layout.invalidate(&self.tree, parent);
                 }
             }
             op::SET_ATTR => {
@@ -3152,6 +3162,7 @@ impl Core {
         self.pins_scrolled = false;
         self.sync_timelines();
         let mut anchoring = None;
+        let mut was_split = false;
         for pass in 0..CONTAINER_PASSES {
             self.restyle(pass == 0 && self.styler.dependencies().containers);
             self.sync_transition();
@@ -3178,7 +3189,7 @@ impl Core {
                             == Some("fit"),
                     })
                     .collect();
-                self.unsplit();
+                was_split |= !self.unsplit().is_empty();
                 let tail = self.render.split_off(self.main_len);
                 let laid = Layout::new(
                     &self.tree,
@@ -3316,9 +3327,20 @@ impl Core {
         self.sync_filters();
         let painted = self.sync_masks();
         let ids_changed = std::mem::take(&mut self.ids_changed);
+        self.changes.layout |= was_split;
         let rebuilt = (!self.split || std::mem::take(&mut self.restructure)) && self.resplit();
         if self.changes.layout && self.changes.styles.len() > self.render.len() + 64 {
             self.changes.styles.clear();
+        }
+        if !self.changes.layout && !self.members.is_empty() {
+            let restyled: rustc_hash::FxHashSet<NodeId> =
+                self.fresh_styles().iter().copied().collect();
+            let drawn = self
+                .members
+                .iter()
+                .filter(|(_, member)| restyled.contains(&member.node))
+                .map(|(&id, _)| id);
+            self.changes.moved.extend(drawn);
         }
         self.synced = Synced {
             layout: self.changes.layout,

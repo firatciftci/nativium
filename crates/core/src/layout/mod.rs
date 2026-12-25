@@ -669,6 +669,13 @@ impl Part {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Surroundings {
+    mode: writing::Mode,
+    rtl: bool,
+    legacy: bool,
+}
+
 struct BoxNode {
     part: Part,
     element: Option<NodeId>,
@@ -701,6 +708,8 @@ struct BoxNode {
     item: Option<Box<Style>>,
     laid_in: usize,
     cross: bool,
+    disturbed: bool,
+    outer: Surroundings,
     rare: Option<Box<Rare>>,
 }
 
@@ -788,6 +797,8 @@ impl BoxNode {
             item: None,
             laid_in: usize::MAX,
             cross: false,
+            disturbed: false,
+            outer: Surroundings::default(),
             rare: None,
         }
     }
@@ -1250,6 +1261,13 @@ impl LayoutState {
             .map(|index| index as usize)
     }
 
+    fn is_shown(&self, id: NodeId) -> bool {
+        self.box_of(id).is_some_and(|b| {
+            let node = &self.boxes[b];
+            node.epoch == self.epoch && node.emitted > 0
+        })
+    }
+
     pub fn settle_top_layer(&mut self, tree: &Tree, styles: &NodeVec<Option<Rc<ComputedStyle>>>) {
         let shown: Vec<NodeId> = self
             .top_layer
@@ -1463,8 +1481,10 @@ pub fn affects_layout(a: &ComputedStyle, b: &ComputedStyle) -> bool {
         || a.shape_margin != b.shape_margin
         || a.shape_image_threshold != b.shape_image_threshold
         || a.multicol != b.multicol
+        || a.anchoring != b.anchoring
         || taffy_style(a) != taffy_style(b)
         || holds_fixed(a) != holds_fixed(b)
+        || a.svg.writing_mode != b.svg.writing_mode
         || a.svg.text_orientation != b.svg.text_orientation
         || a.svg.text_combine != b.svg.text_combine
 }
@@ -1575,6 +1595,19 @@ impl<'a> Layout<'a> {
         writing::Mode::Horizontal
     }
 
+    fn surroundings(&self, id: NodeId) -> Surroundings {
+        let parent = self
+            .tree
+            .node(id)
+            .parent
+            .and_then(|parent| self.style(parent));
+        Surroundings {
+            mode: self.outer_mode(id),
+            rtl: parent.is_some_and(|parent| parent.rtl),
+            legacy: parent.is_some_and(ComputedStyle::is_legacy_box),
+        }
+    }
+
     fn mode(&self, id: NodeId) -> writing::Mode {
         self.physical(id)
             .map_or(writing::Mode::Horizontal, writing::Mode::of)
@@ -1631,11 +1664,13 @@ impl<'a> Layout<'a> {
         let flags = self.state.flags(id);
         if flags & DIRTY == 0
             && let Some(b) = self.state.box_of(id)
+            && self.state.boxes[b].outer == self.surroundings(id)
         {
             self.state.boxes[b].claim = self.state.pass;
             if flags & DIRTY_DESCENDANTS != 0 {
                 self.refresh(b);
                 self.clear(b);
+                self.state.boxes[b].floats = self.holds_floats(b);
             }
             return Some(b);
         }
@@ -1658,6 +1693,7 @@ impl<'a> Layout<'a> {
                 None => {
                     if self.refresh(child) {
                         self.clear(child);
+                        self.state.boxes[child].floats = self.holds_floats(child);
                         changed = true;
                     }
                 }
@@ -1696,6 +1732,10 @@ impl<'a> Layout<'a> {
         self.release(b);
         self.state.vacate(b);
         self.state.of[id] = VACANT;
+        self.forget_paint(id);
+    }
+
+    fn forget_paint(&mut self, id: NodeId) {
         if !self.state.borders.is_empty() {
             self.state.borders.remove(&id);
         }
@@ -1744,6 +1784,21 @@ impl<'a> Layout<'a> {
         let b = match self.state.box_of(id) {
             Some(b) => {
                 self.release(b);
+                let blank = BoxNode::new(Some(id), id, Rc::clone(&self.state.default_style));
+                let old = &mut self.state.boxes[b];
+                let adopted = old.take_adopted();
+                *old = BoxNode {
+                    up: old.up,
+                    slot: old.slot,
+                    shown: old.shown,
+                    emitted: old.emitted,
+                    inline_nodes: std::mem::take(&mut old.inline_nodes),
+                    epoch: old.epoch,
+                    queued: old.queued,
+                    ..blank
+                };
+                old.set_adopted(adopted);
+                self.forget_paint(id);
                 b
             }
             None => {
@@ -1753,23 +1808,13 @@ impl<'a> Layout<'a> {
             }
         };
         let element = self.tree.element(id);
+        let surroundings = self.surroundings(id);
         let mut node_style = taffy_style(style);
-        if self
-            .tree
-            .node(id)
-            .parent
-            .and_then(|parent| self.style(parent))
-            .is_some_and(ComputedStyle::is_legacy_box)
-        {
+        if surroundings.legacy {
             legacy_item(style.box_flex, &mut node_style);
         }
         if style.float != crate::style::Float::None || style.clear != crate::style::Float::None {
-            let rtl = self
-                .tree
-                .node(id)
-                .parent
-                .and_then(|parent| self.style(parent))
-                .is_some_and(|parent| parent.rtl);
+            let rtl = surroundings.rtl;
             node_style.float = match style.float.physical(rtl) {
                 crate::style::Float::Left => taffy::Float::Left,
                 crate::style::Float::Right => taffy::Float::Right,
@@ -1950,7 +1995,7 @@ impl<'a> Layout<'a> {
             .outside_marker(id)
             .and_then(|marker| self.build_marker(marker));
         let own = self.mode(id);
-        let outer = self.outer_mode(id);
+        let outer = surroundings.mode;
         if own != outer && node_style.display == TaffyDisplay::Block {
             node_style.display = TaffyDisplay::FlowRoot;
         }
@@ -1963,8 +2008,7 @@ impl<'a> Layout<'a> {
         });
         node.cross = own.vertical() != outer.vertical();
         node.part = part;
-        node.element = Some(id);
-        node.style_of = id;
+        node.outer = surroundings;
         node.style = match self
             .state
             .recent_styles
@@ -1989,19 +2033,20 @@ impl<'a> Layout<'a> {
         if marker.is_some() || node.rare.is_some() {
             node.rare_mut().marker = marker;
         }
-        node.cache.clear();
-        node.hoisted.clear();
-        let floats = self.state.boxes[b]
-            .inline
+        self.state.boxes[b].floats = self.holds_floats(b);
+        Some(b)
+    }
+
+    fn holds_floats(&self, b: usize) -> bool {
+        let node = &self.state.boxes[b];
+        node.inline
             .as_ref()
             .is_some_and(|inline| !inline.floats.is_empty())
-            || self.state.boxes[b].children.iter().any(|&child| {
+            || node.children.iter().any(|&child| {
                 let child = &self.state.boxes[child];
                 child.style.float != taffy::Float::None
                     || child.floats && child.style.display == TaffyDisplay::Block
-            });
-        self.state.boxes[b].floats = floats;
-        Some(b)
+            })
     }
 
     fn foreign_objects(&self, id: NodeId, out: &mut Vec<NodeId>) {
@@ -2778,8 +2823,8 @@ impl<'a> Layout<'a> {
         });
         node.children = owned;
         node.content = Content::Inline;
-        node.floats = !inline.floats.is_empty();
         node.inline = Some(inline);
+        self.state.boxes[b].floats = self.holds_floats(b);
         children.push(b);
     }
 
@@ -3949,10 +3994,10 @@ impl<'a> Layout<'a> {
         block: Option<&mut BlockContext<'_>>,
     ) -> LayoutOutput {
         let node = taffy::NodeId::from(b);
-        if block
+        let beside_floats = block
             .as_ref()
-            .is_some_and(|block| block.has_floats() || self.state.boxes[b].floats)
-        {
+            .is_some_and(|block| block.has_floats() || self.state.boxes[b].floats);
+        if beside_floats {
             self.state.boxes[b].cache.clear();
         }
         let output = taffy::compute_cached_layout(self, node, inputs, |tree, node, inputs| {
@@ -3970,9 +4015,15 @@ impl<'a> Layout<'a> {
             } else {
                 inputs
             };
+            let performed = tree.state.performed.len();
             let mut output = tree.algorithm(b, run, block);
+            tree.state.boxes[b].disturbed = inputs.run_mode == RunMode::ComputeSize
+                && (marker.is_some()
+                    || tree.state.boxes[b].disturbed
+                    || tree.state.performed.len() > performed);
             if let Some(marker) = marker {
                 let basis = inputs.parent_size.width.unwrap_or(0.0);
+                tree.state.performed.push(b);
                 tree.state.boxes[b].first = output.baselines.first;
                 let (shift, floor) = tree.place_marker(b, marker, output.size, basis);
                 if tree.state.boxes[b].style.size.height.is_auto() {
@@ -4046,6 +4097,9 @@ impl<'a> Layout<'a> {
             tree.state.performed.push(b);
             output
         });
+        if beside_floats {
+            self.state.boxes[b].cache.clear();
+        }
         if self.state.boxes[b].style.float != taffy::Float::None {
             self.state.boxes[b].measured = output.size;
         }
@@ -4567,7 +4621,10 @@ impl<'a> Layout<'a> {
             if p == root
                 || node.stale()
                 || node.epoch != epoch
-                || node.inline.as_ref().is_some_and(|inline| inline.changed)
+                || match &node.inline {
+                    Some(inline) => inline.changed,
+                    None => !node.inline_nodes.is_empty(),
+                }
             {
                 queue(self.state, p, &mut work);
             }
@@ -4663,12 +4720,7 @@ impl<'a> Layout<'a> {
             }
             if let Some(inline) = &node.inline {
                 for fragment in &inline.fragments {
-                    if Some(fragment.node) != node.element
-                        && self.state.box_of(fragment.node).is_some_and(|other| {
-                            let other = &self.state.boxes[other];
-                            other.epoch == epoch && other.emitted > 0
-                        })
-                    {
+                    if Some(fragment.node) != node.element && self.state.is_shown(fragment.node) {
                         return false;
                     }
                     fresh.push((
@@ -4708,7 +4760,10 @@ impl<'a> Layout<'a> {
             .into_iter()
             .filter(|node| !groups.contains_key(node) && run(*node).is_some())
             .collect();
-        if groups.contains_key(&top) && run(top).is_none() || removing.contains(&top) {
+        if groups.contains_key(&top) && run(top).is_none()
+            || removing.contains(&top)
+            || removing.iter().any(|&node| self.state.is_shown(node))
+        {
             return false;
         }
         let present = |node: NodeId| {
@@ -5761,7 +5816,11 @@ impl CacheTree for Layout<'_> {
         if self.is_subgrid_layout(usize::from(node)) {
             return None;
         }
-        self.state.boxes[usize::from(node)].cache.get(input)
+        let node = &self.state.boxes[usize::from(node)];
+        if node.disturbed && input.run_mode == RunMode::PerformLayout {
+            return None;
+        }
+        node.cache.get(input)
     }
 
     fn cache_store(&mut self, node: taffy::NodeId, input: &LayoutInput, output: LayoutOutput) {

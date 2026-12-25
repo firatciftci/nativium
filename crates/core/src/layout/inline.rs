@@ -3046,6 +3046,10 @@ impl Layout<'_> {
             (true, AvailableSpace::Definite(space)) => Some((space - horizontal).max(0.0)),
             _ => None,
         };
+        let mut formatting = BlockFormattingContext::new();
+        let mut root = formatting.root_block_context();
+        let mut context = (collapses && !self.state.boxes[child].floats)
+            .then(|| root.sub_context(0.0, FloatInsets::ZERO));
         let output = self.compute(
             child,
             LayoutInput {
@@ -3081,7 +3085,7 @@ impl Layout<'_> {
                     end: collapses,
                 },
             },
-            None,
+            context.as_mut(),
         );
         let size = output.size;
         let mut free = match available {
