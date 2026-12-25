@@ -1,3 +1,6 @@
+import { infra } from "#scripts/device-health";
+import { InfraError } from "#scripts/infra";
+
 export type Check = { name: string; isPassing: boolean; stopped?: string };
 
 export type Camera = {
@@ -29,6 +32,7 @@ export async function check(
   try {
     return { name, isPassing: await doesMatch() };
   } catch (error) {
+    if (error instanceof InfraError) throw error;
     const stopped = error instanceof Error ? error.message : String(error);
     return { name, isPassing: false, stopped };
   }
@@ -97,15 +101,30 @@ export function countedChange(
   return changed.find(([name]) => counted.includes(`${name} differs`))?.[1];
 }
 
+export class DriveTimeout extends Error {}
+
+export function driveError(error: unknown): unknown {
+  const message = error instanceof Error ? error.message : String(error);
+  return !(error instanceof InfraError) && message.startsWith("the dev server ")
+    ? infra(message)
+    : error;
+}
+
 export async function unlessGone<Result>(
   run: () => Promise<Result>,
   answers: () => Promise<void>,
   hung: Result,
-): Promise<Result> {
+): Promise<{ result: Result; failure: string | null }> {
   try {
-    return await run();
-  } catch {
+    return { result: await run(), failure: null };
+  } catch (error) {
+    if (error instanceof InfraError) throw error;
     await answers();
-    return hung;
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      result: hung,
+      failure:
+        error instanceof DriveTimeout ? null : `the drive failed: ${message}`,
+    };
   }
 }

@@ -3,10 +3,13 @@ import { wptDifferences } from "#core-test/wasm-wpt";
 import type { Check } from "./webrtc/calls.ts";
 import { isHangCounted } from "./device-plants.ts";
 import { expectations } from "./expectations.ts";
+import { InfraError } from "./infra.ts";
 import {
   bundlesOf,
   check,
   countedChange,
+  driveError,
+  DriveTimeout,
   failures,
   isOpenCamera,
   isPlantSeen,
@@ -130,6 +133,14 @@ async function crash(): Promise<never> {
   throw new Error("the app is gone");
 }
 
+async function hangs(): Promise<never> {
+  throw new DriveTimeout("the drive took longer than 90000 ms");
+}
+
+async function loseDevice(): Promise<never> {
+  throw new InfraError("sn-ios went away");
+}
+
 const HUNG = { status: "timeout" as const, tests: [] };
 const CHROMIUM = {
   status: 0,
@@ -151,7 +162,38 @@ it("excuses a hung file only once the app answers again, so a crash in the last 
       "the app is gone",
     );
   }
-  await expect(unlessGone(crash, async () => {}, HUNG)).resolves.toBe(HUNG);
+  await expect(unlessGone(hangs, async () => {}, HUNG)).resolves.toEqual({
+    result: HUNG,
+    failure: null,
+  });
+});
+
+it("reports a drive error by its own message, which an entry that tolerates a timeout doesn't cover", async () => {
+  const { failure } = await unlessGone(crash, async () => {}, HUNG);
+  expect(failure).toBe("the drive failed: the app is gone");
+  const { judge } = expectations("webrtc", "ios");
+  expect(
+    judge("webrtc-encoded-transform/script-transform.https.html", [
+      failure ?? "",
+    ]),
+  ).toEqual(["the drive failed: the app is gone"]);
+});
+
+it("ends the suite as infrastructure when the device or the dev server is lost, in a WPT file and in a calls check", async () => {
+  for (const message of [
+    "the dev server exited with 1:",
+    "the dev server at http://localhost:1/ closed the connection before answering",
+  ]) {
+    const lost = driveError(new Error(message));
+    expect(lost).toBeInstanceOf(InfraError);
+    expect(String(lost)).toBe(`InfraError: ${message}`);
+  }
+  await expect(unlessGone(loseDevice, async () => {}, HUNG)).rejects.toThrow(
+    "sn-ios went away",
+  );
+  await expect(check("stats", loseDevice)).rejects.toThrow("sn-ios went away");
+  const failed = new Error("ICE failed");
+  expect(driveError(failed)).toBe(failed);
 });
 
 it("ties the changed message to the counted line of the check that saw it, so no other failure can stand for it", () => {

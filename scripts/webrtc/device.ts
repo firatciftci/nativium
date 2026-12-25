@@ -48,10 +48,13 @@ import { adb } from "../adb.ts";
 import { isHangCounted, plantsMissed } from "../device-plants.ts";
 import { ranUnits, startDev, suiteExit, target } from "../device.ts";
 import { expectations } from "../expectations.ts";
+import { InfraError } from "../infra.ts";
 import {
   bundlesOf,
   check,
   countedChange,
+  driveError,
+  DriveTimeout,
   isOpenCamera,
   isPlantSeen,
   unlessGone,
@@ -92,12 +95,15 @@ async function drive(
 ): Promise<unknown> {
   if (dev == null) throw new Error("the lab isn't running");
   const run = dev.drive(op, op === "eval" ? [code] : []);
-  if (timeout === 0) return run;
   const timer = async (): Promise<never> => {
     await delay(timeout, undefined, { ref: false });
-    throw new Error(`the drive took longer than ${timeout} ms`);
+    throw new DriveTimeout(`the drive took longer than ${timeout} ms`);
   };
-  return Promise.race([run, timer()]);
+  try {
+    return await (timeout === 0 ? run : Promise.race([run, timer()]));
+  } catch (error) {
+    throw driveError(error);
+  }
 }
 
 async function call(
@@ -338,7 +344,9 @@ async function reload(setup = ""): Promise<void> {
         await drive("", 0, "autoplay");
         return;
       }
-    } catch {}
+    } catch (error) {
+      if (error instanceof InfraError) throw error;
+    }
     await delay(250);
   }
   throw new Error("the lab didn't come back after a reload");
@@ -474,20 +482,23 @@ try {
           await page.close();
         }
       };
-      const device = async (): Promise<WptResult> =>
+      const device = async () =>
         unlessGone<WptResult>(
           async () => (await drive(bundles.device, 90_000)) as WptResult,
           async () => reload(FAKE_MEDIA),
           { status: "timeout", tests: [] },
         );
       const fileBegan = Date.now();
-      const [theirs, ours] = await Promise.all([reference(), device()]);
+      const [theirs, { result: ours, failure }] = await Promise.all([
+        reference(),
+        device(),
+      ]);
       const seconds = Math.round((Date.now() - fileBegan) / 1000);
       if (isCounting)
         process.stdout.write(
           `resources after ${name} (${String(ours.status)}): ${await resources()}\n`,
         );
-      if (ours.status === "timeout")
+      if (failure == null && ours.status === "timeout")
         hung = { files: hung.files + 1, seconds: hung.seconds + seconds };
       if (ours.status !== theirs.status && ours.message != null)
         process.stdout.write(
@@ -495,9 +506,11 @@ try {
         );
       const differences = [
         ...leftOpen,
-        ...wptDifferences(ours, theirs, WEBRTC_ORACLE_UNSTABLE).filter(
-          (line) => !isKnownDifference(line),
-        ),
+        ...(failure == null
+          ? wptDifferences(ours, theirs, WEBRTC_ORACLE_UNSTABLE).filter(
+              (line) => !isKnownDifference(line),
+            )
+          : [failure]),
       ];
       if (isPlanted) {
         isHung = isHangCounted(ours.status, known.judge(name, differences));
@@ -655,6 +668,7 @@ try {
           return isCaptured;
         });
       } catch (error) {
+        if (error instanceof InfraError) throw error;
         stopped = error instanceof Error ? error.message : String(error);
       }
   } finally {
