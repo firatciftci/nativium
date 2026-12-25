@@ -6,6 +6,7 @@ import {
   cpSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -192,7 +193,8 @@ describe.runIf(process.platform === "win32")("the token on Windows", () => {
     path.parse(tmpdir()).root,
     `nativium-token-${process.pid}`,
   );
-  const secret = path.join(project, ".nativium", "token");
+  const folder = path.join(project, ".nativium");
+  const secret = path.join(folder, "token");
   const USERS = "S-1-5-32-545";
 
   beforeEach(() => {
@@ -206,34 +208,44 @@ describe.runIf(process.platform === "win32")("the token on Windows", () => {
     rmSync(project, { recursive: true, force: true });
   });
 
-  it("is readable by the user, the administrators, and the system, in a folder that others can read", () => {
-    const source = path.join(project, "main.ts");
-    writeFileSync(source, "");
-    expect(readersOf(source)).toContain(USERS);
-    const user = /S-1-[\d-]+/.exec(
-      execFileSync(
-        path.join(
-          env.SystemRoot ?? String.raw`C:\Windows`,
-          "System32",
-          "whoami.exe",
+  it.each(["a new folder", "a folder that others could read"])(
+    "is kept in %s that only the user, the administrators, and the system can open",
+    (kind) => {
+      const user = /S-1-[\d-]+/.exec(
+        execFileSync(
+          path.join(
+            env.SystemRoot ?? String.raw`C:\Windows`,
+            "System32",
+            "whoami.exe",
+          ),
+          ["/user"],
+          { encoding: "utf8" },
         ),
-        ["/user"],
-        { encoding: "utf8" },
-      ),
-    )?.[0];
-    const own = [user ?? "", "S-1-5-18", "S-1-5-32-544"].toSorted((a, b) =>
-      a.localeCompare(b),
-    );
-    const token = projectToken(project);
-    expect(readersOf(secret)).toEqual(own);
-    expect(readFileSync(secret, "utf8")).toBe(token);
-
-    rmSync(secret);
-    writeFileSync(secret, token);
-    expect(readersOf(secret)).toContain(USERS);
-    expect(projectToken(project)).toBe(token);
-    expect(readersOf(secret)).toEqual(own);
-  });
+      )?.[0];
+      const own = [user ?? "", "S-1-5-18", "S-1-5-32-544"].toSorted((a, b) =>
+        a.localeCompare(b),
+      );
+      const saved = "saved-by-an-older-server";
+      const isOld = kind !== "a new folder";
+      if (isOld) {
+        mkdirSync(folder);
+        writeFileSync(secret, saved);
+        expect(readersOf(folder)).toContain(USERS);
+        expect(readersOf(secret)).toContain(USERS);
+      }
+      const token = projectToken(project);
+      if (isOld) expect(token).toBe(saved);
+      const another = path.join(folder, "another");
+      writeFileSync(another, "");
+      for (const target of [folder, secret, another])
+        expect(readersOf(target), target).toEqual(own);
+      expect(readFileSync(secret, "utf8")).toBe(token);
+      expect(projectToken(project)).toBe(token);
+      expect(new Set(readdirSync(folder))).toEqual(
+        new Set(["another", "token"]),
+      );
+    },
+  );
 
   it("is still made, with a warning, where its access can't be restricted", () => {
     vi.stubEnv("SystemRoot", project);

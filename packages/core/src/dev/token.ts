@@ -61,38 +61,38 @@ function system(tool: string, args: Array<string>): string {
   );
 }
 
-function restrict(file: string): void {
+function restrict(folder: string): void {
   if (platform !== "win32") return;
   try {
     const user = /S-1-[\d-]+/.exec(system("whoami.exe", ["/user"]))?.[0];
     if (user == null) throw new Error("whoami names no user");
-    system("icacls.exe", [file, "/reset"]);
     system("icacls.exe", [
-      file,
+      folder,
       "/inheritance:r",
       "/grant:r",
-      ...[user, ADMINISTRATORS, SYSTEM].map((sid) => `*${sid}:F`),
+      ...[user, ADMINISTRATORS, SYSTEM].map((sid) => `*${sid}:(OI)(CI)F`),
     ]);
   } catch {
     stderr.write(
-      `Couldn't restrict the dev token to your account, so other accounts on this computer may be able to read it: ${file}\n`,
+      `Couldn't restrict the dev token to your account, so other accounts on this computer may be able to read it: ${folder}\n`,
     );
   }
 }
 
-function saveToken(root: string, token: string): string {
+function saveToken(root: string, saved: string | null): string {
   const file = path.join(root, FILE);
+  const token = saved ?? newToken();
   const draft = `${file}.${pid}.${newToken()}`;
   try {
     mkdirSync(path.dirname(file), { recursive: true });
-    writeFileSync(draft, "", { mode: 0o600, flag: "wx" });
-    restrict(draft);
-    writeFileSync(draft, token);
+    restrict(path.dirname(file));
+    writeFileSync(draft, token, { mode: 0o600, flag: "wx" });
   } catch {
     return token;
   }
   try {
-    linkSync(draft, file);
+    if (saved == null) linkSync(draft, file);
+    else renameSync(draft, file);
     return token;
   } catch {
     const winner = readToken(root);
@@ -109,9 +109,7 @@ export function projectToken(root: string): string {
   const shared = sharedToken();
   if (shared != null) return shared;
   const saved = readToken(root);
-  if (saved == null) return saveToken(root, newToken());
-  restrict(path.join(root, FILE));
-  return saved;
+  return saved != null && platform !== "win32" ? saved : saveToken(root, saved);
 }
 
 export function savedToken(from: string): string | null {

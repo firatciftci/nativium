@@ -12,7 +12,7 @@ import {
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { normalizePath } from "vite";
+import { isFileLoadingAllowed, normalizePath } from "vite";
 import { unsupported } from "./unsupported.ts";
 import { viewComponent } from "./view-component.ts";
 
@@ -136,6 +136,14 @@ function views(): Plugin {
       const file = isModule
         ? id.slice(VIEW_PREFIX.length, -".js".length)
         : id.slice(0, -VIEW_COMPONENT.length);
+      const { config } = this.environment;
+      if (
+        !file.endsWith(SPEC) ||
+        (config.command === "serve" &&
+          config.consumer === "client" &&
+          !isFileLoadingAllowed(config, normalizePath(file)))
+      )
+        return null;
       this.addWatchFile(file);
       const spec = parseSpec(file, readFileSync(file, "utf8"));
       const exported = `export * from ${JSON.stringify(VIEWS)};`;
