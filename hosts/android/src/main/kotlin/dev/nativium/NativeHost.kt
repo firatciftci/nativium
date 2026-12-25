@@ -25,20 +25,25 @@ import java.lang.ref.ReferenceQueue
 import java.nio.ByteBuffer
 import org.json.JSONObject
 
-internal class NativeHost(private val view: NativiumView, baseURL: String, url: String) : NativeSink, NetworkSink {
+internal class NativeHost(private val page: NativiumView, baseURL: String, url: String) : NativeSink, NetworkSink {
+  private val view: NativiumView
+    get() {
+      Halves.requireUi()
+      return page
+    }
   private val handler = Handler(Looper.getMainLooper())
   private val timers = HashMap<Int, Runnable>()
   private val measured = FloatArray(16)
-  private val cookies = Clients.cookies(view.context)
-  val measuring: Typesetter get() = view.measuring
+  private val cookies = Clients.cookies(page.context)
+  val measuring: Typesetter get() = page.measuring
 
   init {
-    nativeSetCacheDirectory(UnitCache.directory(view.context).path)
+    nativeSetCacheDirectory(UnitCache.directory(page.context).path)
   }
 
   private val inspector = Any()
   private val droppedReplies = HashMap<Int, MutableSet<Int>>()
-  private var handle = nativeCreate(measured, DeviceName.of(view.windowId), baseURL, url, LocaleList.getDefault().toLanguageTags())
+  private var handle = nativeCreate(measured, DeviceName.of(page.windowId), baseURL, url, LocaleList.getDefault().toLanguageTags())
   private val isInspectable = nativeIsInspectable()
 
   init {
@@ -77,7 +82,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
       nativeReturnFreed()
     }, "nativium-purge").start()
   }
-  private val modules = NativeModules(view, this)
+  private val modules = NativeModules(page, this)
 
   fun nativeBind(name: String, hash: String): Int = modules.bind(name, hash)
 
@@ -158,11 +163,11 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   fun run(assets: AssetManager, path: String, url: String) = nativeRun(handle, assets, path, url)
 
-  fun workerScript(url: String, redirect: Array<String?>): ByteArray? = view.workerScript(url, redirect)
+  fun workerScript(url: String, redirect: Array<String?>): ByteArray? = page.workerScript(url, redirect)
 
-  fun workerNatives(link: Long): WorkerNatives = WorkerNatives(view, link)
+  fun workerNatives(link: Long): WorkerNatives = WorkerNatives(page, link)
 
-  fun subtle(op: String, args: Array<ByteArray>): Array<ByteArray> = Subtle.run(view.context, op, args)
+  fun subtle(op: String, args: Array<ByteArray>): Array<ByteArray> = Subtle.run(page.context, op, args)
 
   fun evaluate(source: String, url: String) = nativeEvaluate(handle, source.toByteArray(), url)
 
@@ -246,9 +251,13 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   fun invalidateFonts() { if (handle != 0L) nativeInvalidateFonts(handle) }
 
-  fun fontFaces(faces: Array<String>) = view.fonts.show(faces.map(WebFace::parse))
+  fun fontFaces(faces: Array<String>) = page.fonts.show(faces.map(WebFace::parse))
 
-  fun loadFont(index: Int) = view.fonts.load(index)
+  fun takeFonts(): Map<String, List<ShownFace>>? = page.fonts.taken()
+
+  fun showFonts(faces: Map<String, List<ShownFace>>) = view.showFonts(faces)
+
+  fun loadFont(index: Int) = page.fonts.load(index)
 
   fun fontStatus(index: Int, status: Int) { if (handle != 0L) nativeFontStatus(handle, index, status) }
 
@@ -274,7 +283,9 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   fun press(id: Int) { if (handle != 0L) nativePress(handle, id) }
 
   fun dispatch(id: Int, type: String, x: Float = Float.NaN, y: Float = Float.NaN): Boolean =
-    handle != 0L && nativeDispatch(handle, id, type, x, y)
+    handle != 0L && nativeDispatch(handle, id, type, x, y, true)
+
+  fun send(id: Int, type: String, x: Float, y: Float) { if (handle != 0L) nativeDispatch(handle, id, type, x, y, false) }
 
   fun attribute(id: Int, name: String): String? = if (handle == 0L) null else nativeAttribute(handle, id, name)
 
@@ -298,19 +309,22 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   fun brokenImage(): String = nativeBrokenImage()
 
-  fun action(id: Int, name: String, value: String = ""): Boolean = handle != 0L && nativeAction(handle, id, name, value)
+  fun action(id: Int, name: String, value: String = ""): Boolean =
+    handle != 0L && nativeAction(handle, id, name, value, true)
+
+  fun resized(id: Int, size: String) { if (handle != 0L) nativeAction(handle, id, "resize", size, false) }
 
   fun hardwareKey(code: String, key: String, down: Boolean, modifiers: Int, repeat: Boolean): Boolean =
     handle != 0L && nativeHardwareKey(handle, code, key, down, modifiers, repeat)
 
   fun reader(): String = view.accessibility.readerJSON()
 
-  fun dateFormats(): String = DateFormats.json(view.context)
+  fun dateFormats(): String = DateFormats.json(page.context)
 
   fun intlData(kind: String, tag: String, request: String): String =
     synchronized(IntlData) {
-      if (kind == "gap") IntlData.gap(view.appFiles, tag)
-      else IntlCollation.data(kind, tag, request) ?: IntlData.data(view.context, kind, tag, request)
+      if (kind == "gap") IntlData.gap(page.appFiles, tag)
+      else IntlCollation.data(kind, tag, request) ?: IntlData.data(page.context, kind, tag, request)
     }
 
   fun back(animated: Boolean = false): Boolean = handle != 0L && nativeBack(handle, animated)
@@ -318,7 +332,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   fun allowsLoad(directive: String, url: String): Boolean {
     if (handle == 0L) return true
     val flags = nativeCheckLoad(handle, directive, url)
-    if (flags and VIOLATED != 0) view.post { if (handle != 0L) nativeReportLoad(handle, directive, url) }
+    if (flags and VIOLATED != 0) handler.post { if (handle != 0L) nativeReportLoad(handle, directive, url) }
     return flags and BLOCKED == 0
   }
 
@@ -406,7 +420,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     val reply = JSONObject(message)
     if (reply.has("id") && synchronized(inspector) { droppedReplies[session]?.remove(reply.getInt("id")) == true }) return
     if (reply.optString("method") == "Runtime.executionContextCreated") return
-    view.onInspected?.invoke(JSONObject().put("channel", "inspect").put("session", session).put("message", message).toString())
+    page.onInspected?.invoke(JSONObject().put("channel", "inspect").put("session", session).put("message", message).toString())
   }
 
   private fun isAgentMethod(method: String, params: JSONObject?): Boolean {
@@ -451,7 +465,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   ) = view.apply(frame, count, strings, removed, loads, sources, cancels)
 
   fun request(id: Int, method: String, url: String, headers: Array<String>, body: ByteArray?, credentials: Boolean) =
-    view.network.request(id, method, url, headers, body, credentials)
+    page.network.request(id, method, url, headers, body, credentials)
 
   fun requestSync(
     method: String,
@@ -460,9 +474,9 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     body: ByteArray?,
     timeout: Double,
     credentials: Boolean,
-  ): Array<Any?> = view.network.requestSync(method, url, headers, body, timeout, credentials)
+  ): Array<Any?> = page.network.requestSync(method, url, headers, body, timeout, credentials)
 
-  fun cancelRequest(id: Int) = view.network.cancel(id)
+  fun cancelRequest(id: Int) = page.network.cancel(id)
 
   fun scheduleTimer(id: Int, delay: Long) {
     val runnable = Runnable {
@@ -520,7 +534,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     )
 
   fun send(text: String) {
-    view.onSend?.invoke(text)
+    page.onSend?.invoke(text)
   }
 
   fun reload(url: String?) {
@@ -533,12 +547,12 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   }
 
   fun prerender(url: String) {
-    val target = view.sameOrigin(url) ?: return
+    val target = page.sameOrigin(url) ?: return
     handler.post { view.onPrerender?.invoke(target) }
   }
 
   fun cancelPrerender(url: String) {
-    val target = view.sameOrigin(url) ?: return
+    val target = page.sameOrigin(url) ?: return
     handler.post { view.onCancelPrerender?.invoke(target) }
   }
 
@@ -666,17 +680,21 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   fun requestFrame() = view.requestFrame()
 
+  fun breakHalves(): String = nativeBreakHalves(handle)
+
+  fun scrollDuringDraw(): Float = nativeScrollDuringDraw(handle)
+
   fun playTracks(data: DoubleArray) { if (!isClosing) view.tracks.update(data) }
 
   fun wakeAt(delay: Long) = view.wakeAt(delay)
 
-  fun storageLoad(scope: Int): String = view.storageLoad(scope)
+  fun storageLoad(scope: Int): String = page.storageLoad(scope)
 
-  fun storageSet(key: String, value: String?, scope: Int) = view.storageSet(key, value, scope)
+  fun storageSet(key: String, value: String?, scope: Int) = page.storageSet(key, value, scope)
 
-  fun storageClear(scope: Int) = view.storageClear(scope)
+  fun storageClear(scope: Int) = page.storageClear(scope)
 
-  fun storageVersion(scope: Int): Double = view.storageVersion(scope)
+  fun storageVersion(scope: Int): Double = page.storageVersion(scope)
 
   private external fun nativeSetCacheDirectory(path: String)
   private external fun nativeCreate(measured: FloatArray, name: String, baseURL: String, url: String, languages: String): Long
@@ -790,7 +808,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   private external fun nativeInvokeSpec(handle: Long, id: Double, data: ByteArray?): ByteArray?
   private external fun nativeReleaseSpec(handle: Long, id: Double)
   private external fun nativePress(handle: Long, id: Int)
-  private external fun nativeDispatch(handle: Long, id: Int, type: String, x: Float, y: Float): Boolean
+  private external fun nativeDispatch(handle: Long, id: Int, type: String, x: Float, y: Float, waits: Boolean): Boolean
   private external fun nativeAttribute(handle: Long, id: Int, name: String): String?
   private external fun nativeInput(handle: Long, id: Int, value: String, start: Int, end: Int): String?
   private external fun nativeKey(handle: Long, id: Int, key: String): Boolean
@@ -802,7 +820,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   private external fun nativeA11yFindKeys(): String
 
   private external fun nativeBrokenImage(): String
-  private external fun nativeAction(handle: Long, id: Int, name: String, value: String): Boolean
+  private external fun nativeAction(handle: Long, id: Int, name: String, value: String, waits: Boolean): Boolean
   private external fun nativeHardwareKey(handle: Long, code: String, key: String, down: Boolean, modifiers: Int, repeat: Boolean): Boolean
   private external fun nativeBack(handle: Long, animated: Boolean): Boolean
 
@@ -849,6 +867,9 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   private external fun nativeDestroy(handle: Long): Boolean
 
   private external fun nativeIsInspectable(): Boolean
+
+  private external fun nativeBreakHalves(handle: Long): String
+  private external fun nativeScrollDuringDraw(handle: Long): Float
 
   private external fun nativeInspect(handle: Long, session: Int, message: ByteArray)
 

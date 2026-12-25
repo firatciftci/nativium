@@ -3,12 +3,13 @@ use std::sync::Arc;
 use rustc_hash::FxHashMap as HashMap;
 
 use super::{
-    Frames, PaintBuffers, SN_EFFECT_TEXT, SnBorderImage, SnBytes, SnChanges, SnClip, SnCore,
-    SnFloats, SnIds, SnMask, SnNode, SnPaint, SnStop, SnStr, SnSvg, SnSvgCommand, SnSvgPath,
-    SnTextPaint, SnTrack, SnTracks, TextBuffers, export_svg, padded, paint_of, shifted, svg_path,
-    text_paint_of,
+    Frames, PaintBuffers, SN_EFFECT_TEXT, SnBorderImage, SnBytes, SnChanges, SnClip, SnColor,
+    SnCore, SnFloats, SnIds, SnMask, SnNode, SnPaint, SnStop, SnStr, SnSvg, SnSvgCommand,
+    SnSvgPath, SnTextPaint, SnTrack, SnTracks, TextBuffers, export_svg, padded, paint_of, shifted,
+    svg_path, text_paint_of,
 };
 use crate::Core;
+use crate::values::Rgba;
 use crate::vector::{Command, DisplayList, GroupFilter, MaskImage, span};
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -92,6 +93,7 @@ pub struct SnCommit {
     scrolls: Vec<(u32, [f32; 2])>,
     viewport_fit: u8,
     keyboard_mode: u8,
+    theme_color: SnColor,
 }
 
 unsafe impl Send for PaintPart {}
@@ -458,6 +460,7 @@ pub fn commit(
         scrolls: Vec::new(),
         viewport_fit: 0,
         keyboard_mode: 0,
+        theme_color: Rgba::TRANSPARENT.into(),
     };
     if changes {
         frames.collect(core);
@@ -513,6 +516,7 @@ pub fn commit(
     }
     out.viewport_fit = core.viewport_meta().fit as u8;
     out.keyboard_mode = core.keyboard_mode() as u8;
+    out.theme_color = core.theme_color().unwrap_or(Rgba::TRANSPARENT).into();
     out
 }
 
@@ -698,6 +702,13 @@ pub unsafe extern "C" fn sn_commit_viewport_fit(commit: *const SnCommit) -> u8 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_commit_keyboard_mode(commit: *const SnCommit) -> u8 {
     unsafe { &*commit }.keyboard_mode
+}
+
+/// # Safety
+/// `commit` must be live. Transparent when the page sets no theme color.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_commit_theme_color(commit: *const SnCommit) -> SnColor {
+    unsafe { &*commit }.theme_color
 }
 
 /// # Safety
@@ -982,7 +993,7 @@ pub unsafe extern "C" fn sn_node_data_text_paint(data: *const SnNodeData) -> SnT
             shadows: std::ptr::NonNull::dangling().as_ptr(),
             shadow_count: 0,
             mark: SnStr::EMPTY,
-            mark_color: crate::values::Rgba::TRANSPARENT.into(),
+            mark_color: Rgba::TRANSPARENT.into(),
             mark_size: 0.0,
             mark_y: 0.0,
             gaps: std::ptr::NonNull::dangling().as_ptr(),

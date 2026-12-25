@@ -7,10 +7,10 @@ use std::ffi::c_void;
 
 use nativium_core::ffi::{
     SnCore, SnEnv, SnFont, SnMeasured, SnNode, SnStr, sn_commit_a11y, sn_commit_a11y_full,
-    sn_commit_keyboard_mode, sn_commit_viewport_fit, sn_core_a11y_tree, sn_core_animations,
-    sn_core_apply, sn_core_computed, sn_core_free, sn_core_hit_test, sn_core_hit_test_surface,
-    sn_core_invalidate_fonts, sn_core_new, sn_core_press, sn_core_query, sn_core_rect,
-    sn_core_scroll_size, sn_core_set_env, sn_core_set_reader, sn_core_set_scroll,
+    sn_commit_keyboard_mode, sn_commit_theme_color, sn_commit_viewport_fit, sn_core_a11y_tree,
+    sn_core_animations, sn_core_apply, sn_core_computed, sn_core_free, sn_core_hit_test,
+    sn_core_hit_test_surface, sn_core_invalidate_fonts, sn_core_new, sn_core_press, sn_core_query,
+    sn_core_rect, sn_core_scroll_size, sn_core_set_env, sn_core_set_reader, sn_core_set_scroll,
     sn_core_set_surface, sn_core_svg_image, sn_core_tick, sn_svg_image_free, sn_svg_image_svg,
 };
 use nativium_core::op;
@@ -1706,6 +1706,55 @@ fn a_commit_keeps_the_viewport_mode_it_was_made_with() {
         assert_eq!(sn_commit_keyboard_mode(first), 1);
         assert_eq!(sn_commit_viewport_fit(second), 1);
         assert_eq!(sn_commit_keyboard_mode(second), 0);
+        sn_commit_free(first);
+        sn_commit_free(second);
+    }
+}
+
+#[test]
+fn a_commit_keeps_the_theme_color_it_was_made_with() {
+    let strings = [
+        "meta",
+        "name",
+        "theme-color",
+        "content",
+        "#ff0000",
+        "#0000ff",
+    ];
+    unsafe {
+        let mut calls = 0u32;
+        let core = sn_core_new((&raw mut calls).cast(), measure, None);
+        let build = [
+            op::CREATE_ELEMENT,
+            2,
+            0,
+            op::SET_ATTR,
+            2,
+            1,
+            2,
+            op::SET_ATTR,
+            2,
+            3,
+            4,
+            op::INSERT,
+            1,
+            2,
+            op::NONE,
+        ];
+        let bare = sn_core_commit(core, true, false);
+        assert!(apply(core, &build, &strings));
+        let first = sn_core_commit(core, true, false);
+        assert!(apply(core, &[op::SET_ATTR, 2, 3, 5], &strings));
+        let second = sn_core_commit(core, true, false);
+        sn_core_free(core);
+        let parts = |commit| {
+            let color = sn_commit_theme_color(commit);
+            [color.r, color.g, color.b, color.a]
+        };
+        assert_eq!(parts(bare)[3], 0.0);
+        assert_eq!(parts(first), [1.0, 0.0, 0.0, 1.0]);
+        assert_eq!(parts(second), [0.0, 0.0, 1.0, 1.0]);
+        sn_commit_free(bare);
         sn_commit_free(first);
         sn_commit_free(second);
     }

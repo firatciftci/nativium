@@ -126,13 +126,6 @@ typedef struct {
 } SnIds;
 
 typedef struct {
-  float r;
-  float g;
-  float b;
-  float a;
-} SnColor;
-
-typedef struct {
   SnStr url;
   SnStr format;
   bool local;
@@ -158,6 +151,13 @@ typedef struct {
 } SnFontFaces;
 
 typedef bool (*SnLocalFontLookup)(SnStr name);
+
+typedef struct {
+  float r;
+  float g;
+  float b;
+  float a;
+} SnColor;
 
 typedef struct {
   SnColor color;
@@ -703,12 +703,6 @@ SnIds sn_core_query(SnCore *core, uint32_t scope, SnStr selector);
 
 int32_t sn_core_matches(SnCore *core, uint32_t id, SnStr selector, uint32_t scope);
 
-SnColor sn_core_theme_color(SnCore *core);
-
-uint8_t sn_core_viewport_fit(SnCore *core);
-
-uint8_t sn_core_keyboard_mode(SnCore *core);
-
 uint32_t sn_core_resizer_at(SnCore *core, uint32_t surface, float x, float y);
 
 uint32_t sn_core_resize_begin(SnCore *core, uint32_t surface, float x, float y);
@@ -934,6 +928,8 @@ bool sn_commit_a11y_full(const SnCommit *commit);
 uint8_t sn_commit_viewport_fit(const SnCommit *commit);
 
 uint8_t sn_commit_keyboard_mode(const SnCommit *commit);
+
+SnColor sn_commit_theme_color(const SnCommit *commit);
 
 void sn_core_set_reader(SnCore *core, bool on);
 

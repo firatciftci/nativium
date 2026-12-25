@@ -27,18 +27,23 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <tuple>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
 
+#include "threads.hpp"
+
 namespace jsi = facebook::jsi;
+namespace threads = nativium::threads;
 
 namespace {
 
@@ -521,20 +526,24 @@ class NativeLink {
     scratchData_ = data;
     scratchSize_ = size;
     jobject buffer = e->NewDirectByteBuffer(data, static_cast<jlong>(size));
-    e->CallVoidMethod(owner_, scratch_, buffer);
+    threads::withUi([&] { e->CallVoidMethod(owner_, scratch_, buffer); });
     e->DeleteLocalRef(buffer);
     check(rt, e);
   }
 
   void observe(jsi::Runtime& rt, JNIEnv* e, size_t id, bool active, double object) {
     if (closed_ || id >= slots_.size()) return;
-    e->CallVoidMethod(slots_[id].module, observe_, static_cast<jint>(slots_[id].local), active ? JNI_TRUE : JNI_FALSE,
-                      static_cast<jdouble>(object));
+    threads::withUi([&] {
+      e->CallVoidMethod(slots_[id].module, observe_, static_cast<jint>(slots_[id].local), active ? JNI_TRUE : JNI_FALSE,
+                        static_cast<jdouble>(object));
+    });
     if (e->ExceptionCheck()) raise(rt, e);
   }
 
   double control(jsi::Runtime& rt, JNIEnv* e, double target, int op) {
-    jdouble result = e->CallDoubleMethod(owner_, control_, static_cast<jdouble>(target), static_cast<jint>(op));
+    jdouble result = threads::withUi([&] {
+      return e->CallDoubleMethod(owner_, control_, static_cast<jdouble>(target), static_cast<jint>(op));
+    });
     if (e->ExceptionCheck()) raise(rt, e);
     return result;
   }
@@ -582,7 +591,7 @@ class NativeLink {
     std::u16string nameText = args[0].asString(rt).utf16(rt);
     jstring name = javaString(e, nameText);
     jstring hash = javaString(e, args[1].asString(rt).utf16(rt));
-    jint base = closed_ ? -1 : e->CallIntMethod(owner_, bind_, name, hash);
+    jint base = closed_ ? -1 : threads::withUi([&] { return e->CallIntMethod(owner_, bind_, name, hash); });
     e->DeleteLocalRef(hash);
     if (e->ExceptionCheck()) {
       e->DeleteLocalRef(name);
@@ -596,8 +605,8 @@ class NativeLink {
       e->DeleteLocalRef(name);
       return jsi::Value(static_cast<double>(base));
     }
-    jobject local = e->CallObjectMethod(owner_, moduleOf_, name);
-    auto signatures = static_cast<jobjectArray>(e->CallObjectMethod(owner_, signaturesOf_, name));
+    jobject local = threads::withUi([&] { return e->CallObjectMethod(owner_, moduleOf_, name); });
+    auto signatures = static_cast<jobjectArray>(threads::withUi([&] { return e->CallObjectMethod(owner_, signaturesOf_, name); }));
     e->DeleteLocalRef(name);
     check(rt, e);
     jobject module = e->NewGlobalRef(local);
@@ -690,23 +699,25 @@ class NativeLink {
     }
     jsi::Value out = jsi::Value::undefined();
     jobject object = nullptr;
-    switch (slot.result) {
-      case 'D':
-        out = jsi::Value(e->CallDoubleMethodA(slot.module, slot.method, values));
-        break;
-      case 'I':
-        out = jsi::Value(static_cast<double>(e->CallIntMethodA(slot.module, slot.method, values)));
-        break;
-      case 'Z':
-        out = jsi::Value(e->CallBooleanMethodA(slot.module, slot.method, values) == JNI_TRUE);
-        break;
-      case 'S':
-      case 'B':
-        object = e->CallObjectMethodA(slot.module, slot.method, values);
-        break;
-      default:
-        e->CallVoidMethodA(slot.module, slot.method, values);
-    }
+    threads::withUi([&] {
+      switch (slot.result) {
+        case 'D':
+          out = jsi::Value(e->CallDoubleMethodA(slot.module, slot.method, values));
+          break;
+        case 'I':
+          out = jsi::Value(static_cast<double>(e->CallIntMethodA(slot.module, slot.method, values)));
+          break;
+        case 'Z':
+          out = jsi::Value(e->CallBooleanMethodA(slot.module, slot.method, values) == JNI_TRUE);
+          break;
+        case 'S':
+        case 'B':
+          object = e->CallObjectMethodA(slot.module, slot.method, values);
+          break;
+        default:
+          e->CallVoidMethodA(slot.module, slot.method, values);
+      }
+    });
     for (size_t i = 0; i < localCount; ++i) e->DeleteLocalRef(locals[i]);
     if (e->ExceptionCheck()) {
       if (object != nullptr) e->DeleteLocalRef(object);
@@ -1064,16 +1075,46 @@ std::shared_ptr<const nativium::WorkerPlatform> workerPlatform(const std::shared
   return platform;
 }
 
+struct ReleaseCommit {
+  void operator()(SnCommit* commit) const { sn_commit_free(commit); }
+};
+
+struct ReleaseRef {
+  JavaVM* vm = nullptr;
+  void operator()(jobject ref) const {
+    JNIEnv* env = nullptr;
+    vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
+    env->DeleteGlobalRef(ref);
+  }
+};
+
+struct Commit {
+  uint64_t order = 0;
+  std::unique_ptr<SnCommit, ReleaseCommit> frame;
+  bool hasChanges = false;
+  bool printing = false;
+  std::unique_ptr<_jobject, ReleaseRef> fonts;
+};
+
 struct Renderer {
   JavaVM* vm;
   jobject owner;
   jmethodID render;
   jmethodID playTracks;
   jmethodID wantImages;
-  bool playsTracks = false;
+  jmethodID scrollTo;
+  jmethodID showFonts;
+  bool isOpen = true;
+  uint64_t applied = 0;
+  std::vector<Commit> waiting;
+  bool isDrawing = false;
+  bool again = false;
   std::unordered_map<uint32_t, std::pair<float, float>> scrolls;
-  std::vector<std::tuple<uint32_t, float, float>> requested;
+#ifdef NATIVIUM_CDP
+  std::function<void()> duringDraw;
+#endif
   bool printing = false;
+  bool hasSize = false;
   float viewportWidth = 0;
   float viewportHeight = 0;
   std::unordered_map<uint32_t, Node> model;
@@ -1087,7 +1128,9 @@ struct Renderer {
   std::vector<std::vector<uint8_t>> readerUpdates;
   std::unordered_map<uint32_t, std::unique_ptr<const SnSnap, ReleaseSnap>> snaps;
   std::unordered_map<uint32_t, std::unique_ptr<const SnPin, ReleasePin>> pins;
+  int32_t theme = 0;
   int32_t sentTheme = 0;
+  int32_t viewportMode = 0;
   std::vector<int32_t> frame;
   std::vector<const Node*> emitted;
   std::vector<int32_t> removed;
@@ -1098,6 +1141,99 @@ struct Renderer {
     JNIEnv* env = nullptr;
     vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
     return env;
+  }
+
+  void apply(Commit commit) {
+    threads::requireUi();
+    waiting.push_back(std::move(commit));
+    draw();
+  }
+
+  void draw() {
+    threads::requireUi();
+    if (isDrawing) {
+      again = true;
+      return;
+    }
+    isDrawing = true;
+    do {
+      again = false;
+      std::vector<Commit> commits = std::exchange(waiting, {});
+      if (commits.empty()) show();
+      for (const Commit& commit : commits) accept(commit);
+    } while (again);
+    isDrawing = false;
+  }
+
+  void show() {
+    if (!isOpen) return;
+#ifdef NATIVIUM_CDP
+    if (duringDraw) std::exchange(duringDraw, nullptr)();
+#endif
+    cull();
+    deliver();
+  }
+
+  void accept(const Commit& commit) {
+    if (!isOpen) return;
+    if (commit.order <= applied) {
+      threads::fail("a frame arrived after a newer one");
+      return;
+    }
+    applied = commit.order;
+    printing = commit.printing;
+    const SnCommit* frame = commit.frame.get();
+    theme = argb(sn_commit_theme_color(frame));
+    viewportMode = sn_commit_viewport_fit(frame) | sn_commit_keyboard_mode(frame) << 4;
+    if (commit.fonts != nullptr) env()->CallVoidMethod(owner, showFonts, commit.fonts.get());
+    if (commit.hasChanges) pull(frame);
+    show();
+    sendTracks(frame);
+    for (size_t i = 0; i < sn_commit_scroll_count(frame); ++i) {
+      uint32_t id = 0;
+      float offset[2] = {0, 0};
+      sn_commit_scroll(frame, i, &id, offset);
+      env()->CallVoidMethod(owner, scrollTo, static_cast<jint>(id), offset[0], offset[1]);
+    }
+  }
+
+  bool resize(float width, float height) {
+    bool resized = hasSize && (width != viewportWidth || height != viewportHeight);
+    hasSize = true;
+    viewportWidth = width;
+    viewportHeight = height;
+    return resized;
+  }
+
+  void present(uint32_t id, bool isShown) {
+    if (isShown) {
+      shown.insert(id);
+      return;
+    }
+    shown.erase(id);
+    Node* node = find(id);
+    if (node != nullptr && node->realized) unrealize(*node, true);
+  }
+
+  void scroll(uint32_t id, float x, float y) {
+    if (x == 0 && y == 0) scrolls.erase(id);
+    else scrolls[id] = {x, y};
+    repin();
+    draw();
+  }
+
+  void loadLazyImages() {
+    for (auto& [id, node] : model) {
+      if (node.lazy) ask(node);
+    }
+    draw();
+  }
+
+  std::vector<uint32_t> ids() const {
+    std::vector<uint32_t> out;
+    out.reserve(model.size());
+    for (const auto& entry : model) out.push_back(entry.first);
+    return out;
   }
 
   std::pair<float, float> scrollOf(uint32_t id) const {
@@ -1181,6 +1317,7 @@ struct Renderer {
   }
 
   const SnNodeData* dataOf(uint32_t id) {
+    threads::requireUi();
     Node* node = find(id);
     return node == nullptr ? nullptr : node->committed.get();
   }
@@ -1253,12 +1390,6 @@ struct Renderer {
     for (size_t i = 0; i < changes.count; ++i) take(changes.nodes[i], sn_commit_node_data(commit, i), images);
     SnIds captures = sn_commit_stale_captures(commit);
     stale.insert(captures.ptr, captures.ptr + captures.len);
-    for (size_t i = 0; i < sn_commit_scroll_count(commit); ++i) {
-      uint32_t id = 0;
-      float offset[2] = {0, 0};
-      sn_commit_scroll(commit, i, &id, offset);
-      requested.emplace_back(id, offset[0], offset[1]);
-    }
     for (size_t i = 0; i < sn_commit_snap_count(commit); ++i) {
       uint32_t id = 0;
       const SnSnap* snap = sn_commit_snap(commit, i, &id);
@@ -1277,6 +1408,7 @@ struct Renderer {
     }
     repin();
     SnBytes a11y = sn_commit_a11y(commit);
+    if (sn_commit_a11y_full(commit)) readerUpdates.clear();
     if (a11y.len > 0) readerUpdates.emplace_back(a11y.ptr, a11y.ptr + a11y.len);
     for (uint32_t parent : reorder) {
       auto* children = childrenOf(parent);
@@ -1454,7 +1586,7 @@ struct Renderer {
     }
   }
 
-  void deliver(int32_t theme) {
+  void deliver() {
     if (emitted.empty() && removed.empty() && loads.empty() && cancels.empty() && theme == sentTheme) return;
     sentTheme = theme;
     JNIEnv* e = env();
@@ -1631,7 +1763,6 @@ struct Host {
   jmethodID wordBreaks;
   jmethodID focus;
   jmethodID blur;
-  jmethodID scrollTo;
   jmethodID scrollBy;
   jmethodID type;
   jmethodID keys;
@@ -1646,6 +1777,7 @@ struct Host {
   jmethodID request;
   jmethodID cancelRequest;
   jmethodID fontFaces;
+  jmethodID takeFonts;
   jmethodID loadFont;
   jmethodID reader;
   jmethodID printPaper;
@@ -1653,7 +1785,11 @@ struct Host {
   jmethodID printPages;
   jmethodID dateFormats;
   jmethodID intlData;
-  Renderer renderer;
+  std::shared_ptr<Renderer> renderer = std::make_shared<Renderer>();
+  bool playsTracks = false;
+  bool fontsMoved = false;
+  bool printing = false;
+  uint64_t committed = 0;
   std::unique_ptr<NativeLink> link;
   std::shared_ptr<Chunk> scratch;
   uint32_t fontGeneration = 0;
@@ -1661,8 +1797,8 @@ struct Host {
   std::string baseURL;
   std::string url;
   std::string languages;
-  SnCore* core = nullptr;
-  std::unique_ptr<facebook::hermes::HermesRuntime> runtime;
+  SnCore* ownedCore = nullptr;
+  std::unique_ptr<facebook::hermes::HermesRuntime> ownedRuntime;
 #ifdef NATIVIUM_CDP
   std::unique_ptr<facebook::hermes::cdp::CDPDebugAPI> cdp;
   std::map<int, std::unique_ptr<facebook::hermes::cdp::CDPAgent>> agents;
@@ -1688,11 +1824,14 @@ struct Host {
   std::optional<jsi::Function> shot;
   int32_t nextFrame = 1;
   bool frameRequested = false;
+  std::mutex scrollsLock;
   std::map<uint32_t, std::pair<float, float>> untaken;
   int depth = 0;
   int taskDepth = 0;
   uint32_t printScope = UINT32_MAX;
   std::string printTitle;
+  float viewportWidth = 0;
+  float viewportHeight = 0;
   float screenWidth = 0;
   float screenHeight = 0;
   bool hasEnv = false;
@@ -1707,6 +1846,62 @@ struct Host {
     return env;
   }
 
+  SnCore* core(const std::source_location& at = std::source_location::current()) const {
+    threads::requireJs("core", at);
+    return ownedCore;
+  }
+
+  facebook::hermes::HermesRuntime* runtime(const std::source_location& at = std::source_location::current()) const {
+    threads::requireJs("runtime", at);
+    return ownedRuntime.get();
+  }
+
+  template <typename T>
+    requires std::is_arithmetic_v<T>
+  static T java(JNIEnv*, T value) {
+    return value;
+  }
+
+  static jstring java(JNIEnv* e, const std::u16string& value) { return javaString(e, value); }
+
+  static jstring java(JNIEnv* e, const std::optional<std::u16string>& value) {
+    return value ? javaString(e, *value) : nullptr;
+  }
+
+  static jobjectArray java(JNIEnv* e, const std::vector<std::u16string>& values) {
+    jclass type = e->FindClass("java/lang/String");
+    jobjectArray out = e->NewObjectArray(static_cast<jsize>(values.size()), type, nullptr);
+    e->DeleteLocalRef(type);
+    for (size_t i = 0; i < values.size(); ++i) {
+      jstring text = javaString(e, values[i]);
+      e->SetObjectArrayElement(out, static_cast<jsize>(i), text);
+      e->DeleteLocalRef(text);
+    }
+    return out;
+  }
+
+  void post(jmethodID method, auto... args) {
+    threads::toUi([page = renderer, method, args = std::make_tuple(std::move(args)...)] {
+      if (!page->isOpen) return;
+      JNIEnv* e = page->env();
+      e->PushLocalFrame(8);
+      std::apply([&](const auto&... each) { e->CallVoidMethod(page->owner, method, java(e, each)...); }, args);
+      if (e->ExceptionCheck()) {
+        e->ExceptionDescribe();
+        e->ExceptionClear();
+      }
+      e->PopLocalFrame(nullptr);
+    });
+  }
+
+  static std::vector<std::u16string> texts(jsi::Runtime& rt, const jsi::Array& list) {
+    std::vector<std::u16string> out;
+    size_t count = list.size(rt);
+    out.reserve(count);
+    for (size_t i = 0; i < count; ++i) out.push_back(list.getValueAtIndex(rt, i).asString(rt).utf16(rt));
+    return out;
+  }
+
   bool apply(jsi::Runtime& rt, const jsi::Object& words, const jsi::Array& list) {
     size_t length = static_cast<size_t>(words.getProperty(rt, "length").asNumber());
     size_t offset = static_cast<size_t>(words.getProperty(rt, "byteOffset").asNumber());
@@ -1719,7 +1914,7 @@ struct Host {
     std::vector<SnStr> slices;
     slices.reserve(count);
     for (const auto& text : strings) slices.push_back({reinterpret_cast<const uint8_t*>(text.data()), text.size()});
-    if (!sn_core_apply(core, data, length, slices.data(), slices.size())) return false;
+    if (!sn_core_apply(core(), data, length, slices.data(), slices.size())) return false;
     sync(true);
     wake();
     return true;
@@ -1727,7 +1922,7 @@ struct Host {
 
   void wake() {
     if (frameRequested) return;
-    if (!sn_core_animating(core)) {
+    if (!sn_core_animating(core())) {
       wakeWhenDue();
       return;
     }
@@ -1737,27 +1932,30 @@ struct Host {
   void askFrame() {
     if (frameRequested) return;
     frameRequested = true;
-    env()->CallVoidMethod(owner, requestFrame);
+    post(requestFrame);
   }
 
   void takeScrolls() {
-    if (untaken.empty()) return;
-    auto taken = std::move(untaken);
-    untaken.clear();
+    std::map<uint32_t, std::pair<float, float>> taken;
+    {
+      std::lock_guard<std::mutex> lock(scrollsLock);
+      taken.swap(untaken);
+    }
+    if (taken.empty()) return;
     bool moved = false;
-    for (const auto& [id, offset] : taken) moved |= sn_core_set_scroll(core, id, offset.first, offset.second);
+    for (const auto& [id, offset] : taken) moved |= sn_core_set_scroll(core(), id, offset.first, offset.second);
     if (moved) sync(true);
   }
 
   void wakeWhenDue() {
-    double due = sn_core_next_due(core);
+    double due = sn_core_next_due(core());
     if (!std::isfinite(due) || due == dueAt) return;
     dueAt = due;
-    env()->CallVoidMethod(owner, wakeAt, static_cast<jlong>(std::ceil(std::max(0.0, due + 1 - now()))));
+    post(wakeAt, static_cast<jlong>(std::ceil(std::max(0.0, due + 1 - now()))));
   }
 
   void syncFonts() {
-    SnFontFaces faces = sn_core_font_faces(core);
+    SnFontFaces faces = sn_core_font_faces(core());
     if (faces.generation == fontGeneration) return;
     fontGeneration = faces.generation;
     JNIEnv* e = env();
@@ -1776,19 +1974,8 @@ struct Host {
     }
     e->DeleteLocalRef(list);
     e->DeleteLocalRef(stringClass);
-    sn_core_invalidate_fonts(core);
-  }
-
-  void surface(uint32_t id, float width, const float* insets) {
-    sn_core_set_surface(core, id, width, insets);
-    if (width < 0) {
-      renderer.shown.erase(id);
-      Node* node = renderer.find(id);
-      if (node != nullptr && node->realized) renderer.unrealize(*node, true);
-    } else {
-      renderer.shown.insert(id);
-    }
-    sync(true);
+    fontsMoved = true;
+    sn_core_invalidate_fonts(core());
   }
 
   void sync(bool changes) {
@@ -1815,28 +2002,35 @@ struct Host {
     do {
       again = false;
       if (pending) syncFonts();
-      SnCommit* commit = pending || renderer.playsTracks ? sn_core_commit(core, pending, renderer.playsTracks) : nullptr;
-      if (pending) {
+      bool hasChanges = pending;
+      if (hasChanges || playsTracks) {
+        std::unique_ptr<SnCommit, ReleaseCommit> frame(sn_core_commit(core(), hasChanges, playsTracks));
         pending = false;
-        renderer.pull(commit);
-      }
-      renderer.cull();
-      renderer.deliver(argb(sn_core_theme_color(core)));
-      if (renderer.playsTracks) renderer.sendTracks(commit);
-      sn_commit_free(commit);
-      for (auto [id, x, y] : std::exchange(renderer.requested, {})) {
-        env()->CallVoidMethod(owner, scrollTo, static_cast<jint>(id), x, y);
+        threads::toUi([page = renderer, commit = Commit{++committed, std::move(frame), hasChanges, printing, movedFonts()}]() mutable {
+          page->apply(std::move(commit));
+        });
       }
     } while (again || pending);
     syncing = false;
     wake();
   }
 
+  std::unique_ptr<_jobject, ReleaseRef> movedFonts() {
+    std::unique_ptr<_jobject, ReleaseRef> out(nullptr, ReleaseRef{vm});
+    if (!std::exchange(fontsMoved, false)) return out;
+    JNIEnv* e = env();
+    jobject taken = e->CallObjectMethod(owner, takeFonts);
+    if (taken == nullptr) return out;
+    out.reset(e->NewGlobalRef(taken));
+    e->DeleteLocalRef(taken);
+    return out;
+  }
+
   void uncaught(const jsi::JSError& error) {
     try {
-      auto reporter = runtime->global().getProperty(*runtime, "reportError");
-      if (reporter.isObject() && reporter.getObject(*runtime).isFunction(*runtime)) {
-        reporter.getObject(*runtime).getFunction(*runtime).call(*runtime, error.value());
+      auto reporter = runtime()->global().getProperty(*runtime(), "reportError");
+      if (reporter.isObject() && reporter.getObject(*runtime()).isFunction(*runtime())) {
+        reporter.getObject(*runtime()).getFunction(*runtime()).call(*runtime(), error.value());
         return;
       }
     } catch (const jsi::JSIException&) {
@@ -1862,7 +2056,7 @@ struct Host {
   void enter(Body&& body) {
     bool isTask = depth == 0 && taskDepth == 0;
     double start = isTask ? now() : 0;
-    if (isTask && !frameRequested) sn_core_observe(core, start);
+    if (isTask && !frameRequested) sn_core_observe(core(), start);
     ++depth;
     if (isTask) takeScrolls();
     attempt(body);
@@ -1871,12 +2065,12 @@ struct Host {
       return;
     }
     bool isDrained = false;
-    while (!isDrained && attempt([&] { isDrained = runtime->drainMicrotasks(); })) {
+    while (!isDrained && attempt([&] { isDrained = runtime()->drainMicrotasks(); })) {
     }
     --depth;
     if (taskDepth == 0) settle();
-    if (isTask && core != nullptr) {
-      sn_core_task(core, start, now(), !frames.empty());
+    if (isTask && core() != nullptr) {
+      sn_core_task(core(), start, now(), !frames.empty());
       wake();
     }
   }
@@ -1890,11 +2084,12 @@ struct Host {
 
   jsi::Value layout(jsi::Runtime& rt) {
     std::vector<double> values;
-    values.reserve(renderer.model.size() * 5);
+    std::vector<uint32_t> ids = threads::withUi([this] { return renderer->ids(); });
+    values.reserve(ids.size() * 5);
     float rect[4];
-    for (const auto& entry : renderer.model) {
-      if (!sn_core_rect(core, entry.first, rect)) continue;
-      values.insert(values.end(), {static_cast<double>(entry.first), rect[0], rect[1], rect[2], rect[3]});
+    for (uint32_t id : ids) {
+      if (!sn_core_rect(core(), id, rect)) continue;
+      values.insert(values.end(), {static_cast<double>(id), rect[0], rect[1], rect[2], rect[3]});
     }
     jsi::Array out(rt, values.size());
     for (size_t i = 0; i < values.size(); ++i) out.setValueAtIndex(rt, i, values[i]);
@@ -1903,7 +2098,7 @@ struct Host {
 
   jsi::Value rect(jsi::Runtime& rt, uint32_t id) {
     float values[4];
-    if (!sn_core_rect(core, id, values)) return jsi::Value::null();
+    if (!sn_core_rect(core(), id, values)) return jsi::Value::null();
     jsi::Array out(rt, 4);
     for (size_t i = 0; i < 4; ++i) out.setValueAtIndex(rt, i, static_cast<double>(values[i]));
     return out;
@@ -1911,7 +2106,7 @@ struct Host {
 
   jsi::Value scrollSize(jsi::Runtime& rt, uint32_t id) {
     float values[4];
-    if (!sn_core_scroll_size(core, id, values)) return jsi::Value::null();
+    if (!sn_core_scroll_size(core(), id, values)) return jsi::Value::null();
     jsi::Array out(rt, 4);
     for (size_t i = 0; i < 4; ++i) out.setValueAtIndex(rt, i, static_cast<double>(values[i]));
     return out;
@@ -1925,7 +2120,7 @@ struct Host {
       size_t count = list.size(rt);
       for (size_t i = 0; i < count; ++i) values.push_back(static_cast<float>(list.getValueAtIndex(rt, i).asNumber()));
     }
-    SnFloats result = sn_core_svg_query(core, static_cast<uint32_t>(args[0].asNumber()), static_cast<uint32_t>(args[1].asNumber()),
+    SnFloats result = sn_core_svg_query(core(), static_cast<uint32_t>(args[0].asNumber()), static_cast<uint32_t>(args[1].asNumber()),
                                         {reinterpret_cast<const uint8_t*>(text.data()), text.size()}, values.data(), values.size());
     if (result.ptr == nullptr) return jsi::Value::null();
     jsi::Array out(rt, result.len);
@@ -1933,31 +2128,26 @@ struct Host {
     return out;
   }
 
-  bool setEnv(SnEnv next) {
-    bool resized = hasEnv && (next.width != renderer.viewportWidth || next.height != renderer.viewportHeight);
+  void setEnv(const SnEnv& next) {
     hasEnv = true;
-    renderer.viewportWidth = next.width;
-    renderer.viewportHeight = next.height;
-    sn_core_set_env(core, next);
+    viewportWidth = next.width;
+    viewportHeight = next.height;
+    sn_core_set_env(core(), next);
     sync(true);
-    return resized;
   }
 
   void setSystemSheet(std::string_view css) {
-    sn_core_set_system_sheet(core, SnStr{reinterpret_cast<const uint8_t*>(css.data()), css.size()});
+    sn_core_set_system_sheet(core(), SnStr{reinterpret_cast<const uint8_t*>(css.data()), css.size()});
     if (hasEnv) sync(true);
   }
 
   void setScroll(uint32_t id, float x, float y) {
-    if (x == 0 && y == 0) {
-      renderer.scrolls.erase(id);
-    } else {
-      renderer.scrolls[id] = {x, y};
+    {
+      std::lock_guard<std::mutex> lock(scrollsLock);
+      untaken[id] = {x, y};
     }
-    untaken[id] = {x, y};
-    renderer.repin();
-    sync(false);
-    askFrame();
+    renderer->scroll(id, x, y);
+    threads::toJs([this] { askFrame(); });
   }
 
   void call(jsi::Runtime& rt, jmethodID method, auto... args) {
@@ -1985,13 +2175,13 @@ struct Host {
   }
 
   jsi::Value computed(jsi::Runtime& rt, uint32_t id, const std::string& property) {
-    SnStr value = sn_core_computed(core, id, {reinterpret_cast<const uint8_t*>(property.data()), property.size()});
+    SnStr value = sn_core_computed(core(), id, {reinterpret_cast<const uint8_t*>(property.data()), property.size()});
     if (value.len == 0) return jsi::Value::null();
     return jsi::String::createFromUtf8(rt, value.ptr, value.len);
   }
 
   jsi::Value query(jsi::Runtime& rt, uint32_t scope, const std::string& selector) {
-    SnIds ids = sn_core_query(core, scope, {reinterpret_cast<const uint8_t*>(selector.data()), selector.size()});
+    SnIds ids = sn_core_query(core(), scope, {reinterpret_cast<const uint8_t*>(selector.data()), selector.size()});
     if (!ids.valid) return jsi::Value::null();
     jsi::Array out(rt, ids.len);
     for (size_t i = 0; i < ids.len; i++) out.setValueAtIndex(rt, i, static_cast<double>(ids.ptr[i]));
@@ -1999,7 +2189,7 @@ struct Host {
   }
 
   jsi::Value matches(uint32_t id, const std::string& selector, uint32_t scope) {
-    int32_t result = sn_core_matches(core, id, {reinterpret_cast<const uint8_t*>(selector.data()), selector.size()}, scope);
+    int32_t result = sn_core_matches(core(), id, {reinterpret_cast<const uint8_t*>(selector.data()), selector.size()}, scope);
     if (result < 0) return jsi::Value::null();
     return jsi::Value(result == 1);
   }
@@ -2054,7 +2244,7 @@ struct Host {
   }
 
   void install() {
-    jsi::Runtime& rt = *runtime;
+    jsi::Runtime& rt = *runtime();
     jsi::Object global = rt.global();
     static const std::unordered_set<std::string> rendered = {
         "layout", "stats", "sweep", "reader", "screenshot", "tap", "press", "drag", "nativeCall", "nativeModule",
@@ -2098,11 +2288,11 @@ struct Host {
     }));
     bridge.setProperty(rt, "hitTest", hostFunction("hitTest", 2, [this](jsi::Runtime&, const jsi::Value&, const jsi::Value* args, size_t count) {
       if (!args[0].isNumber() || !args[1].isNumber()) return jsi::Value::null();
-      uint32_t id = sn_core_hit_test(core, static_cast<float>(args[0].asNumber()), static_cast<float>(args[1].asNumber()));
+      uint32_t id = sn_core_hit_test(core(), static_cast<float>(args[0].asNumber()), static_cast<float>(args[1].asNumber()));
       return id == UINT32_MAX ? jsi::Value::null() : jsi::Value(static_cast<double>(id));
     }));
     bridge.setProperty(rt, "stats", hostFunction("stats", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
-      SnStats stats = sn_core_stats(core);
+      SnStats stats = sn_core_stats(core());
       jsi::Object out(rt);
       if (FILE* status = std::fopen("/proc/self/status", "r")) {
         char line[256];
@@ -2126,14 +2316,14 @@ struct Host {
     }));
     bridge.setProperty(rt, "viewport", hostFunction("viewport", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
       jsi::Array out(rt, 2);
-      out.setValueAtIndex(rt, 0, static_cast<double>(renderer.viewportWidth));
-      out.setValueAtIndex(rt, 1, static_cast<double>(renderer.viewportHeight));
+      out.setValueAtIndex(rt, 0, static_cast<double>(viewportWidth));
+      out.setValueAtIndex(rt, 1, static_cast<double>(viewportHeight));
       return jsi::Value(rt, out);
     }));
     bridge.setProperty(rt, "screen", hostFunction("screen", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
       jsi::Array out(rt, 2);
-      out.setValueAtIndex(rt, 0, static_cast<double>(screenWidth > 0 ? screenWidth : renderer.viewportWidth));
-      out.setValueAtIndex(rt, 1, static_cast<double>(screenHeight > 0 ? screenHeight : renderer.viewportHeight));
+      out.setValueAtIndex(rt, 0, static_cast<double>(screenWidth > 0 ? screenWidth : viewportWidth));
+      out.setValueAtIndex(rt, 1, static_cast<double>(screenHeight > 0 ? screenHeight : viewportHeight));
       return jsi::Value(rt, out);
     }));
     bridge.setProperty(rt, "baseURL", jsi::String::createFromUtf8(rt, baseURL));
@@ -2161,7 +2351,7 @@ struct Host {
       return jsi::Value::undefined();
     }));
     bridge.setProperty(rt, "fonts", hostFunction("fonts", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
-      SnStr value = sn_core_fonts(core);
+      SnStr value = sn_core_fonts(core());
       return jsi::Value(rt, jsi::String::createFromUtf8(rt, value.ptr, value.len));
     }));
     bridge.setProperty(rt, "loadFont", hostFunction("loadFont", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
@@ -2171,7 +2361,7 @@ struct Host {
     }));
     bridge.setProperty(rt, "animations", hostFunction("animations", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       std::string text = args[0].asString(rt).utf8(rt);
-      SnStr value = sn_core_animations(core, {reinterpret_cast<const uint8_t*>(text.data()), text.size()});
+      SnStr value = sn_core_animations(core(), {reinterpret_cast<const uint8_t*>(text.data()), text.size()});
       jsi::String out = jsi::String::createFromUtf8(rt, value.ptr, value.len);
       sync(true);
       wake();
@@ -2179,7 +2369,7 @@ struct Host {
     }));
     bridge.setProperty(rt, "text", hostFunction("text", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       std::string text = args[0].asString(rt).utf8(rt);
-      SnStr value = sn_core_text(core, {reinterpret_cast<const uint8_t*>(text.data()), text.size()});
+      SnStr value = sn_core_text(core(), {reinterpret_cast<const uint8_t*>(text.data()), text.size()});
       return jsi::Value(rt, jsi::String::createFromUtf8(rt, value.ptr, value.len));
     }));
     bridge.setProperty(rt, "computed", hostFunction("computed", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
@@ -2193,54 +2383,42 @@ struct Host {
     }));
     bridge.setProperty(rt, "mediaMatches", hostFunction("mediaMatches", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       std::string text = args[0].asString(rt).utf8(rt);
-      return jsi::Value(sn_core_media_matches(core, {reinterpret_cast<const uint8_t*>(text.data()), text.size()}, static_cast<uint32_t>(args[1].asNumber())));
+      return jsi::Value(sn_core_media_matches(core(), {reinterpret_cast<const uint8_t*>(text.data()), text.size()}, static_cast<uint32_t>(args[1].asNumber())));
     }));
     bridge.setProperty(rt, "screenshot", hostFunction("screenshot", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
       auto executor = jsi::Function::createFromHostFunction(
           rt, jsi::PropNameID::forAscii(rt, "capture"), 1,
           [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t) {
             shot = args[0].asObject(rt).asFunction(rt);
-            JNIEnv* e = env();
-            e->CallVoidMethod(owner, screenshot);
-            check(rt, e);
+            post(screenshot);
             return jsi::Value::undefined();
           });
       return rt.global().getPropertyAsFunction(rt, "Promise").callAsConstructor(rt, executor);
     }));
     bridge.setProperty(rt, "sweep", hostFunction("sweep", 4, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       swept = args[3].asObject(rt).asFunction(rt);
-      JNIEnv* e = env();
-      e->CallVoidMethod(owner, sweep, static_cast<jint>(args[0].asNumber()), static_cast<jfloat>(args[1].asNumber()),
-                        static_cast<jdouble>(args[2].asNumber()));
-      check(rt, e);
+      post(sweep, static_cast<jint>(args[0].asNumber()), static_cast<jfloat>(args[1].asNumber()),
+           static_cast<jdouble>(args[2].asNumber()));
       return jsi::Value::undefined();
     }));
     bridge.setProperty(rt, "tap", hostFunction("tap", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       jint surface = count > 2 && args[2].isNumber() ? static_cast<jint>(args[2].asNumber()) : -1;
-      JNIEnv* e = env();
-      e->CallVoidMethod(owner, tap, static_cast<jfloat>(args[0].asNumber()), static_cast<jfloat>(args[1].asNumber()), surface);
-      check(rt, e);
+      post(tap, static_cast<jfloat>(args[0].asNumber()), static_cast<jfloat>(args[1].asNumber()), surface);
       return jsi::Value::undefined();
     }));
     bridge.setProperty(rt, "press", hostFunction("press", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      JNIEnv* e = env();
-      jstring key = javaString(e, args[0].asString(rt).utf16(rt));
-      e->CallVoidMethod(owner, press, key, static_cast<jboolean>(args[1].getBool()));
-      e->DeleteLocalRef(key);
-      check(rt, e);
+      post(press, args[0].asString(rt).utf16(rt), static_cast<jboolean>(args[1].getBool()));
       return jsi::Value::undefined();
     }));
     bridge.setProperty(rt, "drag", hostFunction("drag", 5, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       jint surface = count > 5 && args[5].isNumber() ? static_cast<jint>(args[5].asNumber()) : -1;
-      JNIEnv* e = env();
-      e->CallVoidMethod(owner, drag, static_cast<jfloat>(args[0].asNumber()), static_cast<jfloat>(args[1].asNumber()),
-                        static_cast<jfloat>(args[2].asNumber()), static_cast<jfloat>(args[3].asNumber()),
-                        static_cast<jdouble>(args[4].asNumber()), surface);
-      check(rt, e);
+      post(drag, static_cast<jfloat>(args[0].asNumber()), static_cast<jfloat>(args[1].asNumber()),
+           static_cast<jfloat>(args[2].asNumber()), static_cast<jfloat>(args[3].asNumber()),
+           static_cast<jdouble>(args[4].asNumber()), surface);
       return jsi::Value::undefined();
     }));
     bridge.setProperty(rt, "a11y", hostFunction("a11y", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
-      SnBytes bytes = sn_core_a11y_tree(core);
+      SnBytes bytes = sn_core_a11y_tree(core());
       return jsi::Value(rt, jsi::ArrayBuffer(rt, std::make_shared<Copied>(bytes.ptr, bytes.len)));
     }));
     bridge.setProperty(rt, "a11yRoles", hostFunction("a11yRoles", 0, [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
@@ -2252,17 +2430,13 @@ struct Host {
       return jsi::Value(rt, out);
     }));
     bridge.setProperty(rt, "focusOrder", hostFunction("focusOrder", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
-      SnIds ids = sn_core_a11y_focus_order(core);
+      SnIds ids = sn_core_a11y_focus_order(core());
       jsi::Array out(rt, ids.len);
       for (size_t index = 0; index < ids.len; ++index) out.setValueAtIndex(rt, index, static_cast<double>(ids.ptr[index]));
       return jsi::Value(rt, out);
     }));
     bridge.setProperty(rt, "snapshot", hostFunction("snapshot", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t) {
-      JNIEnv* e = env();
-      jstring text = javaString(e, args[0].asString(rt).utf16(rt));
-      e->CallVoidMethod(owner, snapshot, text);
-      e->DeleteLocalRef(text);
-      check(rt, e);
+      post(snapshot, args[0].asString(rt).utf16(rt));
       return jsi::Value::undefined();
     }));
     bridge.setProperty(rt, "beginPrint", hostFunction("beginPrint", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t) {
@@ -2278,35 +2452,33 @@ struct Host {
       }
       const float margin = 96 / 2.54f;
       const float margins[4] = {margin, margin, margin, margin};
-      sn_core_begin_print(core, size[0], size[1], margins, printScope);
+      sn_core_begin_print(core(), size[0], size[1], margins, printScope);
       return jsi::Value::undefined();
     }));
     bridge.setProperty(rt, "loadLazyImages", hostFunction("loadLazyImages", 0, [this](jsi::Runtime&, const jsi::Value&, const jsi::Value*, size_t) {
-      for (auto& [id, node] : renderer.model) {
-        if (node.lazy) renderer.ask(node);
-      }
+      threads::toUi([page = renderer] { page->loadLazyImages(); });
       flush();
       return jsi::Value::undefined();
     }));
     bridge.setProperty(rt, "endPrint", hostFunction("endPrint", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
-      renderer.printing = true;
+      printing = true;
       pending = true;
       flush();
-      SnFloats geometry = sn_core_page_geometry(core);
+      SnFloats geometry = sn_core_page_geometry(core());
       JNIEnv* e = env();
       jfloatArray pages = e->NewFloatArray(static_cast<jsize>(geometry.len));
       e->SetFloatArrayRegion(pages, 0, static_cast<jsize>(geometry.len), geometry.ptr);
-      SnIds ids = sn_core_page_repeats(core);
+      SnIds ids = sn_core_page_repeats(core());
       jintArray repeats = e->NewIntArray(static_cast<jsize>(ids.len));
       e->SetIntArrayRegion(repeats, 0, static_cast<jsize>(ids.len), reinterpret_cast<const jint*>(ids.ptr));
-      SnPrintRoot root = sn_core_print_root(core);
+      SnPrintRoot root = sn_core_print_root(core());
       jfloatArray scoped = e->NewFloatArray(root.node == UINT32_MAX ? 0 : 3);
       if (root.node != UINT32_MAX) {
         const float values[3] = {static_cast<float>(root.node), root.x, root.y};
         e->SetFloatArrayRegion(scoped, 0, 3, values);
       }
       jstring title = javaString(e, reinterpret_cast<const uint8_t*>(printTitle.data()), printTitle.size());
-      SnPageMargins placed = sn_core_page_margins(core);
+      SnPageMargins placed = sn_core_page_margins(core());
       std::vector<float> numbers;
       jclass stringClass = e->FindClass("java/lang/String");
       jobjectArray strings = e->NewObjectArray(static_cast<jsize>(placed.len * 3), stringClass, nullptr);
@@ -2325,7 +2497,7 @@ struct Host {
       }
       jfloatArray margins = e->NewFloatArray(static_cast<jsize>(numbers.size()));
       e->SetFloatArrayRegion(margins, 0, static_cast<jsize>(numbers.size()), numbers.data());
-      e->CallVoidMethod(owner, printPages, pages, repeats, scoped, title, margins, strings);
+      threads::withUi([&] { e->CallVoidMethod(owner, printPages, pages, repeats, scoped, title, margins, strings); });
       e->DeleteLocalRef(margins);
       e->DeleteLocalRef(strings);
       e->DeleteLocalRef(stringClass);
@@ -2333,8 +2505,8 @@ struct Host {
       e->DeleteLocalRef(repeats);
       e->DeleteLocalRef(scoped);
       e->DeleteLocalRef(title);
-      renderer.printing = false;
-      sn_core_end_print(core);
+      printing = false;
+      sn_core_end_print(core());
       pending = true;
       flush();
       check(rt, e);
@@ -2342,7 +2514,7 @@ struct Host {
     }));
     bridge.setProperty(rt, "reader", hostFunction("reader", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
       JNIEnv* e = env();
-      auto text = static_cast<jstring>(e->CallObjectMethod(owner, reader));
+      auto text = static_cast<jstring>(threads::withUi([&] { return e->CallObjectMethod(owner, reader); }));
       check(rt, e);
       std::u16string out = text == nullptr ? std::u16string() : nativeString(e, text);
       if (text != nullptr) e->DeleteLocalRef(text);
@@ -2402,11 +2574,9 @@ struct Host {
       jsi::Value dark = options.getProperty(rt, "dark");
       jsi::Value fontScale = options.getProperty(rt, "fontScale");
       jsi::Value reducedMotion = options.getProperty(rt, "reducedMotion");
-      JNIEnv* e = env();
-      e->CallVoidMethod(owner, prefer, static_cast<jint>(dark.isBool() ? dark.getBool() : -1),
-                        static_cast<jfloat>(fontScale.isNumber() ? fontScale.asNumber() : NAN),
-                        static_cast<jint>(reducedMotion.isBool() ? reducedMotion.getBool() : -1));
-      check(rt, e);
+      post(prefer, static_cast<jint>(dark.isBool() ? dark.getBool() : -1),
+           static_cast<jfloat>(fontScale.isNumber() ? fontScale.asNumber() : NAN),
+           static_cast<jint>(reducedMotion.isBool() ? reducedMotion.getBool() : -1));
       return jsi::Value::undefined();
     }));
     bridge.setProperty(rt, "send", hostFunction("send", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
@@ -2419,10 +2589,9 @@ struct Host {
     }));
     bridge.setProperty(rt, "url", jsi::String::createFromUtf8(rt, url));
     bridge.setProperty(rt, "reload", hostFunction("reload", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      JNIEnv* e = env();
-      jstring next = count > 0 && args[0].isString() ? javaString(e, args[0].getString(rt).utf16(rt)) : nullptr;
-      call(rt, reload, next);
-      if (next != nullptr) e->DeleteLocalRef(next);
+      std::optional<std::u16string> next;
+      if (count > 0 && args[0].isString()) next = args[0].getString(rt).utf16(rt);
+      post(reload, std::move(next));
       return jsi::Value::undefined();
     }));
     for (auto [name, target] : {std::pair{"prerender", prerender}, std::pair{"cancelPrerender", cancelPrerender}})
@@ -2477,7 +2646,9 @@ struct Host {
       jstring message = javaString(e, args[1].asString(rt).utf16(rt));
       jstring value = javaString(e, args[2].asString(rt).utf16(rt));
       jstring title = javaString(e, args[3].asString(rt).utf16(rt));
-      auto answer = static_cast<jstring>(e->CallObjectMethod(owner, dialog, static_cast<jint>(args[0].asNumber()), message, value, title));
+      auto answer = static_cast<jstring>(threads::withUi([&] {
+        return e->CallObjectMethod(owner, dialog, static_cast<jint>(args[0].asNumber()), message, value, title);
+      }));
       dialogOpen = false;
       e->DeleteLocalRef(message);
       e->DeleteLocalRef(value);
@@ -2489,18 +2660,15 @@ struct Host {
       return jsi::Value(rt, jsi::String::createFromUtf16(rt, out.data(), out.size()));
     }));
     bridge.setProperty(rt, "setHistory", hostFunction("setHistory", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      call(rt, setHistory, static_cast<jint>(args[0].asNumber()), static_cast<jint>(args[1].asNumber()));
+      post(setHistory, static_cast<jint>(args[0].asNumber()), static_cast<jint>(args[1].asNumber()));
       return jsi::Value::undefined();
     }));
     bridge.setProperty(rt, "commitAutofill", hostFunction("commitAutofill", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
-      call(rt, commitAutofill);
+      post(commitAutofill);
       return jsi::Value::undefined();
     }));
     bridge.setProperty(rt, "openURL", hostFunction("openURL", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      JNIEnv* e = env();
-      jstring target = javaString(e, args[0].asString(rt).utf16(rt));
-      call(rt, openURL, target);
-      e->DeleteLocalRef(target);
+      post(openURL, args[0].asString(rt).utf16(rt));
       return jsi::Value::undefined();
     }));
     bridge.setProperty(rt, "wordBreaks", hostFunction("wordBreaks", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
@@ -2519,7 +2687,7 @@ struct Host {
     }));
     auto byId = [this, &function](const char* name, jmethodID* method) {
       return function(name, 1, [this, method](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-        if (count > 0 && args[0].isNumber()) call(rt, *method, static_cast<jint>(args[0].asNumber()));
+        if (count > 0 && args[0].isNumber()) post(*method, static_cast<jint>(args[0].asNumber()));
         return jsi::Value::undefined();
       });
     };
@@ -2528,7 +2696,7 @@ struct Host {
     auto byOffset = [this, &function](const char* name, jmethodID* method) {
       return function(name, 3, [this, method](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
         if (count < 3) return jsi::Value::undefined();
-        call(rt, *method, static_cast<jint>(args[0].asNumber()), static_cast<jfloat>(args[1].asNumber()),
+        post(*method, static_cast<jint>(args[0].asNumber()), static_cast<jfloat>(args[1].asNumber()),
              static_cast<jfloat>(args[2].asNumber()));
         return jsi::Value::undefined();
       });
@@ -2536,50 +2704,29 @@ struct Host {
     bridge.setProperty(rt, "scrollTo", function("scrollTo", 3, [this](jsi::Runtime&, const jsi::Value&, const jsi::Value* args, size_t count) {
       if (count < 3) return jsi::Value::undefined();
       auto id = static_cast<uint32_t>(args[0].asNumber());
-      untaken.erase(id);
-      sn_core_request_scroll(core, id, static_cast<float>(args[1].asNumber()), static_cast<float>(args[2].asNumber()));
+      {
+        std::lock_guard<std::mutex> lock(scrollsLock);
+        untaken.erase(id);
+      }
+      sn_core_request_scroll(core(), id, static_cast<float>(args[1].asNumber()), static_cast<float>(args[2].asNumber()));
       sync(true);
       return jsi::Value::undefined();
     }));
     bridge.setProperty(rt, "scrollBy", byOffset("scrollBy", &scrollBy));
     bridge.setProperty(rt, "type", hostFunction("type", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      JNIEnv* e = env();
-      jstring text = javaString(e, args[1].asString(rt).utf16(rt));
-      jsi::Array steps = count >= 3 && args[2].isObject() && args[2].getObject(rt).isArray(rt)
-                             ? args[2].getObject(rt).getArray(rt)
-                             : jsi::Array(rt, 0);
-      jclass stringClass = e->FindClass("java/lang/String");
-      jobjectArray marked = e->NewObjectArray(static_cast<jsize>(steps.size(rt)), stringClass, nullptr);
-      for (size_t index = 0; index < steps.size(rt); index++) {
-        jstring step = javaString(e, steps.getValueAtIndex(rt, index).asString(rt).utf16(rt));
-        e->SetObjectArrayElement(marked, static_cast<jsize>(index), step);
-        e->DeleteLocalRef(step);
-      }
-      call(rt, type, static_cast<jint>(args[0].asNumber()), text, marked);
-      e->DeleteLocalRef(marked);
-      e->DeleteLocalRef(stringClass);
-      e->DeleteLocalRef(text);
+      std::vector<std::u16string> marked;
+      if (count >= 3 && args[2].isObject() && args[2].getObject(rt).isArray(rt)) marked = texts(rt, args[2].getObject(rt).getArray(rt));
+      post(type, static_cast<jint>(args[0].asNumber()), args[1].asString(rt).utf16(rt), std::move(marked));
       return jsi::Value::undefined();
     }));
 #ifdef NATIVIUM_CDP
     bridge.setProperty(rt, "keys", hostFunction("keys", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t) {
-      JNIEnv* e = env();
-      jsi::Array listed = args[0].asObject(rt).asArray(rt);
-      jclass stringClass = e->FindClass("java/lang/String");
-      jobjectArray steps = e->NewObjectArray(static_cast<jsize>(listed.size(rt)), stringClass, nullptr);
-      for (size_t index = 0; index < listed.size(rt); index++) {
-        jstring step = javaString(e, listed.getValueAtIndex(rt, index).asString(rt).utf16(rt));
-        e->SetObjectArrayElement(steps, static_cast<jsize>(index), step);
-        e->DeleteLocalRef(step);
-      }
-      call(rt, keys, steps, static_cast<jlong>(args[1].asNumber()));
-      e->DeleteLocalRef(steps);
-      e->DeleteLocalRef(stringClass);
+      post(keys, texts(rt, args[0].asObject(rt).asArray(rt)), static_cast<jlong>(args[1].asNumber()));
       return jsi::Value::undefined();
     }));
     bridge.setProperty(rt, "field", hostFunction("field", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
       JNIEnv* e = env();
-      auto text = static_cast<jstring>(e->CallObjectMethod(owner, field));
+      auto text = static_cast<jstring>(threads::withUi([&] { return e->CallObjectMethod(owner, field); }));
       check(rt, e);
       if (text == nullptr) return jsi::Value::null();
       std::u16string out = nativeString(e, text);
@@ -2679,7 +2826,7 @@ struct Host {
       frames.emplace(id, args[0].asObject(rt).asFunction(rt));
       if (!frameRequested) {
         frameRequested = true;
-        call(rt, requestFrame);
+        post(requestFrame);
       }
       return jsi::Value(id);
     }));
@@ -2709,7 +2856,7 @@ struct Host {
     if (found == timers.end()) return;
     std::shared_ptr<Timer> timer = found->second;
     if (timer->interval < 0) timers.erase(found);
-    enter([&] { timer->callback.call(*runtime, static_cast<const jsi::Value*>(timer->args.data()), timer->args.size()); });
+    enter([&] { timer->callback.call(*runtime(), static_cast<const jsi::Value*>(timer->args.data()), timer->args.size()); });
     auto still = timers.find(id);
     if (timer->interval >= 0 && still != timers.end() && still->second == timer) {
       env()->CallVoidMethod(owner, schedule, id, static_cast<jlong>(timer->interval));
@@ -2720,7 +2867,7 @@ struct Host {
     if (dialogPaused) {
       takeScrolls();
       frameRequested = false;
-      uint32_t flags = sn_core_tick(core, sinceOrigin(nanos));
+      uint32_t flags = sn_core_tick(core(), sinceOrigin(nanos));
       if (flags & TICK_EVENTS) enter([&] { callBridge("animationEvents"); });
       if (flags & TICK_CHANGED) sync(true);
       wake();
@@ -2730,7 +2877,7 @@ struct Host {
     ++taskDepth;
     animateFrame(nanos);
     --taskDepth;
-    if (sn_core_frame(core, started, now()) & TICK_EVENTS) enter([&] { callBridge("animationEvents"); });
+    if (sn_core_frame(core(), started, now()) & TICK_EVENTS) enter([&] { callBridge("animationEvents"); });
     settle();
     wake();
   }
@@ -2742,7 +2889,7 @@ struct Host {
     running.swap(frames);
     bool hadFrames = !running.empty();
     double timestamp = sinceOrigin(nanos);
-    uint32_t flags = sn_core_tick(core, timestamp);
+    uint32_t flags = sn_core_tick(core(), timestamp);
     if (flags & TICK_EVENTS) enter([&] { callBridge("animationEvents"); });
     if (flags & TICK_CHANGED) sync(true);
     int32_t last = 0;
@@ -2752,7 +2899,7 @@ struct Host {
       last = next->first;
       jsi::Function callback = std::move(next->second);
       running.erase(next);
-      enter([&] { callback.call(*runtime, timestamp); });
+      enter([&] { callback.call(*runtime(), timestamp); });
     }
     if (hadFrames) enter([&] { callBridge("frameEnd"); });
     wake();
@@ -2760,7 +2907,7 @@ struct Host {
 
   template <typename... Args>
   jsi::Value callBridge(const char* method, Args&&... args) {
-    jsi::Runtime& rt = *runtime;
+    jsi::Runtime& rt = *runtime();
     jsi::Value handler = rt.global().getPropertyAsObject(rt, "__nativium").getProperty(rt, method);
     if (!handler.isObject()) return jsi::Value::undefined();
     return handler.asObject(rt).asFunction(rt).call(rt, std::forward<Args>(args)...);
@@ -2771,7 +2918,7 @@ struct Host {
     enter([&] {
       jsi::Value point[] = {std::isnan(x) ? jsi::Value::undefined() : jsi::Value(static_cast<double>(x)),
                             std::isnan(y) ? jsi::Value::undefined() : jsi::Value(static_cast<double>(y))};
-      jsi::Value value = callBridge("dispatch", static_cast<double>(id), jsi::String::createFromUtf8(*runtime, type),
+      jsi::Value value = callBridge("dispatch", static_cast<double>(id), jsi::String::createFromUtf8(*runtime(), type),
                                     std::move(point[0]), std::move(point[1]));
       result = value.isBool() && value.getBool();
     });
@@ -2781,7 +2928,7 @@ struct Host {
   void deliverNative(bool isStream, double target, int state, int kind, double number, const std::u16string& text,
                      const std::u16string& message, std::optional<std::vector<uint8_t>> bytes) {
     enter([&] {
-      jsi::Runtime& rt = *runtime;
+      jsi::Runtime& rt = *runtime();
       const char* entry = isStream ? "nativeStream" : "nativeSettle";
       if (state == 2) {
         jsi::Value name = jsi::String::createFromUtf16(rt, text.data(), text.size());
@@ -2803,7 +2950,7 @@ struct Host {
   std::optional<std::vector<uint8_t>> invokeNative(double id, std::optional<std::vector<uint8_t>> data) {
     std::optional<std::vector<uint8_t>> out;
     enter([&] {
-      jsi::Runtime& rt = *runtime;
+      jsi::Runtime& rt = *runtime();
       jsi::Value buffer = data ? jsi::Value(rt, jsi::ArrayBuffer(rt, std::make_shared<Chunk>(std::move(*data))))
                                : jsi::Value::null();
       jsi::Value result = callBridge("nativeInvoke", id, std::move(buffer));
@@ -2822,7 +2969,7 @@ struct Host {
   std::optional<std::vector<uint8_t>> emitNative(int32_t id, std::optional<std::vector<uint8_t>> data, double object) {
     std::optional<std::vector<uint8_t>> out;
     enter([&] {
-      jsi::Runtime& rt = *runtime;
+      jsi::Runtime& rt = *runtime();
       jsi::Value buffer = data ? jsi::Value(rt, jsi::ArrayBuffer(rt, std::make_shared<Chunk>(std::move(*data))))
                                : jsi::Value::null();
       jsi::Value result = callBridge("nativeEmit", static_cast<double>(id), std::move(buffer), object);
@@ -2835,16 +2982,16 @@ struct Host {
   }
 
   void receive(const std::u16string& text) {
-    enter([&] { callBridge("receive", jsi::String::createFromUtf16(*runtime, text.data(), text.size())); });
+    enter([&] { callBridge("receive", jsi::String::createFromUtf16(*runtime(), text.data(), text.size())); });
   }
 
   std::optional<std::u16string> input(uint32_t id, const std::u16string& value, int start, int end) {
     std::optional<std::u16string> out;
     enter([&] {
       jsi::Value result = callBridge("input", static_cast<double>(id),
-                                     jsi::String::createFromUtf16(*runtime, value.data(), value.size()),
+                                     jsi::String::createFromUtf16(*runtime(), value.data(), value.size()),
                                      static_cast<double>(start), static_cast<double>(end));
-      if (result.isString()) out = result.getString(*runtime).utf16(*runtime);
+      if (result.isString()) out = result.getString(*runtime()).utf16(*runtime());
     });
     return out;
   }
@@ -2852,8 +2999,8 @@ struct Host {
   bool action(uint32_t id, const std::string& name, const std::u16string& value) {
     bool result = false;
     enter([&] {
-      jsi::Value out = callBridge("action", static_cast<double>(id), jsi::String::createFromUtf8(*runtime, name),
-                                  jsi::String::createFromUtf16(*runtime, value.data(), value.size()));
+      jsi::Value out = callBridge("action", static_cast<double>(id), jsi::String::createFromUtf8(*runtime(), name),
+                                  jsi::String::createFromUtf16(*runtime(), value.data(), value.size()));
       result = out.isBool() && out.getBool();
     });
     return result;
@@ -2862,8 +3009,8 @@ struct Host {
   bool hardwareKey(const std::u16string& code, const std::u16string& key, bool down, int modifiers, bool repeat) {
     bool result = false;
     enter([&] {
-      jsi::Value out = callBridge("hardwareKey", jsi::String::createFromUtf16(*runtime, code.data(), code.size()),
-                                  jsi::String::createFromUtf16(*runtime, key.data(), key.size()), down, modifiers, repeat);
+      jsi::Value out = callBridge("hardwareKey", jsi::String::createFromUtf16(*runtime(), code.data(), code.size()),
+                                  jsi::String::createFromUtf16(*runtime(), key.data(), key.size()), down, modifiers, repeat);
       result = out.isBool() && out.getBool();
     });
     return result;
@@ -2872,7 +3019,7 @@ struct Host {
   bool key(uint32_t id, const std::string& name) {
     bool result = true;
     enter([&] {
-      jsi::Value value = callBridge("key", static_cast<double>(id), jsi::String::createFromUtf8(*runtime, name));
+      jsi::Value value = callBridge("key", static_cast<double>(id), jsi::String::createFromUtf8(*runtime(), name));
       if (value.isBool()) result = value.getBool();
     });
     return result;
@@ -2896,7 +3043,7 @@ struct Host {
     if (std::exchange(dialogUnits, false)) eventfd_write(unitsFd, 1);
     if (!frames.empty() && !frameRequested) {
       frameRequested = true;
-      env()->CallVoidMethod(owner, requestFrame);
+      post(requestFrame);
     }
   }
 
@@ -2904,7 +3051,7 @@ struct Host {
     if (!shot) return;
     jsi::Function done = std::move(*shot);
     shot.reset();
-    enter([&] { done.call(*runtime, jsi::String::createFromAscii(*runtime, png)); });
+    enter([&] { done.call(*runtime(), jsi::String::createFromAscii(*runtime(), png)); });
   }
 
   void finishSweep(const std::string& result) {
@@ -2912,8 +3059,8 @@ struct Host {
     jsi::Function done = std::move(*swept);
     swept.reset();
     enter([&] {
-      jsi::Function parse = runtime->global().getPropertyAsObject(*runtime, "JSON").getPropertyAsFunction(*runtime, "parse");
-      done.call(*runtime, parse.call(*runtime, jsi::String::createFromUtf8(*runtime, result)));
+      jsi::Function parse = runtime()->global().getPropertyAsObject(*runtime(), "JSON").getPropertyAsFunction(*runtime(), "parse");
+      done.call(*runtime(), parse.call(*runtime(), jsi::String::createFromUtf8(*runtime(), result)));
     });
   }
 
@@ -2943,8 +3090,8 @@ struct Host {
 
   void reportLoad(const std::string& directive, const std::string& url) {
     enter([&] {
-      callBridge("allowsLoad", jsi::String::createFromUtf8(*runtime, directive),
-                 jsi::String::createFromUtf8(*runtime, url));
+      callBridge("allowsLoad", jsi::String::createFromUtf8(*runtime(), directive),
+                 jsi::String::createFromUtf8(*runtime(), url));
     });
   }
 
@@ -2957,7 +3104,7 @@ struct Host {
   }
 
   void markPrerendering() {
-    jsi::Runtime& rt = *runtime;
+    jsi::Runtime& rt = *runtime();
     rt.global().getPropertyAsObject(rt, "__nativium").setProperty(rt, "prerendering", true);
   }
 
@@ -2989,7 +3136,7 @@ struct Host {
   void responded(int32_t id, int32_t status, const std::u16string& statusText, const std::u16string& url,
                  const std::vector<std::u16string>& headers) {
     enter([&] {
-      jsi::Runtime& rt = *runtime;
+      jsi::Runtime& rt = *runtime();
       jsi::Array list(rt, headers.size() / 2);
       for (size_t i = 0; i + 1 < headers.size(); i += 2) {
         jsi::Array pair(rt, 2);
@@ -3005,14 +3152,14 @@ struct Host {
 
   void received(int32_t id, std::vector<uint8_t> bytes) {
     enter([&] {
-      jsi::Runtime& rt = *runtime;
+      jsi::Runtime& rt = *runtime();
       callBridge("received", static_cast<double>(id), jsi::ArrayBuffer(rt, std::make_shared<Chunk>(std::move(bytes))));
     });
   }
 
   void completed(int32_t id, std::optional<std::u16string> error) {
     enter([&] {
-      jsi::Runtime& rt = *runtime;
+      jsi::Runtime& rt = *runtime();
       if (error) {
         callBridge("completed", static_cast<double>(id), jsi::String::createFromUtf16(rt, error->data(), error->size()));
       } else {
@@ -3022,7 +3169,7 @@ struct Host {
   }
 
   void evaluate(std::shared_ptr<const jsi::Buffer> code, const std::string& url) {
-    enter([&] { runtime->evaluateJavaScript(std::move(code), url); });
+    enter([&] { runtime()->evaluateJavaScript(std::move(code), url); });
   }
 };
 
@@ -3048,8 +3195,10 @@ bool measureNativeView(void* context, uint32_t node, float knownWidth, float kno
                        float availableHeight, float fontSize, float* out) {
   auto* host = static_cast<Host*>(context);
   JNIEnv* e = host->env();
-  bool found = e->CallBooleanMethod(host->owner, host->measureView, static_cast<jint>(node), knownWidth, knownHeight,
-                                    availableWidth, availableHeight, fontSize, host->viewSize);
+  bool found = threads::withUi([&] {
+    return e->CallBooleanMethod(host->owner, host->measureView, static_cast<jint>(node), knownWidth, knownHeight,
+                                availableWidth, availableHeight, fontSize, host->viewSize);
+  });
   if (!found) return false;
   e->GetFloatArrayRegion(host->viewSize, 0, 2, out);
   return true;
@@ -3072,6 +3221,13 @@ void caretsText(void* context, SnStr text, const SnFont* font, bool rtl, float* 
   e->DeleteLocalRef(features);
 }
 
+std::string utf8(JNIEnv* env, jstring text) {
+  const char* chars = env->GetStringUTFChars(text, nullptr);
+  std::string result = chars;
+  env->ReleaseStringUTFChars(text, chars);
+  return result;
+}
+
 Host* from(jlong handle) {
   return reinterpret_cast<Host*>(handle);
 }
@@ -3084,11 +3240,12 @@ int drainUnits(int fd, int, void* data) {
   eventfd_t value = 0;
   eventfd_read(fd, &value);
   auto* host = static_cast<Host*>(data);
+  threads::In half(threads::Half::Js);
   if (host->dialogPaused) {
     host->dialogUnits = true;
     return 1;
   }
-  host->units->drain([host](auto&& body) { host->enter([&] { body(*host->runtime); }); });
+  host->units->drain([host](auto&& body) { host->enter([&] { body(*host->runtime()); }); });
   return 1;
 }
 
@@ -3096,13 +3253,14 @@ int drainPorts(int fd, int, void* data) {
   eventfd_t value = 0;
   eventfd_read(fd, &value);
   auto* host = static_cast<Host*>(data);
+  threads::In half(threads::Half::Js);
   if (host->dialogPaused) {
     host->dialogPorts = true;
     return 1;
   }
   for (int round = 0; round < 64; ++round) {
     bool more = true;
-    host->enter([&] { more = host->workers->deliver(*host->runtime); });
+    host->enter([&] { more = host->workers->deliver(*host->runtime()); });
     if (!more) return 1;
   }
   eventfd_write(fd, 1);
@@ -3180,6 +3338,7 @@ JNIEXPORT void JNICALL Java_dev_nativium_CrashMonitor_watchHealth(JNIEnv* env, j
 JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, jobject owner, jfloatArray measured,
                                                                       jstring name, jstring baseURL, jstring url,
                                                                       jstring languages) {
+  threads::In half(threads::Half::Js);
   auto* host = new Host();
   env->GetJavaVM(&host->vm);
   nativium::unitJavaVM() = host->vm;
@@ -3196,8 +3355,8 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
   host->languages = chars;
   env->ReleaseStringUTFChars(languages, chars);
   host->owner = env->NewGlobalRef(owner);
-  host->renderer.vm = host->vm;
-  host->renderer.owner = host->owner;
+  host->renderer->vm = host->vm;
+  host->renderer->owner = host->owner;
   host->measured = static_cast<jfloatArray>(env->NewGlobalRef(measured));
   jfloatArray viewSize = env->NewFloatArray(2);
   host->viewSize = static_cast<jfloatArray>(env->NewGlobalRef(viewSize));
@@ -3205,7 +3364,7 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
   jclass type = env->GetObjectClass(owner);
   host->measure = env->GetMethodID(type, "measure", "(Ljava/lang/String;Ljava/lang/String;FIZFILjava/lang/String;[F)V");
   host->carets = env->GetMethodID(type, "carets", "(Ljava/lang/String;Ljava/lang/String;FIZFILjava/lang/String;Z[F)V");
-  host->renderer.render = env->GetMethodID(type, "render", "([II[Ljava/lang/String;[I[I[Ljava/lang/String;[I)V");
+  host->renderer->render = env->GetMethodID(type, "render", "([II[Ljava/lang/String;[I[I[Ljava/lang/String;[I)V");
   host->request = env->GetMethodID(type, "request", "(ILjava/lang/String;Ljava/lang/String;[Ljava/lang/String;[BZ)V");
   host->cancelRequest = env->GetMethodID(type, "cancelRequest", "(I)V");
   host->schedule = env->GetMethodID(type, "scheduleTimer", "(IJ)V");
@@ -3227,23 +3386,25 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
   host->setHistory = env->GetMethodID(type, "setHistory", "(II)V");
   host->commitAutofill = env->GetMethodID(type, "commitAutofill", "()V");
   host->dialog = env->GetMethodID(type, "dialog", "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
-  host->renderer.wantImages = env->GetMethodID(type, "wantImages", "(Ljava/lang/String;)V");
+  host->renderer->wantImages = env->GetMethodID(type, "wantImages", "(Ljava/lang/String;)V");
   host->wordBreaks = env->GetMethodID(type, "wordBreaks", "(Ljava/lang/String;)[I");
   host->focus = env->GetMethodID(type, "focus", "(I)V");
   host->blur = env->GetMethodID(type, "blur", "(I)V");
-  host->scrollTo = env->GetMethodID(type, "scrollTo", "(IFF)V");
+  host->renderer->scrollTo = env->GetMethodID(type, "scrollTo", "(IFF)V");
+  host->renderer->showFonts = env->GetMethodID(type, "showFonts", "(Ljava/util/Map;)V");
   host->scrollBy = env->GetMethodID(type, "scrollBy", "(IFF)V");
   host->type = env->GetMethodID(type, "type", "(ILjava/lang/String;[Ljava/lang/String;)V");
   host->keys = env->GetMethodID(type, "keys", "([Ljava/lang/String;J)V");
   host->field = env->GetMethodID(type, "field", "()Ljava/lang/String;");
   host->requestFrame = env->GetMethodID(type, "requestFrame", "()V");
-  host->renderer.playTracks = env->GetMethodID(type, "playTracks", "([D)V");
+  host->renderer->playTracks = env->GetMethodID(type, "playTracks", "([D)V");
   host->wakeAt = env->GetMethodID(type, "wakeAt", "(J)V");
   host->storageLoad = env->GetMethodID(type, "storageLoad", "(I)Ljava/lang/String;");
   host->storageSet = env->GetMethodID(type, "storageSet", "(Ljava/lang/String;Ljava/lang/String;I)V");
   host->storageClear = env->GetMethodID(type, "storageClear", "(I)V");
   host->storageVersion = env->GetMethodID(type, "storageVersion", "(I)D");
   host->fontFaces = env->GetMethodID(type, "fontFaces", "([Ljava/lang/String;)V");
+  host->takeFonts = env->GetMethodID(type, "takeFonts", "()Ljava/util/Map;");
   host->loadFont = env->GetMethodID(type, "loadFont", "(I)V");
   host->reader = env->GetMethodID(type, "reader", "()Ljava/lang/String;");
   host->printPaper = env->GetMethodID(type, "printPaper", "()[F");
@@ -3258,8 +3419,8 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
   nativeObserve = env->GetMethodID(moduleType, "nativeObserve", "(IZD)V");
   env->DeleteLocalRef(moduleType);
   host->link = std::make_unique<NativeLink>(env, owner, nativeObserve);
-  host->core = sn_core_new(host, measureText, caretsText);
-  sn_core_set_view_measure(host->core, host, measureNativeView);
+  host->ownedCore = sn_core_new(host, measureText, caretsText);
+  sn_core_set_view_measure(host->core(), host, measureNativeView);
   host->looper = ALooper_forThread();
   ALooper_acquire(host->looper);
   host->portsFd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
@@ -3269,11 +3430,11 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
   ALooper_addFd(host->looper, host->unitsFd, ALOOPER_POLL_CALLBACK, ALOOPER_EVENT_INPUT, drainUnits, host);
   host->units = new nativium::UnitQueue([fd = host->unitsFd] { eventfd_write(fd, 1); });
   host->fetches = std::make_shared<BlockingFetch>(env, owner);
-  host->workers = std::make_unique<nativium::Workers>(workerPlatform(host->fetches), host->ports, host->core);
-  host->runtime = nativium::makeRuntime();
-  host->runtime->registerForProfiling();
+  host->workers = std::make_unique<nativium::Workers>(workerPlatform(host->fetches), host->ports, host->core());
+  host->ownedRuntime = nativium::makeRuntime();
+  host->runtime()->registerForProfiling();
 #ifdef NATIVIUM_CDP
-  host->cdp = facebook::hermes::cdp::CDPDebugAPI::create(*host->runtime);
+  host->cdp = facebook::hermes::cdp::CDPDebugAPI::create(*host->runtime());
   host->inspected = env->GetMethodID(env->GetObjectClass(owner), "inspected", "(I[B)V");
 #endif
   host->install();
@@ -3287,29 +3448,37 @@ JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeSetEnv(JNIEnv*, jo
                                                                       jboolean coarse, jboolean anyHover,
                                                                       jboolean anyFine, jfloat top, jfloat right,
                                                                       jfloat bottom, jfloat left, jfloat scale) {
-  return from(handle)->setEnv(SnEnv{width, height, fontScale, static_cast<bool>(dark), static_cast<bool>(hover),
+  Host* host = from(handle);
+  bool isResized = host->renderer->resize(width, height);
+  SnEnv next{width, height, fontScale, static_cast<bool>(dark), static_cast<bool>(hover),
                                     static_cast<bool>(coarse), static_cast<bool>(anyHover), static_cast<bool>(anyFine),
                                     static_cast<bool>(reducedMotion), static_cast<bool>(highContrast),
                                     static_cast<bool>(highContrast), false, static_cast<bool>(highDynamicRange),
-                                    {top, right, bottom, left}, scale});
+                                    {top, right, bottom, left}, scale};
+  threads::toJs([host, next] { host->setEnv(next); });
+  return isResized;
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeEnvironmentChanged(JNIEnv*, jobject, jlong handle,
                                                                                   jboolean isResized) {
   Host* host = from(handle);
-  host->enter([&] { host->callBridge("environmentChanged", static_cast<bool>(isResized)); });
+  threads::toJs([host, isResized = static_cast<bool>(isResized)] {
+    host->enter([&] { host->callBridge("environmentChanged", isResized); });
+  });
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSetScreen(JNIEnv*, jobject, jlong handle, jfloat width,
                                                                          jfloat height) {
-  from(handle)->screenWidth = width;
-  from(handle)->screenHeight = height;
+  Host* host = from(handle);
+  threads::toJs([=] {
+    host->screenWidth = width;
+    host->screenHeight = height;
+  });
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSetSystemSheet(JNIEnv* env, jobject, jlong handle, jstring css) {
-  const char* chars = env->GetStringUTFChars(css, nullptr);
-  from(handle)->setSystemSheet(chars);
-  env->ReleaseStringUTFChars(css, chars);
+  Host* host = from(handle);
+  threads::toJs([host, sheet = utf8(env, css)] { host->setSystemSheet(sheet); });
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSetCacheDirectory(JNIEnv* env, jobject, jstring path) {
@@ -3332,6 +3501,7 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeRun(JNIEnv* env, jobje
     __android_log_print(ANDROID_LOG_ERROR, TAG, "missing asset %s", file.c_str());
     return;
   }
+  threads::In half(threads::Half::Js);
   auto buffer = std::make_shared<AssetBuffer>(asset);
   if (buffer->data() != nullptr && reinterpret_cast<uintptr_t>(buffer->data()) % alignof(uint64_t) == 0) {
     host->evaluate(std::move(buffer), url);
@@ -3352,7 +3522,49 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeEvaluate(JNIEnv* env, 
   env->ReleaseStringUTFChars(url, chars);
   std::string code(static_cast<size_t>(env->GetArrayLength(source)), '\0');
   env->GetByteArrayRegion(source, 0, static_cast<jsize>(code.size()), reinterpret_cast<jbyte*>(code.data()));
-  from(handle)->evaluate(std::make_shared<jsi::StringBuffer>(std::move(code)), name);
+  Host* host = from(handle);
+  threads::toJs([host, source = std::make_shared<jsi::StringBuffer>(std::move(code)), name] { host->evaluate(source, name); });
+}
+
+JNIEXPORT jboolean JNICALL Java_dev_nativium_Halves_isChecked(JNIEnv*, jobject) { return threads::isChecked; }
+
+JNIEXPORT jboolean JNICALL Java_dev_nativium_Halves_isJavaScript(JNIEnv*, jobject) { return threads::isJs(); }
+
+JNIEXPORT void JNICALL Java_dev_nativium_Halves_refuse(JNIEnv* env, jobject, jstring message) { threads::fail(utf8(env, message)); }
+
+JNIEXPORT jstring JNICALL Java_dev_nativium_NativeHost_nativeBreakHalves(JNIEnv* env, jobject, jlong handle) {
+  Host* host = from(handle);
+  std::string found = threads::catching([&] {
+    host->core();
+    host->runtime();
+    threads::toJs([&] {
+      host->renderer->dataOf(0);
+      env->CallVoidMethod(host->owner, host->requestFrame);
+    });
+  });
+  return javaString(env, reinterpret_cast<const uint8_t*>(found.data()), found.size());
+}
+
+JNIEXPORT jfloat JNICALL Java_dev_nativium_NativeHost_nativeScrollDuringDraw(JNIEnv*, jobject, jlong handle) {
+#ifdef NATIVIUM_CDP
+  Host* host = from(handle);
+  constexpr uint32_t id = NONE - 1;
+  host->renderer->duringDraw = [=] { host->setScroll(id, 0, 900); };
+  host->setScroll(id, 0, 100);
+  host->renderer->scroll(id, 0, 0);
+  std::lock_guard<std::mutex> lock(host->scrollsLock);
+  auto found = host->untaken.extract(id);
+  return found.empty() ? -1 : found.mapped().second;
+#else
+  return -1;
+#endif
+}
+
+JNIEXPORT void JNICALL Java_dev_nativium_Halves_runAsJavaScript(JNIEnv* env, jobject, jobject body) {
+  jclass type = env->FindClass("java/lang/Runnable");
+  jmethodID run = env->GetMethodID(type, "run", "()V");
+  env->DeleteLocalRef(type);
+  threads::toJs([=] { env->CallVoidMethod(body, run); });
 }
 
 JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeIsInspectable(JNIEnv*, jobject) {
@@ -3368,24 +3580,25 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeInspect(JNIEnv* env, j
 #ifdef NATIVIUM_CDP
   std::string text(static_cast<size_t>(env->GetArrayLength(message)), '\0');
   env->GetByteArrayRegion(message, 0, static_cast<jsize>(text.size()), reinterpret_cast<jbyte*>(text.data()));
-  inspectorAgent(from(handle), session).handleCommand(text);
+  threads::toJs([=] { inspectorAgent(from(handle), session).handleCommand(text); });
 #endif
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeCloseInspector(JNIEnv*, jobject, jlong handle, jint session) {
 #ifdef NATIVIUM_CDP
-  from(handle)->agents.erase(session);
+  threads::toJs([=] { from(handle)->agents.erase(session); });
 #endif
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeReceive(JNIEnv* env, jobject, jlong handle, jstring text) {
-  from(handle)->receive(nativeString(env, text));
+  Host* host = from(handle);
+  threads::toJs([host, message = nativeString(env, text)] { host->receive(message); });
 }
 
 JNIEXPORT jstring JNICALL Java_dev_nativium_NativeHost_nativeAttribute(JNIEnv* env, jobject, jlong handle, jint id,
                                                                            jstring name) {
   const char* chars = env->GetStringUTFChars(name, nullptr);
-  SnStr value = sn_node_data_attribute(from(handle)->renderer.dataOf(static_cast<uint32_t>(id)),
+  SnStr value = sn_node_data_attribute(from(handle)->renderer->dataOf(static_cast<uint32_t>(id)),
                                        {reinterpret_cast<const uint8_t*>(chars), std::strlen(chars)});
   env->ReleaseStringUTFChars(name, chars);
   if (value.ptr == nullptr) return nullptr;
@@ -3394,7 +3607,7 @@ JNIEXPORT jstring JNICALL Java_dev_nativium_NativeHost_nativeAttribute(JNIEnv* e
 
 JNIEXPORT jstring JNICALL Java_dev_nativium_NativeHost_nativeInput(JNIEnv* env, jobject, jlong handle, jint id,
                                                                        jstring value, jint start, jint end) {
-  auto result = from(handle)->input(static_cast<uint32_t>(id), nativeString(env, value), start, end);
+  auto result = threads::withJs([&] { return from(handle)->input(static_cast<uint32_t>(id), nativeString(env, value), start, end); });
   return result ? javaString(env, *result) : nullptr;
 }
 
@@ -3403,31 +3616,32 @@ JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeKey(JNIEnv* env, j
   const char* chars = env->GetStringUTFChars(key, nullptr);
   std::string name = chars;
   env->ReleaseStringUTFChars(key, chars);
-  return from(handle)->key(static_cast<uint32_t>(id), name);
+  return threads::withJs([&] { return from(handle)->key(static_cast<uint32_t>(id), name); });
 }
 
 JNIEXPORT jobjectArray JNICALL Java_dev_nativium_NativeHost_nativeA11y(JNIEnv* env, jobject, jlong handle) {
   Host* host = from(handle);
-  jobjectArray out = env->NewObjectArray(static_cast<jsize>(host->renderer.readerUpdates.size()), env->FindClass("[B"), nullptr);
-  for (size_t i = 0; i < host->renderer.readerUpdates.size(); ++i) {
-    const std::vector<uint8_t>& bytes = host->renderer.readerUpdates[i];
+  jobjectArray out = env->NewObjectArray(static_cast<jsize>(host->renderer->readerUpdates.size()), env->FindClass("[B"), nullptr);
+  for (size_t i = 0; i < host->renderer->readerUpdates.size(); ++i) {
+    const std::vector<uint8_t>& bytes = host->renderer->readerUpdates[i];
     jbyteArray update = env->NewByteArray(static_cast<jsize>(bytes.size()));
     env->SetByteArrayRegion(update, 0, static_cast<jsize>(bytes.size()), reinterpret_cast<const jbyte*>(bytes.data()));
     env->SetObjectArrayElement(out, static_cast<jsize>(i), update);
     env->DeleteLocalRef(update);
   }
-  host->renderer.readerUpdates.clear();
+  host->renderer->readerUpdates.clear();
   return out;
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSetReader(JNIEnv*, jobject, jlong handle, jboolean on) {
   Host* host = from(handle);
-  host->renderer.readerUpdates.clear();
-  sn_core_set_reader(host->core, on);
-  if (on) {
+  host->renderer->readerUpdates.clear();
+  threads::toJs([host, on] {
+    sn_core_set_reader(host->core(), on);
+    if (!on) return;
     host->pending = true;
     host->flush();
-  }
+  });
 }
 
 JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeA11yFind(JNIEnv* env, jobject, jlong handle, jint start,
@@ -3436,7 +3650,9 @@ JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeA11yFind(JNIEnv* env, 
   std::string name = chars;
   env->ReleaseStringUTFChars(key, chars);
   SnStr text{reinterpret_cast<const uint8_t*>(name.data()), name.size()};
-  return static_cast<jint>(sn_core_a11y_find(from(handle)->core, static_cast<uint32_t>(start), text, forwards));
+  return threads::withJs([&] {
+    return static_cast<jint>(sn_core_a11y_find(from(handle)->core(), static_cast<uint32_t>(start), text, forwards));
+  });
 }
 
 JNIEXPORT jstring JNICALL Java_dev_nativium_NativeHost_nativeA11yFindKeys(JNIEnv* env, jobject) {
@@ -3455,46 +3671,41 @@ JNIEXPORT jstring JNICALL Java_dev_nativium_NativeHost_nativeBrokenImage(JNIEnv*
 }
 
 JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeAction(JNIEnv* env, jobject, jlong handle, jint id,
-                                                                         jstring name, jstring value) {
-  const char* chars = env->GetStringUTFChars(name, nullptr);
-  std::string action = chars;
-  env->ReleaseStringUTFChars(name, chars);
-  return from(handle)->action(static_cast<uint32_t>(id), action, nativeString(env, value));
+                                                                         jstring name, jstring value, jboolean waits) {
+  Host* host = from(handle);
+  auto act = [host, id, action = utf8(env, name), text = nativeString(env, value)] {
+    return host->action(static_cast<uint32_t>(id), action, text);
+  };
+  if (waits) return threads::withJs(act);
+  threads::toJs(act);
+  return JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeHardwareKey(JNIEnv* env, jobject, jlong handle, jstring code,
                                                                               jstring key, jboolean down, jint modifiers,
                                                                               jboolean repeat) {
-  return from(handle)->hardwareKey(nativeString(env, code), nativeString(env, key), down, modifiers, repeat);
+  return threads::withJs([&] {
+    return from(handle)->hardwareKey(nativeString(env, code), nativeString(env, key), down, modifiers, repeat);
+  });
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeShot(JNIEnv* env, jobject, jlong handle, jstring png) {
-  const char* chars = env->GetStringUTFChars(png, nullptr);
-  std::string text(chars);
-  env->ReleaseStringUTFChars(png, chars);
-  from(handle)->finishShot(text);
+  Host* host = from(handle);
+  threads::toJs([host, image = utf8(env, png)] { host->finishShot(image); });
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSwept(JNIEnv* env, jobject, jlong handle, jstring result) {
-  const char* chars = env->GetStringUTFChars(result, nullptr);
-  std::string text(chars);
-  env->ReleaseStringUTFChars(result, chars);
-  from(handle)->finishSweep(text);
+  Host* host = from(handle);
+  threads::toJs([host, text = utf8(env, result)] { host->finishSweep(text); });
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeFocused(JNIEnv*, jobject, jlong handle, jint id) {
-  from(handle)->focused(id);
+  Host* host = from(handle);
+  threads::toJs([=] { host->focused(id); });
 }
 
 JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeBack(JNIEnv*, jobject, jlong handle, jboolean animated) {
-  return from(handle)->back(animated);
-}
-
-static std::string utf8(JNIEnv* env, jstring text) {
-  const char* chars = env->GetStringUTFChars(text, nullptr);
-  std::string result = chars;
-  env->ReleaseStringUTFChars(text, chars);
-  return result;
+  return threads::withJs([&] { return from(handle)->back(animated); });
 }
 
 JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeCheckLoad(JNIEnv* env, jobject, jlong handle,
@@ -3504,24 +3715,29 @@ JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeCheckLoad(JNIEnv* env,
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeReportLoad(JNIEnv* env, jobject, jlong handle,
                                                                        jstring directive, jstring url) {
-  from(handle)->reportLoad(utf8(env, directive), utf8(env, url));
+  Host* host = from(handle);
+  threads::toJs([host, kind = utf8(env, directive), address = utf8(env, url)] { host->reportLoad(kind, address); });
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeKeyboard(JNIEnv*, jobject, jlong handle, jfloat inset) {
-  from(handle)->keyboard(inset);
+  Host* host = from(handle);
+  threads::toJs([=] { host->keyboard(inset); });
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeVisibility(JNIEnv*, jobject, jlong handle,
                                                                          jboolean hidden) {
-  from(handle)->visibility(hidden);
+  Host* host = from(handle);
+  threads::toJs([=] { host->visibility(hidden); });
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeMarkPrerendering(JNIEnv*, jobject, jlong handle) {
-  from(handle)->markPrerendering();
+  Host* host = from(handle);
+  threads::toJs([host] { host->markPrerendering(); });
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeActivate(JNIEnv*, jobject, jlong handle) {
-  from(handle)->activate();
+  Host* host = from(handle);
+  threads::toJs([host] { host->activate(); });
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeScroll(JNIEnv*, jobject, jlong handle, jint id, jfloat x,
@@ -3531,25 +3747,31 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeScroll(JNIEnv*, jobjec
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeScrolled(JNIEnv*, jobject, jlong handle, jint id, jfloat x,
                                                                        jfloat y) {
-  from(handle)->scrolled(static_cast<uint32_t>(id), x, y);
+  Host* host = from(handle);
+  threads::toJs([=] { host->scrolled(static_cast<uint32_t>(id), x, y); });
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeScrollEnded(JNIEnv*, jobject, jlong handle, jint id) {
-  from(handle)->scrollEnded(static_cast<uint32_t>(id));
+  Host* host = from(handle);
+  threads::toJs([=] { host->scrollEnded(static_cast<uint32_t>(id)); });
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeFrame(JNIEnv*, jobject, jlong handle, jlong nanos) {
-  from(handle)->animate(nanos);
+  Host* host = from(handle);
+  threads::toJs([=] { host->animate(nanos); });
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSync(JNIEnv*, jobject, jlong handle) {
-  from(handle)->sync(true);
+  Host* host = from(handle);
+  threads::toJs([host] { host->sync(true); });
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativePurge(JNIEnv*, jobject, jlong handle) {
   Host* host = from(handle);
-  host->enter([&] { host->runtime->instrumentation().collectGarbage("memory pressure"); });
-  host->workers->purge();
+  threads::toJs([host] {
+    host->enter([&] { host->runtime()->instrumentation().collectGarbage("memory pressure"); });
+    host->workers->purge();
+  });
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeReturnFreed(JNIEnv*, jobject) {
@@ -3563,11 +3785,15 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeLoaded(JNIEnv*, jobjec
                                                                      jint height, jfloat intrinsicWidth,
                                                                      jfloat intrinsicHeight, jfloat ratio,
                                                                      jint orientation) {
-  from(handle)->loaded(static_cast<uint32_t>(id), width, height, intrinsicWidth, intrinsicHeight, ratio, orientation);
+  Host* host = from(handle);
+  threads::toJs([=] {
+    host->loaded(static_cast<uint32_t>(id), width, height, intrinsicWidth, intrinsicHeight, ratio, orientation);
+  });
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeFailed(JNIEnv*, jobject, jlong handle, jint id) {
-  from(handle)->failed(static_cast<uint32_t>(id));
+  Host* host = from(handle);
+  threads::toJs([=] { host->failed(static_cast<uint32_t>(id)); });
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeResponded(JNIEnv* env, jobject, jlong handle, jint id,
@@ -3581,25 +3807,30 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeResponded(JNIEnv* env,
     pairs.push_back(nativeString(env, item));
     env->DeleteLocalRef(item);
   }
-  from(handle)->responded(id, status, nativeString(env, statusText), nativeString(env, url), pairs);
+  Host* host = from(handle);
+  threads::toJs([host, id, status, reason = nativeString(env, statusText), address = nativeString(env, url), pairs = std::move(pairs)] {
+    host->responded(id, status, reason, address, pairs);
+  });
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeReceived(JNIEnv* env, jobject, jlong handle, jint id,
                                                                        jbyteArray chunk) {
   std::vector<uint8_t> bytes(static_cast<size_t>(env->GetArrayLength(chunk)));
   env->GetByteArrayRegion(chunk, 0, static_cast<jsize>(bytes.size()), reinterpret_cast<jbyte*>(bytes.data()));
-  from(handle)->received(id, std::move(bytes));
+  Host* host = from(handle);
+  threads::toJs([host, id, bytes = std::move(bytes)]() mutable { host->received(id, std::move(bytes)); });
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeCompleted(JNIEnv* env, jobject, jlong handle, jint id,
                                                                         jstring error) {
   std::optional<std::u16string> message;
   if (error != nullptr) message = nativeString(env, error);
-  from(handle)->completed(id, std::move(message));
+  Host* host = from(handle);
+  threads::toJs([host, id, message = std::move(message)]() mutable { host->completed(id, std::move(message)); });
 }
 
 JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativeSvg(JNIEnv* env, jobject, jlong handle, jint id) {
-  std::vector<float> values = encodeSvg(sn_node_data_svg(from(handle)->renderer.dataOf(static_cast<uint32_t>(id))));
+  std::vector<float> values = encodeSvg(sn_node_data_svg(from(handle)->renderer->dataOf(static_cast<uint32_t>(id))));
   jfloatArray out = env->NewFloatArray(static_cast<jsize>(values.size()));
   env->SetFloatArrayRegion(out, 0, static_cast<jsize>(values.size()), values.data());
   return out;
@@ -3607,7 +3838,7 @@ JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativeSvg(JNIEnv* env
 
 JNIEXPORT jbyteArray JNICALL Java_dev_nativium_NativeHost_nativeSvgPixels(JNIEnv* env, jobject, jlong handle,
                                                                               jint id) {
-  SnSvg svg = sn_node_data_svg(from(handle)->renderer.dataOf(static_cast<uint32_t>(id)));
+  SnSvg svg = sn_node_data_svg(from(handle)->renderer->dataOf(static_cast<uint32_t>(id)));
   std::vector<std::pair<const uint8_t*, size_t>> parts;
   for (size_t i = 0; i < svg.count; ++i) {
     const SnSvgCommand& command = svg.commands[i];
@@ -3630,36 +3861,36 @@ JNIEXPORT jbyteArray JNICALL Java_dev_nativium_NativeHost_nativeSvgPixels(JNIEnv
 }
 
 JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeThemeColor(JNIEnv*, jobject, jlong handle) {
-  return argb(sn_core_theme_color(from(handle)->core));
+  return from(handle)->renderer->theme;
 }
 
 JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeViewportMode(JNIEnv*, jobject, jlong handle) {
-  SnCore* core = from(handle)->core;
-  return static_cast<jint>(sn_core_viewport_fit(core)) | static_cast<jint>(sn_core_keyboard_mode(core)) << 4;
+  return from(handle)->renderer->viewportMode;
 }
 
 JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativePieces(JNIEnv* env, jobject, jlong handle, jint id) {
-  SnFloats pieces = sn_node_data_pieces(from(handle)->renderer.dataOf(static_cast<uint32_t>(id)));
+  SnFloats pieces = sn_node_data_pieces(from(handle)->renderer->dataOf(static_cast<uint32_t>(id)));
   jfloatArray out = env->NewFloatArray(static_cast<jsize>(pieces.len));
   if (pieces.len > 0) env->SetFloatArrayRegion(out, 0, static_cast<jsize>(pieces.len), pieces.ptr);
   return out;
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativePlayTracks(JNIEnv*, jobject, jlong handle) {
-  from(handle)->renderer.playsTracks = true;
+  Host* host = from(handle);
+  threads::toJs([host] { host->playsTracks = true; });
 }
 
 JNIEXPORT jintArray JNICALL Java_dev_nativium_NativeHost_nativeStaleCaptures(JNIEnv* env, jobject, jlong handle) {
   Host* host = from(handle);
-  std::vector<jint> ids(host->renderer.stale.begin(), host->renderer.stale.end());
-  host->renderer.stale.clear();
+  std::vector<jint> ids(host->renderer->stale.begin(), host->renderer->stale.end());
+  host->renderer->stale.clear();
   jintArray out = env->NewIntArray(static_cast<jsize>(ids.size()));
   if (!ids.empty()) env->SetIntArrayRegion(out, 0, static_cast<jsize>(ids.size()), ids.data());
   return out;
 }
 
 JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativeClip(JNIEnv* env, jobject, jlong handle, jint id) {
-  SnClip clip = sn_node_data_clip(from(handle)->renderer.dataOf(static_cast<uint32_t>(id)));
+  SnClip clip = sn_node_data_clip(from(handle)->renderer->dataOf(static_cast<uint32_t>(id)));
   std::vector<float> values{static_cast<float>(clip.level_count)};
   size_t at = 0;
   for (size_t level = 0; level < clip.level_count; ++level) {
@@ -3672,7 +3903,7 @@ JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativeClip(JNIEnv* en
 }
 
 JNIEXPORT jbyteArray JNICALL Java_dev_nativium_NativeHost_nativeMask(JNIEnv* env, jobject, jlong handle, jint id) {
-  SnMask mask = sn_node_data_mask(from(handle)->renderer.dataOf(static_cast<uint32_t>(id)));
+  SnMask mask = sn_node_data_mask(from(handle)->renderer->dataOf(static_cast<uint32_t>(id)));
   size_t pixels = static_cast<size_t>(mask.width) * mask.height;
   float header[6] = {static_cast<float>(mask.width), static_cast<float>(mask.height), mask.rect[0], mask.rect[1], mask.rect[2], mask.rect[3]};
   jbyteArray out = env->NewByteArray(static_cast<jsize>(sizeof(header) + pixels));
@@ -3688,7 +3919,7 @@ JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeSvgFilter(JNIEnv* 
   size_t size = static_cast<size_t>(pixelWidth) * static_cast<size_t>(pixelHeight) * 4;
   if (pixelWidth <= 0 || pixelHeight <= 0 || static_cast<size_t>(env->GetArrayLength(pixels)) != size) return JNI_FALSE;
   jbyte* bytes = env->GetByteArrayElements(pixels, nullptr);
-  bool done = sn_node_data_svg_filter(from(handle)->renderer.dataOf(static_cast<uint32_t>(id)), static_cast<uint32_t>(index), x, y,
+  bool done = sn_node_data_svg_filter(from(handle)->renderer->dataOf(static_cast<uint32_t>(id)), static_cast<uint32_t>(index), x, y,
                                       width, height, static_cast<uint32_t>(pixelWidth),
                                       static_cast<uint32_t>(pixelHeight), reinterpret_cast<uint8_t*>(bytes));
   env->ReleaseByteArrayElements(pixels, bytes, done ? 0 : JNI_ABORT);
@@ -3697,7 +3928,8 @@ JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeSvgFilter(JNIEnv* 
 
 JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativeSvgImage(JNIEnv* env, jobject, jlong handle, jint id,
                                                                             jfloat width, jfloat height) {
-  SnSvgImage* image = sn_core_svg_image(from(handle)->core, static_cast<uint32_t>(id), width, height);
+  SnSvgImage* image =
+      threads::withJs([&] { return sn_core_svg_image(from(handle)->core(), static_cast<uint32_t>(id), width, height); });
   std::vector<float> values = encodeSvg(sn_svg_image_svg(image));
   sn_svg_image_free(image);
   jfloatArray out = env->NewFloatArray(static_cast<jsize>(values.size()));
@@ -3706,7 +3938,7 @@ JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativeSvgImage(JNIEnv
 }
 
 JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativePaint(JNIEnv* env, jobject, jlong handle, jint id) {
-  std::vector<float> values = encodePaint(sn_node_data_paint(from(handle)->renderer.dataOf(static_cast<uint32_t>(id))));
+  std::vector<float> values = encodePaint(sn_node_data_paint(from(handle)->renderer->dataOf(static_cast<uint32_t>(id))));
   jfloatArray out = env->NewFloatArray(static_cast<jsize>(values.size()));
   env->SetFloatArrayRegion(out, 0, static_cast<jsize>(values.size()), values.data());
   return out;
@@ -3714,7 +3946,7 @@ JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativePaint(JNIEnv* e
 
 JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativeTextPaint(JNIEnv* env, jobject, jlong handle,
                                                                                 jint id) {
-  std::vector<float> values = encodeTextPaint(sn_node_data_text_paint(from(handle)->renderer.dataOf(static_cast<uint32_t>(id))));
+  std::vector<float> values = encodeTextPaint(sn_node_data_text_paint(from(handle)->renderer->dataOf(static_cast<uint32_t>(id))));
   jfloatArray out = env->NewFloatArray(static_cast<jsize>(values.size()));
   env->SetFloatArrayRegion(out, 0, static_cast<jsize>(values.size()), values.data());
   return out;
@@ -3812,7 +4044,7 @@ JNIEXPORT jintArray JNICALL Java_dev_nativium_NativeHost_nativeFontCoverage(JNIE
   jsize length = env->GetArrayLength(data);
   std::vector<uint8_t> bytes(static_cast<size_t>(length));
   env->GetByteArrayRegion(data, 0, length, reinterpret_cast<jbyte*>(bytes.data()));
-  SnIds ranges = sn_core_font_coverage(from(handle)->core, bytes.data(), bytes.size());
+  SnIds ranges = sn_core_font_coverage(from(handle)->core(), bytes.data(), bytes.size());
   if (!ranges.valid) return nullptr;
   jintArray out = env->NewIntArray(static_cast<jsize>(ranges.len));
   if (ranges.len > 0) {
@@ -3840,94 +4072,99 @@ JNIEXPORT jintArray JNICALL Java_dev_nativium_NativeHost_nativeFontPalette(JNIEn
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeInvalidateFonts(JNIEnv*, jobject, jlong handle) {
   Host* host = from(handle);
-  sn_core_invalidate_fonts(host->core);
+  host->fontsMoved = true;
+  sn_core_invalidate_fonts(host->core());
   host->sync(true);
   host->enter([&] { host->callBridge("fontsChanged"); });
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeFontStatus(JNIEnv*, jobject, jlong handle, jint index,
                                                                          jint status) {
-  sn_core_set_font_status(from(handle)->core, static_cast<uint32_t>(index), static_cast<uint8_t>(status));
+  from(handle)->fontsMoved = true;
+  sn_core_set_font_status(from(handle)->core(), static_cast<uint32_t>(index), static_cast<uint8_t>(status));
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeBackground(JNIEnv* env, jobject, jlong handle, jint id,
                                                                         jstring url, jfloat width, jfloat height) {
   Host* host = from(handle);
-  const char* chars = env->GetStringUTFChars(url, nullptr);
-  std::string source(chars);
-  env->ReleaseStringUTFChars(url, chars);
-  sn_core_background(host->core, static_cast<uint32_t>(id),
-                     {reinterpret_cast<const uint8_t*>(source.data()), source.size()}, width, height, now());
-  host->wake();
+  threads::toJs([host, id, width, height, source = utf8(env, url)] {
+    sn_core_background(host->core(), static_cast<uint32_t>(id),
+                       {reinterpret_cast<const uint8_t*>(source.data()), source.size()}, width, height, now());
+    host->wake();
+  });
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSetImage(JNIEnv* env, jobject, jlong handle, jstring url,
                                                                       jint width, jint height, jbyteArray pixels) {
   Host* host = from(handle);
-  const char* chars = env->GetStringUTFChars(url, nullptr);
-  std::string source(chars);
-  env->ReleaseStringUTFChars(url, chars);
   std::vector<uint8_t> bytes;
   if (pixels != nullptr) {
     bytes.resize(static_cast<size_t>(env->GetArrayLength(pixels)));
     env->GetByteArrayRegion(pixels, 0, static_cast<jsize>(bytes.size()), reinterpret_cast<jbyte*>(bytes.data()));
   }
-  bool valid = pixels != nullptr && bytes.size() == static_cast<size_t>(width) * static_cast<size_t>(height) * 4;
-  sn_core_set_image(host->core, {reinterpret_cast<const uint8_t*>(source.data()), source.size()},
-                    static_cast<uint32_t>(width), static_cast<uint32_t>(height), valid ? bytes.data() : nullptr);
-  host->sync(true);
+  threads::toJs([host, width, height, source = utf8(env, url), bytes = std::move(bytes)] {
+    bool valid = !bytes.empty() && bytes.size() == static_cast<size_t>(width) * static_cast<size_t>(height) * 4;
+    sn_core_set_image(host->core(), {reinterpret_cast<const uint8_t*>(source.data()), source.size()},
+                      static_cast<uint32_t>(width), static_cast<uint32_t>(height), valid ? bytes.data() : nullptr);
+    host->sync(true);
+  });
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSetImageData(JNIEnv* env, jobject, jlong handle,
                                                                           jstring url, jbyteArray data) {
   Host* host = from(handle);
-  const char* chars = env->GetStringUTFChars(url, nullptr);
-  std::string source(chars);
-  env->ReleaseStringUTFChars(url, chars);
   std::vector<uint8_t> bytes(static_cast<size_t>(env->GetArrayLength(data)));
   env->GetByteArrayRegion(data, 0, static_cast<jsize>(bytes.size()), reinterpret_cast<jbyte*>(bytes.data()));
-  sn_core_set_image_data(host->core, {reinterpret_cast<const uint8_t*>(source.data()), source.size()}, bytes.data(),
-                         bytes.size());
-  host->sync(true);
+  threads::toJs([host, source = utf8(env, url), bytes = std::move(bytes)] {
+    sn_core_set_image_data(host->core(), {reinterpret_cast<const uint8_t*>(source.data()), source.size()}, bytes.data(),
+                           bytes.size());
+    host->sync(true);
+  });
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeFontsChanged(JNIEnv*, jobject, jlong handle) {
   Host* host = from(handle);
-  host->enter([&] { host->callBridge("fontsChanged"); });
+  threads::toJs([host] { host->enter([&] { host->callBridge("fontsChanged"); }); });
 }
 
 JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeHitTest(JNIEnv*, jobject, jlong handle, jfloat x,
                                                                       jfloat y) {
-  from(handle)->takeScrolls();
-  return static_cast<jint>(sn_core_hit_test(from(handle)->core, x, y));
+  Host* host = from(handle);
+  return threads::withJs([&] {
+    host->takeScrolls();
+    return static_cast<jint>(sn_core_hit_test(host->core(), x, y));
+  });
 }
 
 JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeResizeBegin(JNIEnv*, jobject, jlong handle, jint surface,
                                                                           jfloat x, jfloat y) {
-  return static_cast<jint>(sn_core_resize_begin(from(handle)->core, static_cast<uint32_t>(surface), x, y));
+  return threads::withJs([&] {
+    return static_cast<jint>(sn_core_resize_begin(from(handle)->core(), static_cast<uint32_t>(surface), x, y));
+  });
 }
 
 JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativeResizeMove(JNIEnv* env, jobject, jlong handle,
                                                                                jfloat x, jfloat y) {
   float out[2] = {0, 0};
-  if (!sn_core_resize_move(from(handle)->core, x, y, out)) return nullptr;
+  if (!threads::withJs([&] { return sn_core_resize_move(from(handle)->core(), x, y, out); })) return nullptr;
   jfloatArray result = env->NewFloatArray(2);
   env->SetFloatArrayRegion(result, 0, 2, out);
   return result;
 }
 
 JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeTouchAction(JNIEnv*, jobject, jlong handle, jint id) {
-  return static_cast<jint>(sn_core_touch_action(from(handle)->core, static_cast<uint32_t>(id)));
+  return threads::withJs(
+      [&] { return static_cast<jint>(sn_core_touch_action(from(handle)->core(), static_cast<uint32_t>(id))); });
 }
 
 JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativeSnap(JNIEnv* env, jobject, jlong handle, jint id,
                                                                          jfloat x, jfloat y, jfloat dx, jfloat dy) {
   Host* host = from(handle);
-  auto found = host->renderer.snaps.find(static_cast<uint32_t>(id));
+  auto found = host->renderer->snaps.find(static_cast<uint32_t>(id));
   float out[2] = {0, 0};
-  uint32_t areas[2] = {0, 0};
-  if (found == host->renderer.snaps.end() || !sn_snap_land(found->second.get(), x, y, dx, dy, areas, out)) return nullptr;
-  sn_core_snapped(host->core, static_cast<uint32_t>(id), areas);
+  std::array<uint32_t, 2> areas{};
+  if (found == host->renderer->snaps.end() || !sn_snap_land(found->second.get(), x, y, dx, dy, areas.data(), out)) return nullptr;
+  threads::toJs([host, id, areas] { sn_core_snapped(host->core(), static_cast<uint32_t>(id), areas.data()); });
   jfloatArray result = env->NewFloatArray(2);
   env->SetFloatArrayRegion(result, 0, 2, out);
   return result;
@@ -3935,15 +4172,23 @@ JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativeSnap(JNIEnv* en
 
 JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeHitTestSurface(JNIEnv*, jobject, jlong handle,
                                                                              jint surface, jfloat x, jfloat y) {
-  from(handle)->takeScrolls();
-  return static_cast<jint>(sn_core_hit_test_surface(from(handle)->core, static_cast<uint32_t>(surface), x, y));
+  Host* host = from(handle);
+  return threads::withJs([&] {
+    host->takeScrolls();
+    return static_cast<jint>(sn_core_hit_test_surface(host->core(), static_cast<uint32_t>(surface), x, y));
+  });
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSurface(JNIEnv* env, jobject, jlong handle, jint id,
                                                                       jfloat width, jfloatArray insets) {
-  float values[4] = {0, 0, 0, 0};
-  if (insets != nullptr) env->GetFloatArrayRegion(insets, 0, 4, values);
-  from(handle)->surface(static_cast<uint32_t>(id), width, insets == nullptr ? nullptr : values);
+  std::optional<std::array<float, 4>> values;
+  if (insets != nullptr) env->GetFloatArrayRegion(insets, 0, 4, values.emplace().data());
+  Host* host = from(handle);
+  host->renderer->present(static_cast<uint32_t>(id), width >= 0);
+  threads::toJs([=] {
+    sn_core_set_surface(host->core(), static_cast<uint32_t>(id), width, values ? values->data() : nullptr);
+    host->sync(true);
+  });
 }
 
 static std::optional<std::vector<uint8_t>> byteVector(JNIEnv* env, jbyteArray data) {
@@ -3966,9 +4211,11 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeDeliverSpec(JNIEnv* en
                                                                           jboolean isStream, jdouble target, jint state,
                                                                           jint kind, jdouble number, jstring text,
                                                                           jstring message, jbyteArray data) {
-  from(handle)->deliverNative(isStream == JNI_TRUE, target, state, kind, number,
-                              text == nullptr ? std::u16string() : nativeString(env, text),
-                              message == nullptr ? std::u16string() : nativeString(env, message), byteVector(env, data));
+  Host* host = from(handle);
+  threads::toJs([host, isStream, target, state, kind, number, name = text == nullptr ? std::u16string() : nativeString(env, text),
+                 detail = message == nullptr ? std::u16string() : nativeString(env, message), bytes = byteVector(env, data)]() mutable {
+    host->deliverNative(isStream == JNI_TRUE, target, state, kind, number, name, detail, std::move(bytes));
+  });
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_WorkerNatives_nativeDeliver(JNIEnv* env, jobject, jlong link, jboolean isStream,
@@ -4006,60 +4253,68 @@ JNIEXPORT jbyteArray JNICALL Java_dev_nativium_WorkerNatives_nativeEmit(JNIEnv* 
 
 JNIEXPORT jbyteArray JNICALL Java_dev_nativium_NativeHost_nativeInvokeSpec(JNIEnv* env, jobject, jlong handle,
                                                                                jdouble id, jbyteArray data) {
-  return javaBytes(env, from(handle)->invokeNative(id, byteVector(env, data)));
+  return javaBytes(env, threads::withJs([&] { return from(handle)->invokeNative(id, byteVector(env, data)); }));
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeReleaseSpec(JNIEnv*, jobject, jlong handle, jdouble id) {
-  from(handle)->releaseNative(id);
+  Host* host = from(handle);
+  threads::toJs([=] { host->releaseNative(id); });
 }
 
 JNIEXPORT jbyteArray JNICALL Java_dev_nativium_NativeHost_nativeEmitSpec(JNIEnv* env, jobject, jlong handle, jint id,
                                                                              jbyteArray data, jdouble object) {
-  return javaBytes(env, from(handle)->emitNative(id, byteVector(env, data), object));
+  return javaBytes(env, threads::withJs([&] { return from(handle)->emitNative(id, byteVector(env, data), object); }));
 }
 
 JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativeTapHighlight(JNIEnv* env, jobject, jlong handle,
                                                                                 jint id) {
-  SnTapHighlight highlight = sn_core_tap_highlight(from(handle)->core, static_cast<uint32_t>(id));
   std::vector<float> values;
-  if (highlight.rect_count > 0) {
+  threads::withJs([&] {
+    SnTapHighlight highlight = sn_core_tap_highlight(from(handle)->core(), static_cast<uint32_t>(id));
+    if (highlight.rect_count == 0) return;
     values.insert(values.end(), highlight.color, highlight.color + 4);
     values.push_back(highlight.stroke);
     values.insert(values.end(), highlight.radii, highlight.radii + 8);
     values.insert(values.end(), highlight.rects, highlight.rects + highlight.rect_count * 4);
-  }
+  });
   jfloatArray out = env->NewFloatArray(static_cast<jsize>(values.size()));
   env->SetFloatArrayRegion(out, 0, static_cast<jsize>(values.size()), values.data());
   return out;
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativePress(JNIEnv*, jobject, jlong handle, jint id) {
-  sn_core_press(from(handle)->core, static_cast<uint32_t>(id));
+  Host* host = from(handle);
+  threads::toJs([=] { sn_core_press(host->core(), static_cast<uint32_t>(id)); });
 }
 
 JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeDispatch(JNIEnv* env, jobject, jlong handle, jint id,
-                                                                           jstring type, jfloat x, jfloat y) {
-  const char* chars = env->GetStringUTFChars(type, nullptr);
-  std::string name = chars;
-  env->ReleaseStringUTFChars(type, chars);
-  return from(handle)->dispatch(static_cast<uint32_t>(id), name, x, y);
+                                                                           jstring type, jfloat x, jfloat y, jboolean waits) {
+  Host* host = from(handle);
+  auto send = [host, id, x, y, name = utf8(env, type)] { return host->dispatch(static_cast<uint32_t>(id), name, x, y); };
+  if (waits) return threads::withJs(send);
+  threads::toJs(send);
+  return JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeFireTimer(JNIEnv*, jobject, jlong handle, jint id) {
-  from(handle)->fire(id);
+  Host* host = from(handle);
+  threads::toJs([=] { host->fire(id); });
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeResumeDialog(JNIEnv*, jobject, jlong handle) {
-  from(handle)->resumeAfterDialog();
+  Host* host = from(handle);
+  threads::toJs([host] { host->resumeAfterDialog(); });
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeClose(JNIEnv*, jobject, jlong handle) {
   Host* host = from(handle);
+  host->renderer->isOpen = false;
   host->link->close();
   host->workers->terminateAll();
 }
 
 JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeDestroy(JNIEnv* env, jobject, jlong handle) {
+  threads::In half(threads::Half::Js);
   Host* host = from(handle);
   if (host->depth > 0 || host->taskDepth > 0) return JNI_FALSE;
   host->workers->terminateAll();
@@ -4079,11 +4334,11 @@ JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeDestroy(JNIEnv* en
   host->agents.clear();
   host->cdp.reset();
 #endif
-  host->runtime->unregisterForProfiling();
-  host->runtime.reset();
+  host->runtime()->unregisterForProfiling();
+  host->ownedRuntime.reset();
   host->workers.reset();
   host->link->release(env);
-  sn_core_free(host->core);
+  sn_core_free(host->ownedCore);
   env->DeleteGlobalRef(host->owner);
   env->DeleteGlobalRef(host->measured);
   env->DeleteGlobalRef(host->viewSize);

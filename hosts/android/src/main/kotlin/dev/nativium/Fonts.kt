@@ -236,12 +236,12 @@ internal class Fonts(
     http.newCall(request).enqueue(
       object : Callback {
         override fun onFailure(call: Call, e: IOException) {
-          handler.post { attempt(face, index + 1) }
+          handler.post { Halves.toJs { attempt(face, index + 1) } }
         }
 
         override fun onResponse(call: Call, response: Response) {
           val body = response.use { if (it.isSuccessful) it.body.bytes() else null }
-          handler.post { register(face, index, url, body) }
+          handler.post { Halves.toJs { register(face, index, url, body) } }
         }
       },
     )
@@ -279,9 +279,11 @@ internal class Fonts(
     if (scheduled) return
     scheduled = true
     handler.post {
-      scheduled = false
-      onChange()
-      host().invalidateFonts()
+      Halves.toJs {
+        scheduled = false
+        onChange()
+        host().invalidateFonts()
+      }
     }
   }
 

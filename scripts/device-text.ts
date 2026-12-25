@@ -509,6 +509,36 @@ async function probeAll(
   }
 }
 
+const HALVES = [
+  /nativeBreakHalves.* used the core from the UI thread's half/,
+  /nativeBreakHalves.* used the runtime from the UI thread's half/,
+  /dataOf\(.* used the committed tree from JavaScript's half/,
+  /NativeHost\.requestFrame used a view from JavaScript's half/,
+];
+
+async function halves(dev: Awaited<ReturnType<typeof startDev>>) {
+  await dev.drive("eval", [
+    '__nativium.keys(["halves-probe:", "scroll-probe:"], 0)',
+  ]);
+  let found: unknown;
+  let scrolled: unknown;
+  await isEventually(async () => {
+    found = await dev.drive("eval", ["globalThis.__halvesProbe"]);
+    scrolled = await dev.drive("eval", ["globalThis.__scrollProbe"]);
+    return typeof found === "string" && scrolled != null;
+  }, 30_000);
+  const text = typeof found === "string" ? found : "";
+  for (const violation of HALVES)
+    if (!violation.test(text))
+      throw new Error(
+        `a planted use from the wrong thread's half went unnoticed: expected ${violation}, got ${text === "" ? "nothing" : text}`,
+      );
+  if (Number(scrolled) !== 900)
+    throw new Error(
+      `a scroll to 900 made while a scroll to 100 was drawn left the core at ${String(scrolled)}`,
+    );
+}
+
 async function native(): Promise<Result> {
   const dev = await startDev(lab, {
     launch: [platform],
@@ -533,7 +563,10 @@ async function native(): Promise<Result> {
         'document.querySelector("#sn-text span").style.fontSize = "41px"',
       ]);
     await delay(3000);
-    if (platform === "android") await probeAll(dev);
+    if (platform === "android") {
+      await halves(dev);
+      await probeAll(dev);
+    }
     return JSON.parse((await dev.drive("eval", [MEASURE])) as string) as Result;
   } finally {
     await dev.close();

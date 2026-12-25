@@ -2368,30 +2368,6 @@ pub unsafe extern "C" fn sn_core_matches(
 }
 
 /// # Safety
-/// `core` must be live. The color is transparent when the document has no opaque theme color.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn sn_core_theme_color(core: *mut SnCore) -> SnColor {
-    let core = unsafe { enter(core) };
-    core.core.theme_color().unwrap_or(Rgba::TRANSPARENT).into()
-}
-
-/// # Safety
-/// `core` must be live.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn sn_core_viewport_fit(core: *mut SnCore) -> u8 {
-    let core = &*unsafe { enter(core) };
-    core.core.viewport_meta().fit as u8
-}
-
-/// # Safety
-/// `core` must be live.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn sn_core_keyboard_mode(core: *mut SnCore) -> u8 {
-    let core = &*unsafe { enter(core) };
-    core.core.keyboard_mode() as u8
-}
-
-/// # Safety
 /// `core` must be live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_resizer_at(

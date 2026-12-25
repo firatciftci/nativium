@@ -82,7 +82,7 @@ public class NativiumView @JvmOverloads public constructor(
   internal val http = Clients.http(context).let { if (files == null) it else it.newBuilder().addInterceptor(appFiles).build() }
   internal val images = Images(context, baseURL, appFiles::uri) { host }
   internal val fonts = Fonts(context, http, images::resolve) { host }
-  internal val typesetter = Typesetter(density, fonts::load)
+  internal val typesetter = Typesetter(density) { face -> Halves.toJs { fonts.load(face) } }
   internal val measuring = Typesetter(density, fonts::load)
   private val host = NativeHost(this, baseURL, url)
   internal val editor = ContentEditor(context, ::editorHost, host::sync)
@@ -288,11 +288,7 @@ public class NativiumView @JvmOverloads public constructor(
     }
 
   init {
-    fonts.onChange = {
-      measuring.show(fonts.live())
-      fonts.taken()?.let(typesetter::show)
-      for (view in views.values) view.refreshField()
-    }
+    fonts.onChange = { measuring.show(fonts.live()) }
     setBackgroundColor(Color.WHITE)
     clipChildren = false
     isMotionEventSplittingEnabled = false
@@ -716,6 +712,11 @@ public class NativiumView @JvmOverloads public constructor(
     pendingScrolls.remove(box)
   }
 
+  internal fun showFonts(faces: Map<String, List<ShownFace>>) {
+    typesetter.show(faces)
+    for (view in views.values) view.refreshField()
+  }
+
   internal fun apply(
     frame: IntArray,
     count: Int,
@@ -726,7 +727,6 @@ public class NativiumView @JvmOverloads public constructor(
     cancels: IntArray,
   ) {
     if (isDestroyed) return
-    fonts.taken()?.let(typesetter::show)
     transitions.damage(frame, count, removed.size)
     applying = true
     try {
@@ -762,7 +762,13 @@ public class NativiumView @JvmOverloads public constructor(
     }
   }
 
+  override fun requestLayout() {
+    Halves.requireUi()
+    super.requestLayout()
+  }
+
   override fun onDescendantInvalidated(child: View, target: View) {
+    Halves.requireUi()
     super.onDescendantInvalidated(child, target)
     compositor?.invalidated(target)
   }
@@ -992,7 +998,7 @@ public class NativiumView @JvmOverloads public constructor(
         } else {
           val size = host.resizeMove(x, y)
           if (size != null) {
-            host.action(target, "resize", size.joinToString(" ") { if (it.isNaN()) "" else it.toInt().toString() })
+            host.resized(target, size.joinToString(" ") { if (it.isNaN()) "" else it.toInt().toString() })
             host.sync()
           }
         }
@@ -1032,7 +1038,7 @@ public class NativiumView @JvmOverloads public constructor(
         pressed = if (isFlingStop) NodeView.NONE else hit
         if (pressed != NodeView.NONE) {
           host.press(pressed)
-          host.dispatch(pressed, "pointerdown", x, y)
+          host.send(pressed, "pointerdown", x, y)
           host.sync()
           isShowPressPending = true
           postDelayed(showPress, ViewConfiguration.getTapTimeout().toLong())
@@ -1049,7 +1055,7 @@ public class NativiumView @JvmOverloads public constructor(
         if (pressed != NodeView.NONE && (x != lastX || y != lastY)) {
           lastX = x
           lastY = y
-          host.dispatch(pressed, "pointermove", x, y)
+          host.send(pressed, "pointermove", x, y)
           host.sync()
         }
         if (!isTap) longPresses.disarm()
@@ -1143,14 +1149,14 @@ public class NativiumView @JvmOverloads public constructor(
       field.requestFocus()
       showKeyboard(field)
     }
-    host.dispatch(target, "click", x, y)
+    host.send(target, "click", x, y)
   }
 
   private fun release(type: String = "pointercancel") {
     val target = pressed
     pressed = NodeView.NONE
     host.press(NodeView.NONE)
-    host.dispatch(target, type, lastX, lastY)
+    host.send(target, type, lastX, lastY)
     host.sync()
   }
 
@@ -1209,6 +1215,8 @@ public class NativiumView @JvmOverloads public constructor(
 
   private fun press(kind: String, value: String) {
     if (kind == "text-probe") return probeText(value)
+    if (kind == "halves-probe") return host.evaluate("globalThis.__halvesProbe = ${JSONObject.quote(host.breakHalves())}", "halves-probe.js")
+    if (kind == "scroll-probe") return host.evaluate("globalThis.__scrollProbe = ${host.scrollDuringDraw()}", "scroll-probe.js")
     val target = rootView.findFocus() ?: return
     val connection = target.onCreateInputConnection(EditorInfo()) ?: return
     fun stroke(code: Int, modifiers: Int = 0) {
@@ -1585,7 +1593,7 @@ public class NativiumView @JvmOverloads public constructor(
     for (offset in clipOffsets.values) offset.set(offset.x / density * scale, offset.y / density * scale)
     density = scale
     typesetter.density = scale
-    measuring.density = scale
+    Halves.toJs { measuring.density = scale }
     safeArea = cssInsets()
   }
 
