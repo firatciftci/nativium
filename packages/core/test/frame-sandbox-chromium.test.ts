@@ -178,8 +178,8 @@ const EXTERNAL_FLAGS = [
   "allow-top-navigation-by-user-activation",
   "allow-top-navigation-to-custom-protocols",
 ];
-const EXTERNAL_LINK = `<a href="mailto:a@b.c">write</a>`;
-const EXTERNAL_SCRIPT = `<script>setTimeout(() => { location.href = "mailto:a@b.c"; }, 100)</script>`;
+const EXTERNAL_LINK = `<a href="nativium-no-app:open">open</a>`;
+const EXTERNAL_SCRIPT = `<script>setTimeout(() => { location.href = "nativium-no-app:open"; }, 100)</script>`;
 
 function externalFrame(sandbox: string | null, isTapped: boolean): string {
   const attribute = sandbox == null ? "" : `sandbox="${sandbox}"`;
