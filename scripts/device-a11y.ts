@@ -12,7 +12,7 @@ import {
 } from "#oracle/a11y-pages";
 import type { FlowReference, Reference, Snapshot } from "./a11y-snapshot.ts";
 import type { Dev } from "./device.ts";
-import { installActions, runFlow } from "./a11y-actions.ts";
+import { closingOrder, installActions, runFlow } from "./a11y-actions.ts";
 import {
   alignReads,
   masked,
@@ -231,8 +231,6 @@ const CHROME_KNOWN = new Set([
   'app kit: -   > View "About" role="link visited"',
 ]);
 const CHROME_TOLERATED = new Set([
-  "flow closing: +   toggle dialog",
-  "flow closing: -   toggle dialog",
   'controls: + TextView "" text="ARIA button"',
   'controls: + TextView "" text="Button"',
   'controls: + TextView "" text="Mixed box"',
@@ -244,8 +242,6 @@ const CHROME_TOLERATED = new Set([
   'names: + TextView "" text="Before "',
   'names: + TextView "" text="Generated"',
   'names: + TextView "" text=" after"',
-  "flow closing: +   close dialog",
-  "flow closing: -   close dialog",
   'app counter: + click on "Reset": ok focus=Button "Reset" input=page',
   'app counter: - click on "Reset": ok focus=page input=page',
   'app kit: + click on "About": ok focus=View "About" role="link" input=page',
@@ -503,8 +499,8 @@ try {
       a11yFlows[name]?.steps ?? [],
     );
     const lines = diff(
-      editorText(flowReference?.flows[name] ?? []),
-      editorText(actual),
+      closingOrder(editorText(flowReference?.flows[name] ?? [])),
+      closingOrder(editorText(actual)),
     ).filter((line) => !accepted.has(`flow ${name}: ${line}`));
     differences += lines.length;
     process.stdout.write(

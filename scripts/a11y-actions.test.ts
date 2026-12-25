@@ -6,8 +6,14 @@ import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
 import { flowLogger } from "#oracle/a11y-pages";
 import type { Outcome } from "./a11y-actions.ts";
-import { eventsByStep, jdk, jdkHomes, runFlow } from "./a11y-actions.ts";
-import { SnapshotServer } from "./a11y-snapshot.ts";
+import {
+  closingOrder,
+  eventsByStep,
+  jdk,
+  jdkHomes,
+  runFlow,
+} from "./a11y-actions.ts";
+import { diff, SnapshotServer } from "./a11y-snapshot.ts";
 
 it("finds a JDK 17 or later with a compiler among the system's and Gradle's JVMs when JAVA_HOME is unset, skipping a runtime without javac, as on a Linux host", () => {
   const folder = mkdtempSync(path.join(os.tmpdir(), "jvms-"));
@@ -130,4 +136,29 @@ it("fails a flow when an extra event arrives after its last step has been read",
   } finally {
     server.close();
   }
+});
+
+function compared(actual: Array<string>): Array<string> {
+  return diff(
+    closingOrder(["  click close", "  close dialog", "  toggle dialog"]),
+    closingOrder(actual),
+  );
+}
+
+it("accepts a closing dialog's close and toggle events in either order, as Chromium fires them, and nothing else about them", () => {
+  expect(
+    compared(["  click close", "  toggle dialog", "  close dialog"]),
+  ).toEqual([]);
+  expect(compared(["  click close", "  close dialog"])).toEqual([
+    "-   toggle dialog",
+  ]);
+  expect(compared(["  click close", "  toggle dialog"])).toEqual([
+    "-   close dialog",
+  ]);
+  expect(
+    compared(["  toggle dialog", "  click close", "  close dialog"]),
+  ).not.toEqual([]);
+  expect(compared(["  click close", "  close dialog", "  toggle pop"])).toEqual(
+    ["+   toggle pop", "-   toggle dialog"],
+  );
 });

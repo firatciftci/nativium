@@ -1105,30 +1105,6 @@
   track: a11y
 
 - file: scripts/device-a11y.ts
-  match: "flow closing: +   toggle dialog"
-  kind: tolerance
-  reason: The HTML standard queues the toggle and close events of a closing dialog on different task sources, and Chrome 145 fired them in either order across captures, so either order is accepted.
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: "flow closing: -   toggle dialog"
-  kind: tolerance
-  reason: The HTML standard queues the toggle and close events of a closing dialog on different task sources, and Chrome 145 fired them in either order across captures, so either order is accepted.
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: "flow closing: +   close dialog"
-  kind: tolerance
-  reason: The HTML standard queues the toggle and close events of a closing dialog on different task sources, and Chrome 145 fired them in either order across captures, so either order is accepted.
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: "flow closing: -   close dialog"
-  kind: tolerance
-  reason: The HTML standard queues the toggle and close events of a closing dialog on different task sources, and Chrome 145 fired them in either order across captures, so either order is accepted.
-  track: a11y
-
-- file: scripts/device-a11y.ts
   match: 'app counter: + click on "Reset": ok focus=Button "Reset" input=page'
   kind: tolerance
   reason: When a button with input focus becomes disabled, Chrome 145 moves accessibility focus to the page. Chromium commit cec3195de755ae14c9c8ea582ecf0441dd82515d ("[a11y] Do not reset accessibility focus to root when element is disabled", refs/heads/main@{#1684138}, refined by 20365438c1fd423b70f5cae4cd1e746efc013861) keeps it on the node, as the Android host does. Drop this row once stable Chrome on Android includes that commit.

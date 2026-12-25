@@ -277,6 +277,17 @@ function performedLine(entry: Performed): string {
   return `${entry.ok ? "ok" : `failed on ${describe(entry.target)}`} focus=${describe(entry.focus)} input=${describe(entry.input)}${traversed.join("")}`;
 }
 
+export function closingOrder(lines: Array<string>): Array<string> {
+  const ordered = [...lines];
+  for (const [index, line] of ordered.entries()) {
+    const id = /^ {2}toggle (.+)$/.exec(line)?.[1];
+    if (id == null || ordered[index + 1] !== `  close ${id}`) continue;
+    ordered[index] = `  close ${id}`;
+    ordered[index + 1] = line;
+  }
+  return ordered;
+}
+
 export function stepLabel(step: A11yStep): string {
   return [
     step.action,
