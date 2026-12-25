@@ -25,6 +25,7 @@ import {
   openStore,
   SCHEDULER_INPUTS,
   TOOLING,
+  treeHash,
 } from "./test-store.ts";
 
 const FILE = "test/a.test.ts";
@@ -58,6 +59,25 @@ const KEYS = [
   "tree:fixtures",
   "read:fixtures",
 ];
+
+function printAfter(change: (root: string) => void): string {
+  const root = checkout(BASE);
+  change(root);
+  return treeHash(root, ["fixtures"]);
+}
+
+function written(files: Record<string, string>): string {
+  return printAfter((root) => {
+    for (const [name, text] of Object.entries(files))
+      writeFileSync(path.join(root, "fixtures", name), text);
+  });
+}
+
+function linked(target: string): string {
+  return printAfter((root) => {
+    symlinkSync(target, path.join(root, "fixtures", "link"));
+  });
+}
 
 function opened(store: string, fingerprint: (key: string) => string) {
   const found = openStore(store, fingerprint);
@@ -309,6 +329,54 @@ describe("the shared test result store", () => {
     const root = checkout(BASE);
     rmSync(path.join(root, "src/module.ts"));
     expect(storeFor(root, store).find(FILE).hit).toBeUndefined();
+  });
+
+  it("reruns a test when a file is deleted and not staged below a folder it walked, in the sources of the binding it loads, or in the scheduler's own code", () => {
+    const files = {
+      ...BASE,
+      "fixtures/deep/two.txt": "two",
+      "crates/node/npm/darwin-arm64/nativium.node": "addon",
+      "crates/core/src/layout.rs": "fn layout() {}",
+      "scripts/scheduler/jobs.ts": "export {};",
+    };
+    for (const [key, file] of [
+      ["tree:fixtures", "fixtures/deep/two.txt"],
+      [
+        "read:crates/node/npm/darwin-arm64/nativium.node",
+        "crates/core/src/layout.rs",
+      ],
+      [TOOLING, "scripts/scheduler/jobs.ts"],
+    ] as const) {
+      const store = mkdtempSync(path.join(os.tmpdir(), "nativium-results-"));
+      const keys = [...GLOBAL, `read:${FILE}`, key];
+      storeFor(checkout(files), store).record(FILE, keys, 1);
+      const root = checkout(files);
+      expect(storeFor(root, store).find(FILE).hit).toBeDefined();
+      rmSync(path.join(root, file));
+      expect(storeFor(root, store).find(FILE).hit, file).toBeUndefined();
+    }
+  });
+
+  it("tells apart unstaged changes that a hash of names and contents alone would confuse", () => {
+    const prints = [
+      printAfter(() => {}),
+      printAfter((root) => {
+        rmSync(path.join(root, "fixtures/one.txt"));
+      }),
+      written({ "one.txt": "deleted" }),
+      written({ p: "", q: "1" }),
+      written({ p: "q1" }),
+      linked("one.txt"),
+      linked("absent.txt"),
+      written({ link: "one.txt" }),
+      written({ "a\nb": "1" }),
+      written({ "a\nb": "2" }),
+      printAfter((root) => {
+        chmodSync(path.join(root, "fixtures/one.txt"), 0o755);
+      }),
+    ];
+    expect(new Set(prints).size).toBe(prints.length);
+    expect(written({ p: "", q: "1" })).toBe(prints[3]);
   });
 
   it("reruns a test that loads the GPU addon or the WebRTC library when the WebRTC sources it dlopens change", () => {

@@ -3,9 +3,11 @@ import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   renameSync,
   rmSync,
   statSync,
@@ -89,21 +91,34 @@ function git(root: string, args: Array<string>, input?: string): string {
   });
 }
 
+function entryAt(full: string): { type: string; content: string | Buffer } {
+  const stat = lstatSync(full, { throwIfNoEntry: false });
+  if (stat == null) return { type: "deleted", content: "" };
+  if (stat.isSymbolicLink())
+    return { type: "link", content: readlinkSync(full) };
+  if (!stat.isFile()) return { type: "other", content: "" };
+  return {
+    type: (stat.mode & 0o111) === 0 ? "file" : "program",
+    content: readFileSync(full),
+  };
+}
+
 export function treeHash(root: string, paths: Array<string>): string {
   const hash = createHash("sha256");
-  hash.update(git(root, ["ls-files", "-s", "--", ...paths]));
+  hash.update(git(root, ["ls-files", "-s", "-z", "--", ...paths]));
   const changed = git(root, [
     "ls-files",
     "-m",
     "-o",
+    "-z",
     "--exclude-standard",
     "--",
     ...paths,
   ]);
-  for (const file of changed.split("\n")) {
-    const full = path.join(root, file);
-    if (file === "" || !existsSync(full)) continue;
-    hash.update(file).update(readFileSync(full));
+  for (const file of changed.split("\0")) {
+    if (file === "") continue;
+    const { type, content } = entryAt(path.join(root, file));
+    hash.update(`${type} ${content.length}\0${file}\0`).update(content);
   }
   return hash.digest("hex");
 }

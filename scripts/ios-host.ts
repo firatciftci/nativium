@@ -95,7 +95,7 @@ function framework(
   mkdirSync(module);
   const built = path.join(products, `${name}.swiftmodule`);
   for (const file of readdirSync(built))
-    if (/^[^.]+\.(?:swiftinterface|swiftdoc|swiftmodule)$/.test(file))
+    if (/^[^.]+\.(?:(?:private\.)?swiftinterface|swiftdoc)$/.test(file))
       cpSync(path.join(built, file), path.join(module, file));
   return bundle;
 }
@@ -182,6 +182,7 @@ export function buildHost(): void {
     for (const [name, slices] of built)
       run("xcodebuild", [
         "-create-xcframework",
+        "-allow-internal-distribution",
         ...slices.flatMap((slice) => ["-framework", slice]),
         "-output",
         path.join(out, flavor, `${name}.xcframework`),

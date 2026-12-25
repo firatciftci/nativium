@@ -1,13 +1,17 @@
 import {
   cpSync,
   existsSync,
+  lstatSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
+import process from "node:process";
 import { parse } from "yaml";
 import { run } from "#cli/hosts";
 import { SPEC_SOURCES } from "#core/native/spec";
@@ -15,6 +19,7 @@ import { SPEC_SOURCES } from "#core/native/spec";
 export type Manifest = {
   name: string;
   version: string;
+  private?: boolean;
   files?: Array<string>;
   dependencies?: Record<string, string>;
   [field: string]: unknown;
@@ -31,11 +36,22 @@ export const BINDINGS = [
   "win32-arm64-msvc",
   "win32-x64-msvc",
 ];
-export const NATIVE = [
+export const SOURCES = readdirSync(path.join(root, "packages"))
+  .map((name) => path.join(root, "packages", name))
+  .filter(
+    (directory) =>
+      existsSync(path.join(directory, "package.json")) &&
+      read(directory).private !== true,
+  );
+export const HOSTS = [
   path.join(root, "hosts", "ios"),
   path.join(root, "hosts", "android"),
-  ...BINDINGS.map((name) => path.join(root, "crates", "node", "npm", name)),
 ];
+export const NATIVE = [
+  ...HOSTS,
+  ...BINDINGS.map((name) => bindingPackage(name)),
+];
+const RELEASE = path.join(root, "dist", "packages");
 const DEPENDENCIES = new Set([
   "dependencies",
   "peerDependencies",
@@ -49,6 +65,92 @@ const SOURCE_ONLY = new Set([
   "exports",
   "bin",
 ]);
+const REACHED = /new URL\(\s*["']([^"']+)["'],\s*import\.meta\.url,?\s*\)/g;
+
+export function bindingPackage(name: string): string {
+  return path.join(root, "crates", "node", "npm", name);
+}
+
+function realPath(folder: string): string {
+  const stat = lstatSync(folder, { throwIfNoEntry: false });
+  if (stat == null) {
+    const parent = path.dirname(folder);
+    return parent === folder
+      ? folder
+      : path.join(realPath(parent), path.basename(folder));
+  }
+  return stat.isSymbolicLink() && !existsSync(folder)
+    ? realPath(path.resolve(path.dirname(folder), readlinkSync(folder)))
+    : realpathSync(folder);
+}
+
+function comparable(folder: string): string {
+  return process.platform === "linux"
+    ? folder
+    : folder.normalize().toLowerCase();
+}
+
+function isWithin(outer: string, inner: string): boolean {
+  const between = path.relative(comparable(outer), comparable(inner));
+  return (
+    between !== ".." &&
+    !between.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(between)
+  );
+}
+
+function earlierPack(out: string): Array<string> {
+  if (!existsSync(out)) return [];
+  const entries = readdirSync(out, { withFileTypes: true });
+  const other = entries.find(
+    (entry) => !entry.isFile() || !entry.name.endsWith(".tgz"),
+  );
+  if (other != null)
+    throw new Error(
+      `packing empties its folder first, and ${out} holds ${other.name}, which no earlier pack wrote; name an empty folder`,
+    );
+  return entries.map((entry) => path.join(out, entry.name));
+}
+
+export function packPlan(args: Array<string>): {
+  out: string;
+  only: "mac" | "windows" | null;
+} {
+  const flags = args.filter((arg) => arg.startsWith("-"));
+  const [folder, ...others] = args.filter((arg) => !arg.startsWith("-"));
+  const [flag] = flags;
+  if (
+    flags.length > 1 ||
+    others.length > 0 ||
+    (flag != null && flag !== "--for=mac" && flag !== "--for=windows")
+  )
+    throw new Error(
+      "usage: node scripts/pack.ts [folder] | <folder> <--for=mac|--for=windows>",
+    );
+  const out = realPath(path.resolve(folder ?? RELEASE));
+  const release = realPath(RELEASE);
+  if (flag != null && (folder == null || isWithin(release, out)))
+    throw new Error(
+      `${flag} leaves packages out, so it needs a folder of its own, not ${RELEASE}, which holds what gets published`,
+    );
+  if (
+    isWithin(out, realPath(root)) ||
+    (isWithin(out, release) && !isWithin(release, out))
+  )
+    throw new Error(
+      `packing empties its folder first, and ${out} holds more than packages; name another folder`,
+    );
+  earlierPack(out);
+  return {
+    out,
+    only: flag == null ? null : flag === "--for=mac" ? "mac" : "windows",
+  };
+}
+
+export function emptyPack(out: string): void {
+  for (const tarball of earlierPack(out)) rmSync(tarball);
+  mkdirSync(out, { recursive: true });
+}
 
 export function read(directory: string): Manifest {
   return JSON.parse(
@@ -159,6 +261,40 @@ function specEntries(directory: string): Array<string> {
   return entries.filter((entry) => entry.endsWith(".native.ts"));
 }
 
+function targets(value: unknown): Array<string> {
+  if (typeof value === "string") return value.includes("*") ? [] : [value];
+  if (value == null || typeof value !== "object") return [];
+  return Object.values(value).flatMap((entry) => targets(entry));
+}
+
+function checkPaths(dist: string, manifest: Manifest): void {
+  const named = [manifest.exports, manifest.imports]
+    .flatMap((field) => targets(field))
+    .filter((target) => target.startsWith("./"));
+  const files = [...named, ...targets(manifest.bin)].map(
+    (target): [string, string] => ["package.json", path.join(dist, target)],
+  );
+  const sources = readdirSync(path.join(dist, "src"), {
+    recursive: true,
+    encoding: "utf8",
+  }).filter((entry) => entry.endsWith(".js"));
+  for (const entry of sources) {
+    const source = path.join(dist, "src", entry);
+    for (const [, reached = ""] of readFileSync(source, "utf8").matchAll(
+      REACHED,
+    ))
+      files.push([
+        path.join("src", entry),
+        path.resolve(path.dirname(source), reached),
+      ]);
+  }
+  for (const [from, file] of files)
+    if (!existsSync(file))
+      throw new Error(
+        `${manifest.name}'s ${from} names ${path.relative(dist, file)}, which the package doesn't contain`,
+      );
+}
+
 export function buildSource(
   directory: string,
   dist: string,
@@ -200,4 +336,5 @@ export function buildSource(
     path.join(dist, "package.json"),
     `${JSON.stringify(manifest, null, 2)}\n`,
   );
+  checkPaths(dist, manifest);
 }

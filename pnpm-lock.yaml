@@ -1373,7 +1373,9 @@ importers:
     linkDirectory: false
     publishDirectory: dist
 
-  packages/push: {}
+  packages/push:
+    linkDirectory: false
+    publishDirectory: dist
 
   packages/react-router:
     dependencies:

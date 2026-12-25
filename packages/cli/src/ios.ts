@@ -45,7 +45,7 @@ import { DEV_SCHEME } from "./phones.ts";
 import { writeHostSpecs } from "./specs.ts";
 import { embedNativeWasm, precompileWasm } from "./wasm.ts";
 
-const OPTIONAL_UNITS = new Set([
+export const OPTIONAL_UNITS = new Set([
   "NativiumAudio",
   "NativiumGPU",
   "NativiumRecorder",

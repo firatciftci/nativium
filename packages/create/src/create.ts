@@ -208,7 +208,7 @@ function workspace(template: Template): string {
   const overrides = Object.entries(OVERRIDES[template] ?? {}).map(
     ([from, to]) => `  ${JSON.stringify(from)}: ${to}\n`,
   );
-  return `allowBuilds:\n  core-js: false\n${overrides.length > 0 ? `overrides:\n${overrides.join("")}` : ""}`;
+  return `allowBuilds:\n  core-js: false\n  esbuild: false\n${overrides.length > 0 ? `overrides:\n${overrides.join("")}` : ""}`;
 }
 
 const OWN_BUILD: Partial<Record<Template, string>> = {

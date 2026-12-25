@@ -19,7 +19,9 @@ type Captured = { root: string; outDir: string; api: NativeApi };
 
 const ENTRY = "virtual:nativium/astro-entry";
 const DIRECTIVES = ["load", "idle", "visible", "media", "only"];
-const ISLANDS = fileURLToPath(new URL("islands.ts", import.meta.url));
+const ISLANDS = fileURLToPath(
+  new URL(`islands${path.extname(import.meta.filename)}`, import.meta.url),
+);
 const chunks = new Map<string, string>();
 
 function astroRequire(root: string): NodeJS.Require {

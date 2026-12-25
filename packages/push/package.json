@@ -14,5 +14,12 @@
   "exports": {
     "./package.json": "./package.json",
     ".": "./src/index.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "publishConfig": {
+    "directory": "dist",
+    "linkDirectory": false
   }
 }

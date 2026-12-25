@@ -2,9 +2,11 @@ import { devShell } from "nativium/internal/build";
 import { execFile, spawn } from "node:child_process";
 import {
   chmodSync,
+  mkdirSync,
   mkdtempSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,6 +15,7 @@ import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { afterAll, expect, it } from "vitest";
+import { packPlan, root } from "./pack-sources.ts";
 import { packedApp, packedCli, pinnedPnpm, run } from "./packed-app.ts";
 
 const directory = realpathSync(
@@ -50,6 +53,66 @@ it("refuses a pnpm other than the one package.json pins, naming both versions", 
     process.env.PATH = saved;
   }
   expect(() => pinnedPnpm()).not.toThrow();
+});
+
+it("packs only into a folder that holds nothing else, and a part of the packages never where the ones to publish go", () => {
+  const release = path.join(root, "dist", "packages");
+  const inTest = (name: string): string => path.join(directory, name);
+  mkdirSync(inTest("earlier"));
+  writeFileSync(inTest("earlier/a-1.0.0.tgz"), "");
+  mkdirSync(inTest("other"));
+  writeFileSync(inTest("other/notes.txt"), "");
+  mkdirSync(inTest("nested/a.tgz"), { recursive: true });
+  symlinkSync(release, inTest("release"));
+  symlinkSync(path.join(root, "dist"), inTest("dist"));
+  symlinkSync(root, inTest("checkout"));
+
+  expect(packPlan([])).toEqual({ out: release, only: null });
+  expect(packPlan([release])).toEqual({ out: release, only: null });
+  for (const name of ["new", "new/folder", "earlier"]) {
+    const out = inTest(name);
+    expect(packPlan([out])).toEqual({ out, only: null });
+    expect(packPlan([out, "--for=mac"])).toEqual({ out, only: "mac" });
+    expect(packPlan(["--for=windows", out])).toEqual({ out, only: "windows" });
+  }
+
+  const isCaseless = process.platform !== "linux";
+  for (const folder of [
+    undefined,
+    release,
+    path.join(release, "mac"),
+    inTest("release"),
+    inTest("release/mac"),
+    inTest("dist/packages"),
+    ...(isCaseless ? [path.join(root, "dist", "Packages")] : []),
+  ])
+    expect(
+      () => packPlan(["--for=mac", ...(folder == null ? [] : [folder])]),
+      folder,
+    ).toThrow(`needs a folder of its own, not ${release}`);
+  for (const flags of [[], ["--for=mac"]])
+    for (const folder of [
+      root,
+      path.dirname(root),
+      path.join(root, "dist"),
+      inTest("dist"),
+      inTest("checkout"),
+      path.parse(root).root,
+      path.relative(process.cwd(), root) || ".",
+      ...(isCaseless ? [root.toUpperCase()] : []),
+    ])
+      expect(() => packPlan([folder, ...flags]), folder).toThrow(
+        /holds more than packages/,
+      );
+  for (const [name, held] of [
+    ["other", "notes.txt"],
+    ["nested", "a.tgz"],
+  ] as const)
+    expect(() => packPlan([inTest(name)])).toThrow(
+      `holds ${held}, which no earlier pack wrote`,
+    );
+  for (const args of [["--for=linux", inTest("new")], ["--mac"], ["a", "b"]])
+    expect(() => packPlan(args), args.join(" ")).toThrow("usage:");
 });
 
 it("runs an app created from the packed packages, with a module installed from its tarball and one in its own folder, to its first frame", async () => {

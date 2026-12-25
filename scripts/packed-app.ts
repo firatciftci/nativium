@@ -9,14 +9,18 @@ import {
 } from "node:fs";
 import path from "node:path";
 import process from "node:process";
-import { buildSource, NATIVE, read, root, versionsOf } from "./pack-sources.ts";
+import {
+  buildSource,
+  NATIVE,
+  read,
+  root,
+  SOURCES,
+  versionsOf,
+} from "./pack-sources.ts";
 import { tryPackages } from "./try-packages.ts";
 
 const PUBLISHED = "greeter";
 const INLINE = "clock";
-const PACKED = ["core", "vite", "svelte", "cli", "create"].map((name) =>
-  path.join(root, "packages", name),
-);
 
 export function packedCli(project: string): string {
   return path.join(project, "node_modules", "nativium", "src", "cli.js");
@@ -49,7 +53,7 @@ export function pinnedPnpm(): void {
     );
 }
 
-function pnpm(directory: string, args: Array<string>): void {
+export function pnpm(directory: string, args: Array<string>): void {
   run("pnpm", ["--dir", directory, ...args]);
 }
 
@@ -61,7 +65,7 @@ function scaffoldModule(project: string, module: string): void {
   ]);
 }
 
-function addModules(directory: string, project: string): void {
+export function addModules(directory: string, project: string): void {
   const published = path.join(directory, PUBLISHED);
   const modules = path.join(directory, "modules");
   scaffoldModule(project, published);
@@ -114,8 +118,8 @@ export function packedApp(directory: string): string {
   pinnedPnpm();
   rmSync(directory, { recursive: true, force: true });
   mkdirSync(packages, { recursive: true });
-  const versions = versionsOf([...PACKED, ...NATIVE]);
-  for (const source of PACKED) {
+  const versions = versionsOf([...SOURCES, ...NATIVE]);
+  for (const source of SOURCES) {
     const dist = path.join(directory, "dist", path.basename(source));
     buildSource(source, dist, versions);
     pnpm(dist, ["pack", "--pack-destination", packages]);
@@ -123,6 +127,7 @@ export function packedApp(directory: string): string {
   tryPackages(
     packages,
     project,
+    [],
     Object.fromEntries(NATIVE.map((native) => [read(native).name, native])),
   );
   addModules(directory, project);
