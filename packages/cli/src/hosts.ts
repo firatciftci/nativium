@@ -157,23 +157,43 @@ export function lockHost(platform: NativePlatform): () => void {
 
 type Explain = (output: string) => Array<string>;
 
+const COMPILER_ERROR =
+  /^(?:e: (?:file:\/\/)?(\S.*?:\d+(?::\d+)?):? (.+)|(\S.*?:\d+(?::\d+)?): (?:fatal )?error: (.+)|(?:xcodebuild: )?error: (.+))$/gm;
+
+function compilerErrors(output: string): Array<string> {
+  return [
+    ...new Set(
+      [...withoutXcodeNoise(output).matchAll(COMPILER_ERROR)].map(
+        ([, kotlin, kotlinText, place, text, alone]) =>
+          alone != null
+            ? `error: ${alone}`
+            : `${kotlin ?? place}: error: ${kotlinText ?? text}`,
+      ),
+    ),
+  ];
+}
+
 function check(
   command: string,
   status: number | null,
   problems: Array<string>,
+  errors: Array<string>,
 ): void {
-  if (status !== 0)
-    throw new Error(
-      problems.length === 0
-        ? `${command} exited with ${status}`
-        : problems.join("\n\n"),
-    );
+  if (status === 0) return;
+  const exited = `${command} exited with ${status}`;
+  throw new Error(
+    errors.length > 0
+      ? [...problems, errors.join("\n"), exited].join("\n\n")
+      : problems.length > 0
+        ? problems.join("\n\n")
+        : exited,
+  );
 }
 
 export function run(command: string, args: Array<string>, cwd: string): void {
   const { status, error } = spawnSync(command, args, { cwd, stdio: "inherit" });
   if (error != null) throw error;
-  check(command, status, []);
+  check(command, status, [], []);
 }
 
 export function runGradle(
@@ -190,7 +210,7 @@ export function runGradle(
   });
   if (error != null) throw error;
   process.stderr.write(stderr);
-  check(command, status, explain(stderr));
+  check(command, status, explain(stderr), compilerErrors(stderr));
 }
 
 const XCODE_QUIET_WARNING =
@@ -234,9 +254,12 @@ export function runXcode(
     },
   );
   if (error != null) throw error;
-  process.stdout.write(withoutXcodeNoise(stdout));
+  (status === 0 ? process.stdout : process.stderr).write(
+    withoutXcodeNoise(stdout),
+  );
   process.stderr.write(stderr);
-  check("xcodebuild", status, explain(`${stdout}\n${stderr}`));
+  const output = `${stdout}\n${stderr}`;
+  check("xcodebuild", status, explain(output), compilerErrors(output));
   return stdout;
 }
 

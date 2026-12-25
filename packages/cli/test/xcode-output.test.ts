@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { afterEach, expect, it } from "vitest";
+import { runGradle } from "nativium/internal/hosts";
 
 const HOSTS = new URL("../src/hosts.ts", import.meta.url).href;
 const NOISE =
@@ -15,13 +16,17 @@ afterEach(() => {
     rmSync(directory, { recursive: true, force: true });
 });
 
-function build(script: string): { status: number | null; stdout: string } {
+function build(script: string): {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+} {
   const bin = mkdtempSync(path.join(tmpdir(), "nativium-xcode-"));
   directories.push(bin);
   const fake = path.join(bin, "xcodebuild");
   writeFileSync(fake, `#!/bin/sh\n${script}\n`);
   chmodSync(fake, 0o755);
-  const { status, stdout } = spawnSync(
+  const { status, stdout, stderr } = spawnSync(
     process.execPath,
     [
       "--input-type=module",
@@ -31,7 +36,7 @@ try { runXcode(["-quiet", "-derivedDataPath", "derived", "build"], ${JSON.string
     ],
     { encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin` } },
   );
-  return { status, stdout };
+  return { status, stdout, stderr };
 }
 
 it("drops the line Xcode's -quiet prints for a task that only warned", () => {
@@ -44,13 +49,42 @@ it("drops the line Xcode's -quiet prints for a task that only warned", () => {
   );
 });
 
-it("prints a failed build's errors from stdout before it throws", () => {
-  const { status, stdout } = build(
-    `printf '%s\\n' '${NOISE}' 'App.swift:1:33: error: cannot convert return expression'\nexit 65`,
+it("ends a failed build with each compiler error, its file, and its line, and prints the rest to stderr", () => {
+  const error =
+    "/app/ios/Lab.swift:36:11: error: cannot find 'DOMException' in scope";
+  const { status, stdout, stderr } = build(
+    `cat <<'END'\n${NOISE}\n${error}\n    throw DOMException.notAllowed(reason)\n${error}\nEND\necho '** BUILD FAILED **' >&2\nexit 65`,
   );
   expect(status).toBe(1);
-  expect(stdout).toBe(
-    "App.swift:1:33: error: cannot convert return expression\nthrown: xcodebuild exited with 65\n",
+  expect(stdout).toBe(`thrown: ${error}\n\nxcodebuild exited with 65\n`);
+  expect(stderr).toBe(
+    `${error}\n    throw DOMException.notAllowed(reason)\n${error}\n** BUILD FAILED **\n`,
+  );
+});
+
+it("ends a failed Gradle build with each Kotlin, Java, and C++ error, its file, and its line", () => {
+  expect(() =>
+    runGradle(
+      "/bin/sh",
+      [
+        "-c",
+        `cat >&2 <<'END'
+e: file:///app/android/Lab.kt:72:23 Initializer type mismatch: expected 'Int', actual 'String'.
+/app/android/Lab.java:9: error: cannot find symbol
+/app/android/lab.cpp:4:3: error: use of undeclared identifier 'x'
+FAILURE: Build failed with an exception.
+END
+exit 1`,
+      ],
+      tmpdir(),
+      () => [],
+    ),
+  ).toThrow(
+    `/app/android/Lab.kt:72:23: error: Initializer type mismatch: expected 'Int', actual 'String'.
+/app/android/Lab.java:9: error: cannot find symbol
+/app/android/lab.cpp:4:3: error: use of undeclared identifier 'x'
+
+/bin/sh exited with 1`,
   );
 });
 
