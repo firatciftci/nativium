@@ -27,6 +27,7 @@ import {
   SNNode,
   SNShadowRoot,
 } from "#renderer";
+import { callbackRealms, held } from "#web/callback-realms";
 import { DOMException, invokeOn, operations } from "#web/events";
 import { idl, slotted } from "#web/idl";
 import { formStateHooks } from "./form-state.ts";
@@ -38,6 +39,7 @@ type Definition = {
   name: string;
   localName: string;
   constructor: object;
+  construct: () => unknown;
   observed: Set<string>;
   callbacks: Map<string, Callback>;
   isFormAssociated: boolean;
@@ -206,7 +208,7 @@ function constructAs(definition: Definition): unknown {
   const previous = constructing.get(definition.constructor);
   constructing.set(definition.constructor, definition);
   try {
-    return Reflect.construct(definition.constructor as new () => unknown, []);
+    return definition.construct();
   } finally {
     if (previous == null) constructing.delete(definition.constructor);
     else constructing.set(definition.constructor, previous);
@@ -408,7 +410,7 @@ function callbacksOf(
       throw new TypeError(
         `Failed to execute 'define' on 'CustomElementRegistry': The '${key}' property of the prototype is not a function.`,
       );
-    callbacks.set(key, value as Callback);
+    callbacks.set(key, held(value as Callback));
   }
 }
 
@@ -424,6 +426,7 @@ function built(
   constructor: object,
   localName = name,
 ): Definition {
+  const registrar = callbackRealms.registering(constructor);
   const prototype = prototypeOf(constructor);
   const callbacks = new Map<string, Callback>();
   callbacksOf(prototype, CALLBACKS, callbacks);
@@ -437,6 +440,10 @@ function built(
     name,
     localName,
     constructor,
+    construct: () =>
+      callbackRealms.run(constructor, registrar, () =>
+        Reflect.construct(constructor as new () => unknown, []),
+      ),
     observed,
     callbacks,
     isFormAssociated,

@@ -13,6 +13,10 @@ const INTEGRATION = fileURLToPath(
 );
 const CORE = path.join(path.dirname(INTEGRATION), path.sep);
 
+const CJS_IMPORT = String.raw`__vite_ssr_import_\d+__\.default`;
+const GENERATED_IMPORT = String.raw`const [\w$]+ = (?:\(\(m, n\) => [^;]*\)\(\(0,${CJS_IMPORT}\), \d\)|${CJS_IMPORT}(?:\["[^"]*"\])?);`;
+const GENERATED_IMPORTS = new RegExp(`(?:${GENERATED_IMPORT} ?){2,}`, "g");
+
 type Answer = { url?: string; id?: string; code?: string; key?: string };
 
 const temporary = (name: string): string =>
@@ -60,6 +64,17 @@ function tableCode(code: string, key: string): string {
   if (start === -1) return "";
   const body = code.indexOf("\n", start) + 1;
   return code.slice(body, code.indexOf("\n}, [", body));
+}
+
+function withSortedImports(code: string): string {
+  return code.replaceAll(GENERATED_IMPORTS, (imports) =>
+    Array.from(
+      imports.matchAll(new RegExp(GENERATED_IMPORT, "g")),
+      ([line]) => line,
+    )
+      .toSorted((a, b) => a.localeCompare(b))
+      .join(""),
+  );
 }
 
 function linesOnlyIn(code: string, other: string): Array<string> {
@@ -118,15 +133,22 @@ it("runs the engine modules a dev app embeds without receiving their code", asyn
         .filter(({ code, id = "" }) => code != null && id.includes(CORE))
         .map(({ id, key, code = "" }) => {
           const built = table.modules.find((module) => module.id === id);
-          const engine = built == null ? "" : tableCode(table.code, built.key);
           return {
             id,
             key,
             engineKey: built?.key,
-            onlyServed: linesOnlyIn(code, engine),
-            onlyEngine: linesOnlyIn(engine, code),
+            served: withSortedImports(code),
+            engine: withSortedImports(
+              built == null ? "" : tableCode(table.code, built.key),
+            ),
           };
-        }),
+        })
+        .filter(({ served, engine }) => served !== engine)
+        .map(({ served, engine, ...module }) => ({
+          ...module,
+          onlyServed: linesOnlyIn(served, engine),
+          onlyEngine: linesOnlyIn(engine, served),
+        })),
     ).toEqual([]);
   } finally {
     host.close();

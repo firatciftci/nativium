@@ -96,10 +96,7 @@ const scripts = new WeakMap<object, Set<string>>();
 const claimedNames = new Set<string>();
 
 export function hasRunIn(global: object, url: string): boolean {
-  return (
-    scripts.get(global)?.has(url) === true ||
-    (global === globalThis && nativeHost()?.appScripts?.has(url) === true)
-  );
+  return scripts.get(global)?.has(url) === true;
 }
 
 export function isClaimed(url: string): boolean {

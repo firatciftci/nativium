@@ -53,6 +53,17 @@ async function scenario(): Promise<Array<string>> {
   });
   styled(inner, "in-srcdoc");
   await settle();
+  const own = inner.head;
+  const second = inner.createElement("meta");
+  second.httpEquiv = "Content-Security-Policy";
+  second.content = "img-src 'none'";
+  Object.defineProperty(inner, "head", { value: inner.createElement("head") });
+  own.append(second);
+  const blocked = inner.createElement("img");
+  blocked.id = "after-another-head";
+  blocked.src = "https://example.test/inner.png";
+  inner.body.append(blocked);
+  await settle();
   const parsed = document.createElement("div");
   parsed.innerHTML = policy("img-src 'none'");
   document.head.append(...parsed.childNodes);

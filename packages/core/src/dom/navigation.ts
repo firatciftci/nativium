@@ -21,6 +21,7 @@ import {
   setFragmentTarget,
 } from "#renderer";
 import { leaveApp } from "#web/auth";
+import { held } from "#web/callback-realms";
 import { runClassicScript } from "#web/classic-script";
 import { deserialize, serialize, serializeMessage } from "#web/clone";
 import { deliverCrashReports, rememberCrashURL } from "#web/crash-reporting";
@@ -321,8 +322,9 @@ export function navigatingSource(
   if (incumbent == null) return null;
   const { nearest, isCertain } = currentCallers(incumbent);
   const callers = isCertain ? nearest : null;
-  const [caller = incumbent] = nearest?.length === 1 ? nearest : [];
-  if (isAllowed(caller))
+  const askers =
+    nearest == null || nearest.includes(incumbent) ? [incumbent] : nearest;
+  if (askers.some((asker) => isAllowed(asker)))
     return combinedSource(
       new Set(callers ?? [incumbent, document, ...framedDocuments()]),
     );
@@ -1142,9 +1144,9 @@ export class NavigateEvent extends Event {
         `${failure}intercept() may not be called if the event has been canceled.`,
         "InvalidStateError",
       );
-    if (handler != null) slot.handlers.push(() => handler());
+    if (handler != null) slot.handlers.push(held(handler));
     if (precommitHandler != null)
-      slot.precommitHandlers.push((controller) => precommitHandler(controller));
+      slot.precommitHandlers.push(held(precommitHandler));
     if (focusReset != null) slot.focusReset = focusReset;
     if (scroll != null) slot.scroll = scroll;
     slot.interception = "intercepted";
@@ -1219,7 +1221,7 @@ export class NavigationPrecommitController {
         `${failure}navigation has already committed.`,
         "InvalidStateError",
       );
-    slot.handlers.push(() => Reflect.apply(handler, undefined, []));
+    slot.handlers.push(held(handler));
   }
 
   redirect(

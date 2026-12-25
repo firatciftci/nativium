@@ -4,6 +4,7 @@ import type {
 } from "#web/geolocation.native";
 import { hasFamily, useFamily } from "#native/linked";
 import { sourceRequest, sourceState } from "#native/permissions";
+import { held } from "#web/callback-realms";
 import { missingArguments, report } from "#web/events";
 import Native from "#web/geolocation.native";
 import { idl, slotted } from "#web/idl";
@@ -477,8 +478,11 @@ function notifierOf(args: Array<unknown>, method: string): Notifier {
       `Failed to execute '${method}' on 'Geolocation': parameter 2 is not of type 'Function'.`,
     );
   return {
-    success: success as Notifier["success"],
-    failure: (failure ?? null) as Notifier["failure"],
+    success: held(success as Notifier["success"]),
+    failure:
+      failure == null
+        ? null
+        : held(failure as NonNullable<Notifier["failure"]>),
     options: readOptions(options, method),
     timer: null,
     deadline: 0,

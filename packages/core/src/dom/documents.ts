@@ -103,6 +103,10 @@ function frameOverride(owner: SNDocument, name: string): Override | undefined {
   return frameHostOf(owner) == null ? undefined : frameMembers[name];
 }
 
+export function headOf(owner: SNDocument): SNElement | null {
+  return htmlChild(rootOf(owner), ["head"]);
+}
+
 export function newDocument(contentType: string, url?: string): SNDocument {
   const created = Reflect.construct<[], SNDocument>(
     SNDocument,
@@ -300,7 +304,7 @@ const SECONDARY: Record<string, Override> = {
         }, true),
       ),
   },
-  head: { get: (owner) => htmlChild(rootOf(owner), ["head"]) },
+  head: { get: headOf },
   body: { get: (owner) => htmlChild(rootOf(owner), ["body", "frameset"]) },
   defaultView: { get: () => null },
   compatMode: {
@@ -327,7 +331,7 @@ const SECONDARY: Record<string, Override> = {
         found.textContent = String(value);
         return;
       }
-      const head = htmlChild(root, ["head"]);
+      const head = headOf(owner);
       if (head != null)
         element(owner, "title", head).textContent = String(value);
     },

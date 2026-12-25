@@ -194,6 +194,32 @@ function servedURL(file: string, root: string): string {
     : `${/^[a-z][\w+.-]*:\/\/[^/?#]*/iu.exec(base)?.[0] ?? ""}${encodeURI(served)}`;
 }
 
+function builtOf(
+  module: Readonly<EvaluatedModuleNode> | undefined,
+): Engine[string] {
+  const { meta } = module ?? {};
+  const key: unknown = meta == null ? undefined : Reflect.get(meta, "key");
+  return typeof key === "string" ? engine[key] : undefined;
+}
+
+function isEngineModule(id: string, seen = new Set<string>()): boolean {
+  if (seen.has(id)) return false;
+  seen.add(id);
+  const module = vite.runner?.evaluatedModules.getModuleById(id);
+  if (module == null) return false;
+  return (
+    builtOf(module) != null ||
+    [...module.importers].some((importer) => isEngineModule(importer, seen))
+  );
+}
+
+const scripts = new Map<string, string>();
+native.scriptSide = (url) => {
+  const id = scripts.get(url);
+  if (id == null) return null;
+  return isEngineModule(id) ? "engine" : "app";
+};
+
 async function didRunWithURL(
   context: ModuleRunnerContext,
   code: string,
@@ -211,8 +237,7 @@ async function didRunWithURL(
     url,
   );
   if (typeof run !== "function") return false;
-  native.appScripts ??= new Set();
-  native.appScripts.add(url);
+  scripts.set(url, module.id);
   await (Reflect.apply(
     run,
     undefined,
@@ -229,8 +254,7 @@ class Evaluator extends ESModulesEvaluator {
     module?: Readonly<EvaluatedModuleNode>,
   ): Promise<void> {
     const meta = module?.meta;
-    const key: unknown = meta == null ? undefined : Reflect.get(meta, "key");
-    const built = typeof key === "string" ? engine[key] : undefined;
+    const built = builtOf(module);
     if (built == null || meta == null) {
       if (!(await didRunWithURL(context, code, module)))
         await super.runInlinedModule(context, code);

@@ -1,4 +1,5 @@
 import type { SNDocument } from "#renderer";
+import { nativeHost } from "#connection";
 import { document } from "#renderer";
 import { hasRunIn, isClaimed, realmHost } from "#web/classic-script";
 import { compiledSide } from "#web/compiled-side";
@@ -54,7 +55,7 @@ function withErrorProperty<T>(
   }
 }
 
-function runningLines(): Array<Line> | null {
+function runningLines(): { lines: Array<Line>; isWhole: boolean } | null {
   const sites = withErrorProperty("stackTraceLimit", LIMIT, () =>
     withErrorProperty(
       "prepareStackTrace",
@@ -62,11 +63,11 @@ function runningLines(): Array<Line> | null {
       () => new NativeError("caller").stack as unknown,
     ),
   );
-  if (!Array.isArray(sites) || sites.length >= LIMIT) return null;
+  if (!Array.isArray(sites)) return null;
   const lines: Array<Line> = [];
   for (const site of sites as Array<CallSite>) {
     if (site.getLineNumber() == null) continue;
-    if (site.isEval() === true) return null;
+    if (site.isEval() === true) return { lines, isWhole: false };
     const column = site.getColumnNumber();
     const address = site.getBytecodeAddress?.() ?? null;
     lines.push({
@@ -76,15 +77,16 @@ function runningLines(): Array<Line> | null {
       position: `${site.getLineNumber()}:${column ?? "bytecode"}:${address}`,
     });
   }
-  return lines;
+  return { lines, isWhole: sites.length < LIMIT };
 }
 
 const realmEntry: { line: Line | null } = { line: null };
 
 function isRealmEntry({ file, position }: Line): boolean {
   realmEntry.line ??=
-    inRealm(null, runningLines)?.find(({ name }) => name === inRealm.name) ??
-    null;
+    inRealm(null, runningLines)?.lines.find(
+      ({ name }) => name === inRealm.name,
+    ) ?? null;
   return (
     realmEntry.line?.file === file && realmEntry.line.position === position
   );
@@ -107,10 +109,14 @@ function ownersOf(
     const global = documentRealms.get(owner);
     return global != null && hasRunIn(global, file);
   });
-  if (hasRunIn(globalThis, file)) found.push(document);
+  const served = nativeHost()?.scriptSide?.(file);
+  if (served === "app" || hasRunIn(globalThis, file)) found.push(document);
   if (found.length > 0) return found;
-  const isEngine = engine != null && file.startsWith(engine);
-  return isEngine || RUNTIME.test(file) ? "engine" : null;
+  const isEngine =
+    served === "engine" || (engine != null && file.startsWith(engine));
+  if (isEngine || RUNTIME.test(file)) return "engine";
+  if (locationOf != null || engine == null || file === "") return null;
+  return file.includes("/node_modules/") ? "engine" : [document];
 }
 
 export function owningDocuments(
@@ -139,13 +145,14 @@ export function callingDocuments(
   framed: Array<SNDocument>,
   incumbent: SNDocument | null,
 ): Callers {
-  let lines: ReturnType<typeof runningLines> = null;
+  let running: ReturnType<typeof runningLines> = null;
   try {
-    lines = runningLines();
+    running = runningLines();
   } catch {
     return UNKNOWN;
   }
-  if (lines == null) return UNKNOWN;
+  if (running == null) return UNKNOWN;
+  const { lines, isWhole } = running;
   const engine = ENGINE.exec(lines[0]?.file ?? "")?.[0];
   let nearest: Callers["nearest"] = null;
   for (const line of lines) {
@@ -157,5 +164,5 @@ export function callingDocuments(
         ? UNKNOWN
         : { nearest: [incumbent], isCertain: true };
   }
-  return { nearest, isCertain: nearest != null };
+  return { nearest, isCertain: isWhole && nearest != null };
 }

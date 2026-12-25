@@ -29,6 +29,7 @@ import {
 import { dispatch } from "#web/events";
 import { appOrigin, engine } from "#web/load";
 import { trustedString, trustedValueOf } from "#web/trusted-types";
+import { headOf } from "./documents.ts";
 import { treeHooks } from "./lists.ts";
 import { incumbentGlobal, realmDocument } from "./realms.ts";
 import { isOpaque, sandboxOf } from "./sandbox.ts";
@@ -125,14 +126,8 @@ export function setDeclaredPolicies(declared: Array<DeclaredPolicy>): void {
 
 function applyMeta(meta: SNElement): void {
   const parent = nodeTree.parent(meta);
-  if (
-    !(parent instanceof SNElement) ||
-    slots(parent).tag !== "head" ||
-    applied.has(meta)
-  )
-    return;
   const owner = ownerOf(meta);
-  if (parent !== owner.head) return;
+  if (parent == null || parent !== headOf(owner) || applied.has(meta)) return;
   const equiv = readAttribute(meta, "http-equiv")?.toLowerCase();
   const content = readAttribute(meta, "content");
   if (equiv !== "content-security-policy" || content == null) return;

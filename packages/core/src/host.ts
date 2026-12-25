@@ -359,7 +359,7 @@ export type Host = Backend & {
   setWindowProxyTarget?: (proxy: object, global: object) => void;
   scriptTools?: ScriptTools;
   callers?: CallerTable;
-  appScripts?: Set<string>;
+  scriptSide?: (url: string) => "app" | "engine" | null;
   close?: () => void;
   uncaught?: (error: unknown) => void;
 };
