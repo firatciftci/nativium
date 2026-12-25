@@ -36,8 +36,9 @@ const realms = new Map();
 const engine = { open: [], out };
 globalThis.engine = engine;
 engine.navigate = (tag) => {
-  const names = callingDocuments(engine.open)?.map((owner) => owner.name);
-  out.push([tag, names?.sort().join(" ") ?? "unsure"]);
+  const { nearest, isCertain } = callingDocuments(engine.open);
+  const names = nearest?.map((owner) => owner.name).sort().join(" ");
+  out.push([tag, isCertain ? names : "unsure"]);
 };
 engine.frame = (name) => {
   const realm = $262.createRealm();

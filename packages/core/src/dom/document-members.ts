@@ -642,14 +642,18 @@ function documentDescriptors(): PropertyDescriptorMap {
       enumerable: true,
       writable: true,
       value: function open(this: SNDocument, ...args: Array<unknown>): unknown {
-        if (args.length >= 3)
-          return Reflect.apply(
-            Reflect.get(globalThis, "open") as (
-              ...values: Array<unknown>
-            ) => unknown,
-            globalThis,
-            args,
-          );
+        if (args.length >= 3) {
+          const view = Reflect.get(this, "defaultView") as Pick<
+            Window,
+            "open"
+          > | null;
+          if (view == null)
+            throw new DOMException(
+              `${failure("open")}The document has no window associated.`,
+              "InvalidAccessError",
+            );
+          return Reflect.apply(view.open, view, args);
+        }
         if (slots(this).contentType !== "text/html")
           throw new DOMException(
             `${failure("open")}Only HTML documents support open().`,

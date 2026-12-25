@@ -478,6 +478,32 @@ export function sandboxFlags(policies: Array<Policy>): Array<string> {
   return flags;
 }
 
+export function startingPolicies(
+  containing: Array<Policy>,
+  inherited: Array<Policy>,
+): Array<string> {
+  const [own, given] = [containing, inherited].map((policies) =>
+    policies.filter(({ disposition }) => disposition === "enforce"),
+  ) as [Array<Policy>, Array<Policy>];
+  const hasText = (policies: Array<Policy>, { text }: Policy): boolean =>
+    policies.some((policy) => policy.text === text);
+  const out: Array<string> = [];
+  for (const policy of own) {
+    const framing = effectiveDirective(policy, "frame-src");
+    if (hasText(given, policy)) out.push(policy.text);
+    else if (framing != null)
+      out.push(["frame-src", ...framing.sources].join(" "));
+  }
+  for (const policy of given)
+    if (!hasText(own, policy))
+      out.push(
+        effectiveDirective(policy, "frame-src") == null
+          ? policy.text
+          : `frame-src * data: blob:; ${policy.text}`,
+      );
+  return out;
+}
+
 export function loadPolicy(list: PolicyList, names: Array<string>): string {
   const lines = [list.self()];
   for (const policy of list.policies)

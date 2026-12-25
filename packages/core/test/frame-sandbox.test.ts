@@ -213,11 +213,9 @@ it("applies the same rule to windows that a web view frame opens", async () => {
     ["allow-top-navigation-to-custom-protocols", "tel:1", true],
     ["allow-top-navigation-by-user-activation", "tel:1", false],
   ] as const)
-    await withFrame({ sandbox, srcdoc: "x" }, (frame, app) => {
-      const open = vi.spyOn(globalThis, "open").mockReturnValue(null);
+    await withFrame({ sandbox, srcdoc: "x" }, (frame, app, outside) => {
       app.natives.frame(frame).open(url);
-      expect(open.mock.calls).toEqual(isOpened ? [[url]] : []);
-      open.mockRestore();
+      expect(outside).toEqual(isOpened ? [url] : []);
     });
   expect(
     warn.mock.calls.filter(([text]) => String(text).includes("was tapped")),

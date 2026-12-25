@@ -30,12 +30,12 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONTokener
 
 private const val HANDLER = "nativium"
-private val FRAMED_SCHEMES = setOf("http", "https", "about", "data", "blob", "javascript")
 
 @SuppressLint("SetJavaScriptEnabled", "ViewConstructor", "JavascriptInterface")
 internal class SnFrameView(context: Context, private val events: SnFrameEvents) : WebView(context), SnFrameViewSpec {
   private val main = Handler(Looper.getMainLooper())
   private val probes = HashSet<WebView>()
+  private var schemes = emptySet<String>()
   var label = ""
 
   init {
@@ -69,8 +69,9 @@ internal class SnFrameView(context: Context, private val events: SnFrameEvents) 
         events.navigate(FrameLink(url.toString()))
         return true
       }
-      if (url.scheme?.lowercase() in FRAMED_SCHEMES) return false
-      events.open(FrameLink(url.toString()))
+      val scheme = url.scheme?.lowercase()
+      if (scheme in schemes) return false
+      if (scheme != null && schemes.isNotEmpty()) events.open(FrameLink(url.toString()))
       return true
     }
   }
@@ -104,6 +105,7 @@ internal class SnFrameView(context: Context, private val events: SnFrameEvents) 
   }
 
   override fun update(props: SnFrameProps, changed: SnFrameChanges) {
+    if (changed.schemes) schemes = props.schemes.toSet()
     if (changed.page) load(props.page)
   }
 

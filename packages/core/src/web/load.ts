@@ -2,7 +2,12 @@ import type { Sandbox } from "#dom/sandbox";
 import { isOpaque, sandboxWithin } from "#dom/sandbox";
 import type { Policy, PolicyList } from "./csp.ts";
 import type { ServedPage } from "./page.ts";
-import { framingRefusal, isAllowedURL, sandboxFlags } from "./csp.ts";
+import {
+  framingRefusal,
+  isAllowedURL,
+  sandboxFlags,
+  startingPolicies,
+} from "./csp.ts";
 import { logError } from "./messaging.ts";
 import { isLocalURL, loadPage } from "./page.ts";
 
@@ -36,9 +41,18 @@ export type EnginePage = {
   sandbox: Sandbox;
 };
 
+export type IsolatedPage = {
+  kind: "isolated";
+  url: URL;
+  initiator: Source | null;
+  policies: Array<string>;
+  sandbox: Sandbox;
+};
+
 export type Verdict =
   | EnginePage
-  | { kind: "isolated" | "outside"; url: URL; sandbox: Sandbox }
+  | IsolatedPage
+  | { kind: "outside"; url: URL; sandbox: Sandbox }
   | { kind: "refused"; url: URL; isShown: boolean };
 
 const FRAMED_PROTOCOLS = new Set([
@@ -49,11 +63,17 @@ const FRAMED_PROTOCOLS = new Set([
   "blob:",
   "javascript:",
 ]);
+const INHERITING_PROTOCOLS = new Set(["blob:", "data:"]);
+const NETWORK_PROTOCOLS = new Set(["http:", "https:"]);
 const UNFETCHED_PROTOCOLS = new Set(["about:", "javascript:"]);
 
 export const engine: { address: () => string } = {
   address: () => "about:blank",
 };
+
+export function framedSchemes(): Array<string> {
+  return Array.from(FRAMED_PROTOCOLS, (protocol) => protocol.slice(0, -1));
+}
 
 export function appOrigin(): string {
   return URL.parse(engine.address())?.origin ?? "null";
@@ -78,12 +98,35 @@ function inheritedFrom({
   url,
   initiator,
   parent,
-}: LoadRequest): Pick<Source, "policies" | "self"> | null {
+}: Pick<LoadRequest, "url" | "initiator" | "parent">): Pick<
+  Source,
+  "policies" | "self"
+> | null {
   if (url.href.startsWith("about:srcdoc"))
     return parent == null
       ? null
       : { policies: parent.policies, self: parent.list.self() };
-  return isLocalURL(url.href) || url.protocol === "blob:" ? initiator : null;
+  return isLocalURL(url.href) || INHERITING_PROTOCOLS.has(url.protocol)
+    ? initiator
+    : null;
+}
+
+export function isolated(
+  request: Pick<LoadRequest, "url" | "initiator" | "parent" | "sandbox">,
+): IsolatedPage {
+  const { url, initiator, parent } = request;
+  const containing = parent?.policies ?? [];
+  const inherited = inheritedFrom(request)?.policies ?? containing;
+  let { sandbox } = request;
+  for (const flags of sandboxFlags(inherited))
+    sandbox = sandboxWithin(sandbox, flags);
+  return {
+    kind: "isolated",
+    url,
+    initiator,
+    policies: startingPolicies(containing, inherited),
+    sandbox,
+  };
 }
 
 function placed(
@@ -104,11 +147,11 @@ function placed(
       self: inherited?.self ?? url.href,
       sandbox,
     };
-  if (request.kind === "frame") return { kind: "isolated", url, sandbox };
+  if (request.kind === "frame") return isolated({ ...request, url, sandbox });
   console.warn(
     `'${url.href}' isn't shown, because its Content-Security-Policy sandboxes it without 'allow-same-origin', and Nativium can't isolate a page in a new window yet.`,
   );
-  return { kind: "refused", url, isShown: false };
+  return { kind: "refused", url, isShown: true };
 }
 
 function refused(url: URL, isShown: boolean, reason: string): Verdict {
@@ -153,13 +196,13 @@ export function admit(
   if (!isFramable(request, url, isRedirected))
     return { kind: "refused", url, isShown: true };
   const place = placeOf(url, sandbox);
-  if (place !== "engine") {
-    if (body == null) return { kind: place, url, sandbox };
+  if (place !== "engine" && body != null) {
     console.warn(
       `A form wasn't sent to '${url.href}', because its data can't be carried to a page outside the app.`,
     );
     return { kind: "refused", url, isShown: false };
   }
+  if (place === "outside") return { kind: place, url, sandbox };
   const inherited = inheritedFrom({ ...request, url });
   if (inherited != null && inherited.policies == null)
     return refused(
@@ -167,6 +210,16 @@ export function admit(
       true,
       `Refused to load a page from a ${url.protocol} URL, because the policies of the page that asked for it aren't known.`,
     );
+  if (place === "isolated" && kind === "frame")
+    return isolated({ ...request, url });
+  if (place === "isolated")
+    return NETWORK_PROTOCOLS.has(url.protocol)
+      ? { kind: "outside", url, sandbox }
+      : refused(
+          url,
+          false,
+          `Not allowed to open a ${url.protocol} URL in a new window.`,
+        );
   return isLocalURL(url.href)
     ? placed(request, { url, markup, policies: [] })
     : null;
@@ -189,15 +242,13 @@ export async function load(
   admitted = admit(request),
 ): Promise<Verdict> {
   if (admitted != null) return admitted;
-  const { url, kind } = request;
+  const { url } = request;
   try {
     const page = await loadPage(url, request.body, (next, body) =>
       admit({ ...request, body }, next, true),
     );
     return page.kind === "stopped" ? page.at : judged(request, page);
   } catch (error) {
-    if (kind === "popup")
-      return placed(request, { url, markup: "", policies: [] });
     const isShown = !(error instanceof Error && error.cause === "javascript:");
     return refused(
       url,

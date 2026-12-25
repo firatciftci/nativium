@@ -105,13 +105,15 @@
   const trusted = window.trustedTypes?.createPolicy("nativium", {
     createHTML: (text) => text,
   });
-  for (const policy of config.policies) {
+  const restrict = (policy) => {
     const meta = document.createElement("meta");
     meta.httpEquiv = "Content-Security-Policy";
     meta.content = policy;
     document.head.append(meta);
-  }
+  };
+  for (const policy of config.policies) restrict(policy);
   const frame = document.createElement("iframe");
+  let turn = 0;
   const assign = (name, value) =>
     value == null
       ? frame.removeAttribute(name)
@@ -122,7 +124,7 @@
             : value,
         );
   for (const [name, value] of config.attributes) assign(name, value);
-  frame.addEventListener("load", () => send({ type: "load" }));
+  frame.addEventListener("load", () => send({ type: "load", turn }));
   frame.addEventListener("focus", () => send({ type: "focus" }));
   window.addEventListener("message", (event) => {
     if (event.source == null || event.source !== frame.contentWindow) return;
@@ -234,8 +236,11 @@
   window.__nativium = {
     post: (data, origin) =>
       frame.contentWindow?.postMessage(decode(data), origin),
-    set: assign,
-    navigate: (url) => frame.contentWindow?.location.replace(url),
+    set: (name, value) => {
+      if (name === "src" || name === "srcdoc") turn += 1;
+      assign(name, value);
+    },
+    restrict,
     read,
   };
   document.body.append(frame);

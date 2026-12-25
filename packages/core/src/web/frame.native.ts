@@ -10,7 +10,7 @@ export interface FrameLink {
 }
 
 export interface Frame {
-  props: { page: Array<string> };
+  props: { page: Array<string>; schemes: Array<string> };
   events: {
     message: Event<FrameMessage>;
     open: Event<FrameLink>;

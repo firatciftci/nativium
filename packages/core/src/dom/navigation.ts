@@ -195,6 +195,10 @@ function isWithin(owner: SNDocument, ancestor: SNDocument): boolean {
   return current != null;
 }
 
+export function canReach(owner: SNDocument, source: SNDocument): boolean {
+  return sandboxOf(source) == null || isWithin(owner, source);
+}
+
 function canNavigate(
   target: SessionHistory,
   source: SNDocument | null,
@@ -203,19 +207,7 @@ function canNavigate(
   if (source == null || sandbox == null) return true;
   if (target.isTop) return canNavigateTop(sandbox, userActivation.isActive);
   return (
-    isWithin(target.host.document(), source) || target.host.isOpenedBy(source)
-  );
-}
-
-function checkNavigation(
-  owner: SessionHistory,
-  url: URL,
-  action: string,
-): void {
-  if (canNavigate(owner, incumbentDocument())) return;
-  throw new DOMException(
-    `Failed to ${action} on 'Location': The current window does not have permission to navigate the target frame to '${url.href}'.`,
-    "SecurityError",
+    canReach(target.host.document(), source) || target.host.isOpenedBy(source)
   );
 }
 
@@ -259,6 +251,50 @@ function restoredEntry(saved: SavedEntry): Entry {
 const joint: { steps: Array<Step>; step: number } = { steps: [], step: 0 };
 const frameSessions = new WeakMap<SNDocument, SessionHistory>();
 const openFrames = new Set<SessionHistory>();
+
+function combinedSource(owners: Iterable<SNDocument>): Source | null {
+  const sources = Array.from(owners, (owner) => sourceOf(owner));
+  const [first, ...others] = sources;
+  if (first == null) return null;
+  if (sources.some(({ policies }) => policies == null))
+    return { ...first, policies: null };
+  const policies = [...(first.policies ?? [])];
+  let { sandbox } = first;
+  for (const { sandbox: flags } of others)
+    if (flags != null) sandbox = sandboxWithin(sandbox, [...flags].join(" "));
+  const added = others.flatMap((other) => other.policies ?? []);
+  for (const policy of added) {
+    const isKnown = policies.some(
+      ({ text, disposition }) =>
+        text === policy.text && disposition === policy.disposition,
+    );
+    if (!isKnown) policies.push(policy);
+  }
+  return { ...first, policies, sandbox };
+}
+
+export function navigatingSource(
+  url: URL,
+  action: string,
+  isAllowed: (source: SNDocument) => boolean,
+  isAllowedInDoubt = false,
+): Source | null {
+  const incumbent = incumbentDocument();
+  if (incumbent == null) return null;
+  const framed = Array.from(openFrames, ({ host }) => host.document());
+  const { nearest, isCertain } =
+    framed.length === 0
+      ? { nearest: [incumbent], isCertain: true }
+      : callingDocuments(framed);
+  const callers = isCertain ? nearest : null;
+  const [caller = incumbent] = nearest?.length === 1 ? nearest : [];
+  if ((nearest == null && isAllowedInDoubt) || isAllowed(caller))
+    return combinedSource(new Set(callers ?? [incumbent, document, ...framed]));
+  throw new DOMException(
+    `Failed to ${action}: The current window does not have permission to navigate the target frame to '${url.href}'.`,
+    "SecurityError",
+  );
+}
 
 function sessionsInSteps(): Set<SessionHistory> {
   const found = new Set<SessionHistory>();
@@ -328,6 +364,7 @@ class SessionHistory {
   pending: Activation | null = null;
   isPrivate = false;
   hasLeft = false;
+  isClosed = false;
   view: View;
   readonly host: NavigableHost;
   readonly isTop: boolean;
@@ -579,7 +616,7 @@ function newView(owner: SessionHistory): View {
 }
 
 function isActive(view: View): boolean {
-  return view.owner.view === view;
+  return view.owner.view === view && !view.owner.isClosed;
 }
 
 function objectOf(
@@ -1388,7 +1425,7 @@ export type FrameNavigable = {
     history: History;
     location: Location;
   };
-  navigate: (url: URL, initiator: Source) => void;
+  navigate: (url: URL, initiator: Source | null) => void;
   srcdoc: (source: string, initiator: Source) => void;
   assign: (href: string, handling: HistoryHandling) => void;
   referrer: () => string;
@@ -1406,6 +1443,7 @@ export function frameNavigable(host: NavigableHost): FrameNavigable {
     },
     close: () => {
       openFrames.delete(owner);
+      owner.isClosed = true;
     },
     navigate: (url, initiator) => {
       navigateTo(owner, url, { handling: "auto", initiator });
@@ -2443,34 +2481,10 @@ function assign(
   if (!isActive(view)) return;
   const { owner } = view;
   const url = new URL(href, owner.host.document().baseURI);
-  checkNavigation(owner, url, action);
-  navigateTo(owner, url, { handling, initiator: callingSource() });
-}
-
-function callingSource(): Source | null {
-  const source = incumbentDocument();
-  if (source == null) return null;
-  const framed = Array.from(openFrames, ({ host }) => host.document());
-  const callers = framed.length === 0 ? [source] : callingDocuments(framed);
-  const owners = new Set(callers ?? [source, document, ...framed]);
-  const sources = Array.from(owners, (owner) => sourceOf(owner));
-  const [first, ...others] = sources;
-  if (first == null) return null;
-  if (sources.some(({ policies }) => policies == null))
-    return { ...first, policies: null };
-  const policies = [...(first.policies ?? [])];
-  let { sandbox } = first;
-  for (const { sandbox: flags } of others)
-    if (flags != null) sandbox = sandboxWithin(sandbox, [...flags].join(" "));
-  const added = others.flatMap((other) => other.policies ?? []);
-  for (const policy of added) {
-    const isKnown = policies.some(
-      ({ text, disposition }) =>
-        text === policy.text && disposition === policy.disposition,
-    );
-    if (!isKnown) policies.push(policy);
-  }
-  return { ...first, policies, sandbox };
+  const initiator = navigatingSource(url, `${action} on 'Location'`, (source) =>
+    canNavigate(owner, source),
+  );
+  navigateTo(owner, url, { handling, initiator });
 }
 
 function editURL(view: View, property: string, edit: (url: URL) => void): void {

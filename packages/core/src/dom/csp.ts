@@ -39,6 +39,10 @@ const applied = new WeakSet<SNElement>();
 const inserted = { metas: new Set<SNElement>(), isRescan: true };
 const state = { declared: DECLARED_POLICIES };
 
+export const metaPolicies: {
+  added: (owner: SNDocument, policies: Array<Policy>) => void;
+} = { added: () => {} };
+
 function create(
   owner: SNDocument,
   policies: Array<Policy>,
@@ -132,7 +136,9 @@ function applyMeta(meta: SNElement): void {
   const content = readAttribute(meta, "content");
   if (equiv !== "content-security-policy" || content == null) return;
   applied.add(meta);
-  policiesOf(owner).policies.push(...parsePolicies(content, "enforce", true));
+  const added = parsePolicies(content, "enforce", true);
+  policiesOf(owner).policies.push(...added);
+  metaPolicies.added(owner, added);
   if (owner === document) publishLoadPolicy();
 }
 

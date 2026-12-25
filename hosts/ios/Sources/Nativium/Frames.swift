@@ -2,7 +2,6 @@ import UIKit
 import WebKit
 
 private let handlerName = "nativium"
-private let framedSchemes: Set<String> = ["http", "https", "about", "data", "blob", "javascript"]
 
 private final class Relay: NSObject, WKScriptMessageHandler {
   weak var frame: SnFrameView?
@@ -17,6 +16,7 @@ final class SnFrameView: WKWebView, WKNavigationDelegate, WKUIDelegate, SnFrameV
   let events: SnFrameEvents
   private var page: (url: URL, html: String)?
   private var isLoadingPage = false
+  private var schemes: Set<String> = []
 
   init(events: SnFrameEvents) {
     self.events = events
@@ -48,6 +48,7 @@ final class SnFrameView: WKWebView, WKNavigationDelegate, WKUIDelegate, SnFrameV
   }
 
   func update(_ props: SnFrameProps, changed: SnFrameProps.Changed) {
+    if changed.contains(.schemes) { schemes = Set(props.schemes) }
     if changed.contains(.page) { load(props.page) }
   }
 
@@ -109,7 +110,11 @@ final class SnFrameView: WKWebView, WKNavigationDelegate, WKUIDelegate, SnFrameV
       decisionHandler(.cancel)
       return
     }
-    if let url, let scheme = url.scheme?.lowercased(), !framedSchemes.contains(scheme) {
+    guard let url, let scheme = url.scheme?.lowercased(), !schemes.isEmpty else {
+      decisionHandler(.cancel)
+      return
+    }
+    if !schemes.contains(scheme) {
       events.open(FrameLink(url: url.absoluteString))
       decisionHandler(.cancel)
       return

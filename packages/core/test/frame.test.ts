@@ -213,10 +213,14 @@ it("keeps a cross-origin frame's window opaque", async () => {
 it("routes new windows and top navigations through the app's link handling", async () => {
   const { app, remote } = setup();
   const frame = app.natives.frame(remote);
-  const open = vi.spyOn(globalThis, "open").mockReturnValue(null);
+  const outside: Array<string> = [];
+  const host = nativeHost();
+  if (host != null)
+    host.openURL = (url) => {
+      outside.push(url);
+    };
   frame.open("https://frames.example/help");
-  expect(open).toHaveBeenCalledWith("https://frames.example/help");
-  open.mockRestore();
+  expect(outside).toEqual(["https://frames.example/help"]);
   await app.destroy();
 });
 

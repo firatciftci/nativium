@@ -30,6 +30,7 @@ export type Realms = {
   ) => unknown;
   createWindowProxy?: (global: object) => object;
   setWindowProxyTarget?: (proxy: object, global: object) => void;
+  standIn?: (facade: object) => object;
 };
 
 export const scriptHost: {

@@ -5,7 +5,8 @@ export type HeadlessFrame = {
   readonly url: string;
   readonly attributes: Map<string, string>;
   readonly messages: Array<{ data: unknown; targetOrigin: string }>;
-  readonly navigations: Array<string>;
+  readonly policies: Array<string>;
+  readonly sandbox: string | null;
   readonly loads: number;
   readonly origin: string;
   reply: (data: unknown, origin?: string) => void;
@@ -17,23 +18,27 @@ type Send = (type: string, detail: Record<string, unknown> | null) => void;
 function configOf(html: string): {
   attributes: Array<[string, string]>;
   key: string;
+  policies: Array<string>;
 } {
   const raw = /data-config="([^"]*)"/.exec(html)?.[1] ?? "{}";
   return JSON.parse(raw.replaceAll("&quot;", '"').replaceAll("&amp;", "&")) as {
     attributes: Array<[string, string]>;
     key: string;
+    policies: Array<string>;
   };
 }
 
 export class FrameStub implements HeadlessFrame {
   private readonly key: string;
   private readonly send: Send;
+  private turn = 0;
   isOpen = true;
   readonly node: number;
   readonly url: string;
   readonly attributes: Map<string, string>;
   readonly messages: Array<{ data: unknown; targetOrigin: string }> = [];
-  readonly navigations: Array<string> = [];
+  readonly policies: Array<string>;
+  sandbox: string | null = null;
   loads = 0;
 
   constructor(node: number, { page }: { page: Array<string> }, send: Send) {
@@ -43,6 +48,7 @@ export class FrameStub implements HeadlessFrame {
     this.url = url;
     this.attributes = new Map(config.attributes);
     this.key = config.key;
+    this.policies = [...config.policies];
     this.send = send;
     setTimeout(() => {
       this.shell({ type: "ready" });
@@ -52,7 +58,8 @@ export class FrameStub implements HeadlessFrame {
 
   private load(): void {
     this.loads += 1;
-    this.shell({ type: "load" });
+    this.sandbox = this.attributes.get("sandbox") ?? null;
+    this.shell({ type: "load", turn: this.turn });
   }
 
   private shell(detail: Record<string, unknown>): void {
@@ -63,8 +70,7 @@ export class FrameStub implements HeadlessFrame {
   }
 
   get origin(): string {
-    const sandbox = this.attributes.get("sandbox");
-    if (sandbox?.split(" ").includes("allow-same-origin") === false)
+    if (this.sandbox?.split(" ").includes("allow-same-origin") === false)
       return "null";
     const src = this.attributes.get("src");
     if (src == null || this.attributes.has("srcdoc"))
@@ -94,12 +100,12 @@ export class FrameStub implements HeadlessFrame {
         set: (name: string, value: string | null) => {
           if (value == null) this.attributes.delete(name);
           else this.attributes.set(name, value);
-          if (name === "src" || name === "srcdoc")
-            setTimeout(() => this.load(), 0);
-        },
-        navigate: (url: string) => {
-          this.navigations.push(url);
+          if (name !== "src" && name !== "srcdoc") return;
+          this.turn += 1;
           setTimeout(() => this.load(), 0);
+        },
+        restrict: (policy: string) => {
+          this.policies.push(policy);
         },
       },
     });

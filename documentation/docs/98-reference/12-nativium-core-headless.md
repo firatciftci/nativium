@@ -670,7 +670,7 @@ export interface HeadlessDevice {
 
 For an `<iframe>`, `natives.frame(element)` returns a frame that stands in for the page inside it because nothing loads in the headless host.
 
-`url` and `attributes` describe the frame. `loads` counts its loads, `navigations` lists the URLs it navigated to, and `messages` holds what the app posted to it.
+`url` and `attributes` describe the frame. `loads` counts its loads, `policies` lists the content security policies its pages are held to, `sandbox` is the sandbox its current page loaded with, and `messages` holds what the app posted to it.
 
 From the frame, use `reply(data, origin)` to post a message to the app or `open(url)` to open a new window.
 
@@ -681,7 +681,8 @@ export type HeadlessFrame = {
   readonly url: string;
   readonly attributes: Map<string, string>;
   readonly messages: Array<{ data: unknown; targetOrigin: string }>;
-  readonly navigations: Array<string>;
+  readonly policies: Array<string>;
+  readonly sandbox: string | null;
   readonly loads: number;
   readonly origin: string;
   reply: (data: unknown, origin?: string) => void;

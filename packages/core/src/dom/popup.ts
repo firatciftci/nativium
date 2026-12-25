@@ -1,4 +1,5 @@
 import type { SNDocument } from "#renderer";
+import type { Source } from "#web/load";
 import { nativeHost } from "#connection";
 import { document, frameHostOf, isConnectedNode, ownerOf } from "#renderer";
 import {
@@ -8,18 +9,25 @@ import {
   redirectOf,
 } from "#web/auth";
 import { userActivation } from "#web/events";
-import { appOrigin } from "#web/load";
+import { admit, appOrigin } from "#web/load";
 import { logError } from "#web/messaging";
 import type { Sandbox } from "./sandbox.ts";
 import { sourceOf } from "./csp.ts";
 import { FrameContext, windowOf } from "./frame-context.ts";
-import { location } from "./navigation.ts";
+import { location, navigatingSource } from "./navigation.ts";
 import {
   canLeaveApp,
   canNavigateTop,
+  isOpaque,
   openedSandbox,
   sandboxOf,
 } from "./sandbox.ts";
+
+type Opener = {
+  source: Source;
+  window: object | null;
+  document: SNDocument | null;
+};
 
 const named = new Map<string, Popup>();
 
@@ -65,19 +73,23 @@ export function openOutside(href: string, sandbox: Sandbox): void {
   if (canOpenOutside(href, sandbox)) nativeHost()?.openURL?.(href);
 }
 
+function signInOf(url: URL, sandbox: Sandbox): URL | null {
+  return isOpaque(sandbox) || !canAuthenticate() ? null : redirectOf(url);
+}
+
 class Popup {
   private readonly sandbox: Sandbox;
-  private readonly opener: SNDocument;
+  private readonly opener: Opener;
   private readonly context: FrameContext;
   private readonly name: string;
   private isClosing = false;
   private isSigningIn = false;
   readonly view: object;
 
-  constructor(name: string, hasOpener: boolean, opener: SNDocument) {
+  constructor(name: string, hasOpener: boolean, opener: Opener) {
     this.name = name;
     this.opener = opener;
-    this.sandbox = openedSandbox(sandboxOf(opener));
+    this.sandbox = openedSandbox(opener.source.sandbox);
     const element = document.createElement("iframe");
     if (name !== "") element.setAttribute("name", name);
     this.context = new FrameContext(
@@ -88,8 +100,8 @@ class Popup {
       },
       () => this.facade(),
       {
-        creator: sourceOf(document),
-        opener: hasOpener ? (windowOf(opener) as object) : null,
+        creator: opener.source,
+        opener: hasOpener ? opener.window : null,
         isClosed: () => this.isClosing,
         close: () => {
           this.close();
@@ -102,15 +114,16 @@ class Popup {
   }
 
   private facade(): object {
+    const assign = this.assign.bind(this);
     const location = {
       replace: (url: string) => {
-        this.navigate(url);
+        assign(url, "execute 'replace' on 'Location'");
       },
       get href(): string {
         throw securityError("read", "href", "Location");
       },
       set href(url: string) {
-        location.replace(url);
+        assign(url, "set a named property 'href' on 'Location'");
       },
     };
     const methods = {
@@ -135,7 +148,9 @@ class Popup {
               : this.view;
           }
           case "opener": {
-            return this.isClosing ? null : windowOf(this.opener);
+            return this.isClosing
+              ? null
+              : (this.context.auxiliary?.opener ?? null);
           }
           case "closed": {
             return this.isClosing;
@@ -159,21 +174,31 @@ class Popup {
       },
       set: (_, key, value) => {
         if (key !== "location") throw securityError("set", String(key));
-        this.navigate(String(value));
+        assign(String(value), "set a named property 'href' on 'Location'");
         return true;
       },
     });
     return proxy;
   }
 
-  private leave(url: URL): void {
-    const redirect = redirectOf(url);
-    if (redirect == null || !canAuthenticate()) {
-      openOutside(url.href, this.sandbox);
+  private assign(address: string, action: string): void {
+    const url = new URL(address, document.URL);
+    const initiator = navigatingSource(
+      url,
+      action,
+      (source) => sandboxOf(source) == null || this.isOpenedBy(source),
+    );
+    this.navigate(url, initiator);
+  }
+
+  leave(url: URL, isUser = userActivation.isActive): void {
+    const redirect = signInOf(url, this.sandbox);
+    if (!canOpenOutside(url.href, this.sandbox, isUser)) {
       this.close();
       return;
     }
-    if (!canOpenOutside(url.href, this.sandbox)) {
+    if (redirect == null) {
+      nativeHost()?.openURL?.(url.href);
       this.close();
       return;
     }
@@ -187,22 +212,16 @@ class Popup {
         return;
       }
       this.context.coverWith(null);
-      this.navigate(result.href);
+      this.navigate(result, this.opener.source);
     });
   }
 
   isOpenedBy(opener: SNDocument): boolean {
-    return this.opener === opener;
+    return this.opener.document === opener;
   }
 
-  navigate(href: string): void {
-    if (this.isClosing) return;
-    const url = new URL(href, document.URL);
-    if (url.origin !== appOrigin() && url.protocol !== "about:") {
-      this.leave(url);
-      return;
-    }
-    this.context.frame.navigate(url, sourceOf(document));
+  navigate(url: URL, initiator: Source | null): void {
+    if (!this.isClosing) this.context.frame.navigate(url, initiator);
   }
 
   close(): void {
@@ -276,15 +295,37 @@ function openNamed(
   if (
     existing == null &&
     !isBlank &&
-    (redirectOf(url) == null || !canAuthenticate())
+    signInOf(url, openedSandbox(sandbox)) == null
   ) {
     openOutside(url.href, openedSandbox(sandbox));
     return null;
   }
+  const source = sourceOf(opener);
   const popup =
-    existing ?? new Popup(name === "_blank" ? "" : name, hasOpener, opener);
-  if (!isBlank) popup.navigate(url.href);
+    existing ??
+    new Popup(name === "_blank" ? "" : name, hasOpener, {
+      source,
+      window: windowOf(opener) as object | null,
+      document: opener,
+    });
+  if (!isBlank) popup.navigate(url, source);
   return popup.view;
+}
+
+export function openFromView(url: URL, window: object, source: Source): void {
+  const sandbox = openedSandbox(source.sandbox);
+  const verdict = admit({
+    kind: "popup",
+    url,
+    initiator: source,
+    parent: null,
+    sandbox,
+    markup: "",
+    body: null,
+  });
+  if (verdict?.kind === "refused") return;
+  if (signInOf(url, sandbox) == null) nativeHost()?.openURL?.(url.href);
+  else new Popup("", true, { source, window, document: null }).leave(url, true);
 }
 
 export function openWindow(

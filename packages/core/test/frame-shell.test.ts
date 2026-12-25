@@ -159,6 +159,52 @@ it("keeps the app's content security policy on a srcdoc frame, and the frame's o
   expect(await text([], "")).toBe("");
 });
 
+it("holds a data: page to the shell's policies, so the page that sent it there can pass its own on", async () => {
+  const data =
+    "data:text/html,<title>none</title><script>document.title = 'ran'</script>";
+  const title = async (policies: Array<string>): Promise<string> => {
+    const page = await open([["src", data]], {}, policies);
+    await loaded(page);
+    const found = await page.frames()[1]?.title();
+    await page.close();
+    return found ?? "";
+  };
+  expect(await title([])).toBe("ran");
+  expect(await title(["script-src 'nonce-page'"])).toBe("none");
+});
+
+it("holds a frame to a policy the app adds later, also when the frame's own page navigates", async () => {
+  const pages = {
+    "https://other.test/": "<p>first</p>",
+    "https://other.test/next": "<p>next</p>",
+    "https://third.test/": "<p>third</p>",
+  };
+  const go = async (policy: string | null, url: string): Promise<string> => {
+    const page = await open([["src", "https://other.test/"]], pages);
+    await loaded(page);
+    if (policy != null)
+      await page.evaluate((text) => {
+        const relay = Reflect.get(globalThis, "__nativium") as {
+          restrict: (policy: string) => void;
+        };
+        relay.restrict(text);
+      }, policy);
+    await page.frames()[1]?.evaluate((to) => {
+      location.assign(to);
+    }, url);
+    await page.waitForTimeout(300);
+    const text = await page
+      .frames()[1]
+      ?.evaluate(() => document.querySelector("p")?.textContent ?? "");
+    await page.close();
+    return text ?? "";
+  };
+  const policy = "frame-src https://other.test";
+  expect(await go(null, "https://third.test/")).toBe("third");
+  expect(await go(policy, "https://other.test/next")).toBe("next");
+  expect(await go(policy, "https://third.test/")).toBe("");
+});
+
 it("builds a shell script that Android 9's stock WebView (Chromium 66) can parse", () => {
   const html = shell([["src", "https://app.test/"]], "key", APP, []);
   const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map(

@@ -1,15 +1,7 @@
 import { nativeHost } from "#connection";
 import { AUTH_REPORTER, DEV_AUTH_SCHEME } from "#dev/protocol";
-import { document } from "#renderer";
 import Native from "#web/auth.native";
-
-function appOrigin(): string {
-  try {
-    return new URL(document.URL).origin;
-  } catch {
-    return "null";
-  }
-}
+import { appOrigin } from "#web/load";
 
 export function redirectOf(url: URL): URL | null {
   if (url.protocol !== "https:" && url.protocol !== "http:") return null;

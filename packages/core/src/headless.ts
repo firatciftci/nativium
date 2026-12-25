@@ -312,6 +312,7 @@ function nodeRealms(): Realms {
       const state = proxyStates.get(proxy);
       if (state != null) state.global = global;
     },
+    standIn: (facade) => facade,
   };
 }
 

@@ -53,27 +53,30 @@ function runningFiles(): Array<string> | null {
   return files;
 }
 
-export function callingDocuments(
-  framed: Array<SNDocument>,
-): Array<SNDocument> | null {
+type Callers = { nearest: Array<SNDocument> | null; isCertain: boolean };
+
+const UNKNOWN: Callers = { nearest: null, isCertain: false };
+
+export function callingDocuments(framed: Array<SNDocument>): Callers {
   let files: Array<string> | null = null;
   try {
     files = runningFiles();
   } catch {
-    return null;
+    return UNKNOWN;
   }
   const engine = ENGINE.exec(files?.[0] ?? "")?.[0];
-  if (files == null || engine == null) return null;
-  let callers: Array<SNDocument> | null = null;
+  if (files == null || engine == null) return UNKNOWN;
+  let nearest: Callers["nearest"] = null;
   for (const file of files) {
-    if (isClaimed(file)) return null;
+    if (isClaimed(file)) return { nearest, isCertain: false };
     const found = framed.filter((owner) => {
       const global = documentRealms.get(owner);
       return global != null && hasRunIn(global, file);
     });
     if (hasRunIn(globalThis, file)) found.push(document);
-    if (found.length > 0) callers ??= found;
-    else if (!file.startsWith(engine) && !RUNTIME.test(file)) return null;
+    if (found.length > 0) nearest ??= found;
+    else if (!file.startsWith(engine) && !RUNTIME.test(file))
+      return { nearest, isCertain: false };
   }
-  return callers;
+  return { nearest, isCertain: nearest != null };
 }

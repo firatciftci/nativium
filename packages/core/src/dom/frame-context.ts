@@ -25,6 +25,7 @@ import { dialogs, whileUnloading } from "#web/dialogs";
 import {
   beforeUnloadEvent,
   dispatch,
+  DOMException,
   Event,
   EVENT_OWNER,
   EventTarget,
@@ -127,6 +128,7 @@ type Auxiliary = {
 
 export type Unshown = Extract<Verdict, { kind: "isolated" | "outside" }>;
 type Shown = EnginePage | Extract<Verdict, { kind: "refused" }>;
+export type Target = { url: URL; initiator: Source | null };
 type Start = { sandbox: Sandbox; refusal: Verdict | null };
 
 const contexts = new WeakMap<SNDocument, FrameContext>();
@@ -474,8 +476,24 @@ export class FrameWindow extends EventTarget {
   }
 }
 
+export function coveredWindow(facade: object, proxy: object | null): object {
+  const realms = realmHost();
+  if (realms?.createWindowProxy == null) return facade;
+  if (proxy == null) return realms.createWindowProxy(standIn(facade));
+  realms.setWindowProxyTarget?.(proxy, standIn(facade));
+  windowLocation.hold(proxy, () => {
+    throw new DOMException(
+      `Failed to read a named property 'location' from 'Window': Blocked a frame with origin "${appOrigin()}" from accessing a cross-origin frame.`,
+      "SecurityError",
+    );
+  });
+  return proxy;
+}
+
 function standIn(facade: object): object {
-  const global = realmHost()?.create();
+  const realms = realmHost();
+  if (realms?.standIn != null) return realms.standIn(facade);
+  const global = realms?.create();
   if (global == null) return facade;
   for (const key of Reflect.ownKeys(global))
     Reflect.deleteProperty(global, key);
@@ -515,8 +533,10 @@ export class FrameContext {
     open: (verdict: Unshown) => void,
     cover: () => object,
     auxiliary: Auxiliary | null = null,
+    proxy: object | null = null,
   ) {
     useFamily("frames");
+    this.proxy = realmHost()?.createWindowProxy == null ? null : proxy;
     this.element = element;
     this.sandbox = sandbox;
     this.open = (verdict) => {
@@ -565,10 +585,8 @@ export class FrameContext {
       realms.setWindowProxyTarget == null
     )
       return window;
-    if (this.proxy == null) {
-      this.proxy = realms.createWindowProxy(global);
-      windowLocation.hold(this.proxy, () => this.frame.view().location);
-    } else realms.setWindowProxyTarget(this.proxy, global);
+    if (this.proxy == null) this.proxy = realms.createWindowProxy(global);
+    else realms.setWindowProxyTarget(this.proxy, global);
     setWindowProxy(global, this.proxy);
     Object.defineProperty(global, "globalThis", {
       value: this.proxy,
@@ -604,8 +622,7 @@ export class FrameContext {
     setFrameWindow(owner, this.window);
     if (this.window.global !== this.window)
       documentRealms.set(owner, this.window.global);
-    if (this.auxiliary == null)
-      this.coverWith(isOpaque(sandboxOf(owner)) ? this.cover() : null);
+    this.coverWith(isOpaque(sandboxOf(owner)) ? this.cover() : null);
   }
 
   private advance(owner: SNDocument, state: DocumentReadyState): void {
@@ -758,11 +775,14 @@ export class FrameContext {
   }
 
   coverWith(facade: object | null): void {
-    if (this.proxy == null || this.window == null) return;
-    realmHost()?.setWindowProxyTarget?.(
-      this.proxy,
-      facade == null ? this.window.global : standIn(facade),
-    );
+    const { proxy, window } = this;
+    if (proxy == null || window == null) return;
+    if (facade != null) {
+      coveredWindow(facade, proxy);
+      return;
+    }
+    realmHost()?.setWindowProxyTarget?.(proxy, window.global);
+    windowLocation.hold(proxy, () => this.frame.view().location);
   }
 
   get view(): object | null {
@@ -772,10 +792,14 @@ export class FrameContext {
   }
 
   get isOpaque(): boolean {
-    return this.auxiliary == null && isOpaque(sandboxOf(this.document));
+    return isOpaque(sandboxOf(this.document));
   }
 
-  start(sandbox = this.sandbox(), refusal: Verdict | null = null): void {
+  start(
+    sandbox = this.sandbox(),
+    refusal: Verdict | null = null,
+    target: Target | null = null,
+  ): void {
     const owner = ownerOf(this.element);
     if (owner !== document && Reflect.get(owner, "readyState") !== "complete")
       delayLoad(
@@ -785,6 +809,15 @@ export class FrameContext {
         }),
       );
     this.document = this.blank(sandbox);
+    if (target != null) {
+      const { element } = this;
+      this.srcdoc = element.getAttribute("srcdoc");
+      this.src = addressOf(element)?.href ?? "about:blank";
+      this.requesting({ sandbox, refusal }, () => {
+        this.frame.navigate(target.url, target.initiator);
+      });
+      return;
+    }
     if (this.sync(false, { sandbox, refusal })) return;
     this.load();
     this.isComplete = true;

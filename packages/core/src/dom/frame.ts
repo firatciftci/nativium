@@ -1,6 +1,6 @@
 import type { SNDocument, SNElement, SNNode } from "#renderer";
 import type { Frame as FrameSpec } from "#web/frame.native";
-import type { Verdict } from "#web/load";
+import type { Source as Initiator, IsolatedPage, Verdict } from "#web/load";
 import { nativeHost } from "#connection";
 import { mountView } from "#native/view";
 import {
@@ -34,18 +34,19 @@ import {
 import { blobBytes } from "#web/form-data";
 import FrameView from "#web/frame.native";
 import { IntersectionObserver } from "#web/intersection";
-import { admit, appOrigin, placeOf } from "#web/load";
+import { admit, appOrigin, framedSchemes, isolated, placeOf } from "#web/load";
 import { open as openMessage } from "#web/messaging";
 import { markupOf } from "#web/page";
-import type { Unshown } from "./frame-context.ts";
+import type { Target, Unshown } from "./frame-context.ts";
 import type { Sandbox } from "./sandbox.ts";
 import type { DOMTokenList } from "./token-list.ts";
-import { elementPolicies, parentOf, sourceOf } from "./csp.ts";
-import { addressOf, FrameContext } from "./frame-context.ts";
+import { metaPolicies, parentOf, sourceOf } from "./csp.ts";
+import { addressOf, coveredWindow, FrameContext } from "./frame-context.ts";
 import { shell } from "./frame-shell.ts";
 import { decode, encode } from "./frame-wire.ts";
 import { treeHooks } from "./lists.ts";
-import { canOpenOutside, openOutside } from "./popup.ts";
+import { canReach, navigatingSource } from "./navigation.ts";
+import { canOpenOutside, openFromView, openOutside } from "./popup.ts";
 import { incumbentWindow } from "./realms.ts";
 import { canLeaveApp, isOpaque, sandboxOf, sandboxWithin } from "./sandbox.ts";
 import { selectionHooks } from "./selection.ts";
@@ -67,7 +68,8 @@ const POST_PREFIX = "Failed to execute 'postMessage' on 'Window': ";
 type Source = ["src" | "srcdoc", string];
 
 type Shell =
-  | { type: "ready" | "load" | "focus"; key: string }
+  | { type: "ready" | "focus"; key: string }
+  | { type: "load"; key: string; turn: number }
   | { type: "message"; key: string; data: string; origin: string };
 
 const frames = new WeakMap<SNElement, Frame>();
@@ -172,9 +174,15 @@ class Frame {
   private queue: Array<string> = [];
   private key = "";
   private isReady = false;
+  private isLoading = false;
+  private turn = 0;
   private isNear = false;
   private isUnchecked = false;
   private local: FrameContext | null = null;
+  private proxy: object | null = null;
+  private policies: Array<string> = [];
+  private address = new URL("about:blank");
+  private initiator: Initiator | null = null;
   private source: Source | null = null;
   private refusal: Verdict | null = null;
   private sandbox: Sandbox = null;
@@ -193,13 +201,13 @@ class Frame {
     const navigate = this.navigate.bind(this);
     const location = {
       replace: (url: string) => {
-        navigate(url, true);
+        navigate(url, true, "execute 'replace' on 'Location'");
       },
       get href(): string {
         throw securityError("read", "href");
       },
       set href(url: string) {
-        navigate(url, false);
+        navigate(url, false, "set a named property 'href' on 'Location'");
       },
     };
     const methods = {
@@ -252,7 +260,11 @@ class Frame {
       },
       set: (_, key, value) => {
         if (key !== "location") throw securityError("set", String(key));
-        navigate(String(value), false);
+        navigate(
+          String(value),
+          false,
+          "set a named property 'href' on 'Location'",
+        );
         return true;
       },
     });
@@ -277,11 +289,46 @@ class Frame {
     );
   }
 
-  private navigate(address: string, isReplacing: boolean): void {
-    const { href } = new URL(address, document.URL);
-    if (this.local == null)
-      this.run(`__nativium.navigate(${JSON.stringify(href)})`);
-    else this.local.frame.assign(href, isReplacing ? "replace" : "auto");
+  private navigate(
+    address: string,
+    isReplacing: boolean,
+    action: string,
+  ): void {
+    const url = new URL(address, document.URL);
+    const owner = ownerOf(this.element);
+    const initiator = navigatingSource(
+      url,
+      action,
+      (source) => canReach(owner, source),
+      true,
+    );
+    if (this.local != null) {
+      this.local.frame.assign(url.href, isReplacing ? "replace" : "auto");
+      return;
+    }
+    if (this.view == null) return;
+    const sandbox = this.liveSandbox;
+    if (placeOf(url, sandbox) === "engine") {
+      this.sandbox = sandbox;
+      this.source = ["src", url.href];
+      this.openLocal({ url, initiator });
+      return;
+    }
+    const verdict = admit({
+      kind: "frame",
+      url,
+      initiator,
+      parent: parentOf(owner),
+      sandbox,
+      markup: "",
+      body: null,
+    });
+    if (verdict?.kind === "isolated" || verdict?.kind === "outside")
+      this.leave(verdict);
+    else if (verdict?.kind === "refused" && verdict.isShown) {
+      this.refusal = verdict;
+      this.openLocal({ url, initiator });
+    }
   }
 
   private run(script: string): void {
@@ -326,7 +373,9 @@ class Frame {
 
   private get isLocal(): boolean {
     if (this.refusal != null) return true;
-    if (this.source != null || isOpaque(this.sandbox)) return false;
+    if (isOpaque(this.sandbox)) return false;
+    if (this.source != null)
+      return placeOf(new URL(this.source[1]), this.sandbox) === "engine";
     const url = this.element.hasAttribute("srcdoc")
       ? null
       : addressOf(this.element);
@@ -365,33 +414,72 @@ class Frame {
     return true;
   }
 
-  private aim(remote: string | null): void {
+  private aim(remote: URL | null, initiator: Initiator | null = null): void {
     const { element } = this;
-    this.source = remote == null ? null : ["src", remote];
-    if (
-      !isOpaque(this.sandbox) ||
-      (remote == null && element.hasAttribute("srcdoc"))
-    )
-      return;
-    const url = remote ?? element.src;
-    const content = url.startsWith("blob:") ? blobMarkup(url) : null;
+    const isInline = remote == null && element.hasAttribute("srcdoc");
+    this.initiator = initiator;
+    this.address = isInline
+      ? new URL("about:srcdoc")
+      : (remote ?? addressOf(element) ?? new URL("about:blank"));
+    this.source = remote == null ? null : ["src", remote.href];
+    if (isInline || !isOpaque(this.sandbox)) return;
+    const { href } = this.address;
+    const content = href.startsWith("blob:") ? blobMarkup(href) : null;
     if (content != null) this.source = ["srcdoc", content];
   }
 
-  private leave({ kind, url: { href }, sandbox }: Unshown): void {
+  private leave(verdict: Unshown): void {
+    const { kind, url, sandbox } = verdict;
     if (kind === "outside") {
-      openOutside(href, sandbox);
+      openOutside(url.href, sandbox);
       return;
     }
     this.refusal = null;
     this.isUnchecked = false;
     this.sandbox = sandbox;
-    this.aim(
-      href === "about:srcdoc" && this.element.hasAttribute("srcdoc")
-        ? null
-        : href,
-    );
-    this.sync();
+    const isOwn =
+      url.href === "about:srcdoc" && this.element.hasAttribute("srcdoc");
+    this.aim(isOwn ? null : url, verdict.initiator);
+    this.show(true);
+  }
+
+  private start(): IsolatedPage {
+    const { address: url, element, sandbox } = this;
+    const owner = ownerOf(element);
+    const initiator = this.initiator ?? sourceOf(owner);
+    return isolated({ url, initiator, parent: parentOf(owner), sandbox });
+  }
+
+  private show(isNavigating: boolean): void {
+    if (this.local != null) {
+      this.closeLocal();
+      this.proxy = coveredWindow(this.window, this.proxy);
+    }
+    if (!FrameView.supported) {
+      this.destroy();
+      return;
+    }
+    if (this.isWaiting) {
+      this.observe();
+      return;
+    }
+    if (isNavigating || this.view == null) {
+      this.warnOfMissingPage();
+      const { policies, sandbox } = this.start();
+      this.sandbox = sandbox;
+      if (
+        this.view != null &&
+        !this.isLoading &&
+        JSON.stringify(policies) === JSON.stringify(this.policies)
+      )
+        this.forward(sandbox, true);
+      else {
+        this.destroy();
+        this.create(policies);
+      }
+      this.isLoading = true;
+    }
+    this.forward(this.isLoading ? this.sandbox : this.liveSandbox, false);
   }
 
   private forward(sandbox: Sandbox, isNavigating: boolean): void {
@@ -401,6 +489,7 @@ class Frame {
     for (const name of FORWARDED) {
       const value = next.get(name);
       if (value === this.sent.get(name)) continue;
+      if (name === "src" || name === "srcdoc") this.turn += 1;
       this.run(
         `__nativium.set(${JSON.stringify(name)}, ${JSON.stringify(value ?? null)})`,
       );
@@ -408,21 +497,21 @@ class Frame {
     this.sent = next;
   }
 
-  private create(): void {
+  private create(policies: Array<string>): void {
     const attributes = attributesOf(this.element, this.source, this.sandbox);
     this.sent = new Map(attributes);
     this.key = crypto.randomUUID();
     this.isReady = false;
+    this.turn = 0;
     this.queue = [];
-    const policies = elementPolicies(this.element)
-      .policies.filter(({ disposition }) => disposition === "enforce")
-      .map(({ text }) => text);
+    this.policies = policies;
     const page = [
       document.URL,
       shell(attributes, this.key, appOrigin(), policies),
     ];
     this.view = mountView(FrameView, this.element, {
       page,
+      schemes: framedSchemes(),
       onopen: ({ url }) => {
         const isTapped = /^https?:/iu.test(url);
         const canLeave = (isUser: boolean): boolean =>
@@ -431,7 +520,15 @@ class Frame {
           console.warn(
             `'${url}' wasn't opened, because Nativium can't tell yet whether a link in an isolated frame was tapped, and the frame's sandbox allows it only after a tap. Add 'allow-top-navigation-to-custom-protocols' to the frame to open it.`,
           );
-        else if (canOpenOutside(url, this.sandbox, isTapped)) open(url);
+        else if (canOpenOutside(url, this.sandbox, isTapped))
+          openFromView(new URL(url), this.contentWindow, {
+            url: this.source?.[1] ?? this.element.src,
+            origin: "null",
+            referrer: "",
+            policies: null,
+            self: "",
+            sandbox: this.sandbox,
+          });
       },
       onnavigate: ({ url }) => {
         location.assign(url);
@@ -447,6 +544,11 @@ class Frame {
     if (shellEvent.key !== this.key) return;
     switch (shellEvent.type) {
       case "ready": {
+        if (this.isReady) {
+          this.destroy();
+          this.show(true);
+          break;
+        }
         this.isReady = true;
         const queued = this.queue;
         this.queue = [];
@@ -454,6 +556,10 @@ class Frame {
         break;
       }
       case "load": {
+        if (shellEvent.turn === this.turn) {
+          this.isLoading = false;
+          this.forward(this.liveSandbox, false);
+        }
         const event = new Event("load");
         trust(event);
         dispatch(this.element, event);
@@ -467,7 +573,7 @@ class Frame {
         const event = new MessageEvent("message", {
           data: decode(shellEvent.data),
           origin: shellEvent.origin,
-          source: this.window,
+          source: this.contentWindow,
         });
         trust(event);
         dispatch(windowTarget, event);
@@ -495,13 +601,14 @@ class Frame {
   private restart(): void {
     this.closeLocal();
     this.destroy();
+    this.proxy = null;
     this.requested = undefined;
     this.refusal = null;
     this.hasNavigated = false;
     this.hasMoved = false;
   }
 
-  private openLocal(): void {
+  private openLocal(target: Target | null = null): void {
     this.destroy();
     this.local = new FrameContext(
       this.element,
@@ -510,8 +617,11 @@ class Frame {
         this.leave(verdict);
       },
       () => this.window,
+      null,
+      this.proxy,
     );
-    this.local.start(this.sandbox, this.refusal);
+    this.proxy = this.local.view;
+    this.local.start(this.sandbox, this.refusal, target);
   }
 
   private closeLocal(): void {
@@ -527,8 +637,15 @@ class Frame {
     return text === "" ? null : (JSON.parse(text) as unknown);
   }
 
+  restrict(policy: string): void {
+    if (this.view != null) this.policies.push(policy);
+    this.run(`__nativium.restrict(${JSON.stringify(policy)})`);
+  }
+
   get contentWindow(): object {
-    return this.local?.view ?? this.window;
+    if (this.local != null) return this.local.view ?? this.window;
+    this.proxy ??= coveredWindow(this.window, null);
+    return this.proxy;
   }
 
   get contentDocument(): SNDocument | null {
@@ -573,23 +690,7 @@ class Frame {
         });
       return;
     }
-    this.closeLocal();
-    if (!FrameView.supported) {
-      this.destroy();
-      return;
-    }
-    if (this.view == null) {
-      if (this.isWaiting) {
-        this.observe();
-        return;
-      }
-      this.warnOfMissingPage();
-      this.create();
-    } else if (isNavigating) {
-      this.warnOfMissingPage();
-      this.forward(this.sandbox, true);
-    }
-    this.forward(this.liveSandbox, false);
+    this.show(isNavigating);
   }
 
   destroy(): void {
@@ -759,6 +860,10 @@ export function installFrames(): void {
   if (installed.isDone) return;
   installed.isDone = true;
   selectionHooks.documents = () => documentTree();
+  metaPolicies.added = (owner, policies) => {
+    for (const element of childFrames(owner))
+      for (const { text } of policies) loadedFrame(element)?.restrict(text);
+  };
   const tokens = new WeakMap<SNElement, DOMTokenList>();
   interfaces.define({
     srcdoc: {
