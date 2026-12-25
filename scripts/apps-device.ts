@@ -1805,7 +1805,7 @@ const APPS: Record<string, App> = {
             ...dialogSteps,
             runsAfterAlert("focus() and setSelectionRange()", {
               ready:
-                'document.body.insertAdjacentHTML("afterbegin", `<input id="caret" value="caret">`), 1',
+                'document.body.insertAdjacentHTML("afterbegin", `<textarea id="caret">caret</textarea>`), 1',
               run: `${CARET}.focus(); ${CARET}.setSelectionRange(0, 0);`,
               code: `[document.activeElement.id, ${CARET}.selectionStart, ${CARET}.selectionEnd].join()`,
               expected: "caret,0,0",

@@ -10099,6 +10099,13 @@ function didLeavePseudoFocus(
   return true;
 }
 
+function focusHostField(element: SNElement): void {
+  const host = nativeHost();
+  const id = slots(element).nodeId;
+  const selected = host?.focus?.(id);
+  if (selected != null) host?.selected?.(id, ...selected);
+}
+
 function focusElement(
   next: SNElement | null,
   isFromHost: boolean,
@@ -10141,7 +10148,7 @@ function focusElement(
     next,
     FOCUS | (!focus.isPointer || isTextControl(next) ? FOCUS_VISIBLE : 0),
   );
-  if (!isFromHost && isTextControl(next)) host?.focus?.(slots(next).nodeId);
+  if (!isFromHost && isTextControl(next)) focusHostField(next);
   fire(next, "focus", { relatedTarget: previous });
   fire(next, "focusin", { bubbles: true, relatedTarget: previous });
   fire(next, "DOMFocusIn", { bubbles: true, relatedTarget: previous });

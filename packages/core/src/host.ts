@@ -108,7 +108,7 @@ export type Host = Backend & {
     strings: Array<string>,
     data: ArrayBuffer | null,
   ) => ArrayBuffer | null;
-  focus?: (id: number) => void;
+  focus?: (id: number) => [number, number, number] | null | undefined;
   blur?: (id: number) => void;
   scrollTo?: (id: number, x: number, y: number) => void;
   type?: (id: number, text: string, marked?: Array<string>) => void;

@@ -1584,10 +1584,10 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   method(host, "focus", 1, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     uint32_t id = target(rt, args[0]);
     SNFieldText *field = [engine->_delegate engineFocus:id];
-    if (field != nil)
-      callHost(rt, "selected", static_cast<double>(id), static_cast<double>(field.selection.location),
-               static_cast<double>(NSMaxRange(field.selection)), static_cast<double>(field.text.length));
-    return jsi::Value::undefined();
+    if (field == nil) return jsi::Value::undefined();
+    return jsi::Value(rt, jsi::Array::createWithElements(rt, static_cast<double>(field.selection.location),
+                                                         static_cast<double>(NSMaxRange(field.selection)),
+                                                         static_cast<double>(field.text.length)));
   });
   method(host, "blur", 1, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     [engine->_delegate engineBlur:target(rt, args[0])];

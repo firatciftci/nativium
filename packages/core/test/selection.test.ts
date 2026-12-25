@@ -1,6 +1,8 @@
 import { expect, it } from "vitest";
+import { nativeHost } from "#connection";
 import { internals, nodeIdOf } from "#headless-internals";
-import { document, hostInput } from "#renderer";
+import { document, hostInput, hostSelected } from "#renderer";
+import { installDialogHost } from "#web/dialogs";
 import { launch } from "@nativium/core/headless";
 import Validation from "./fixtures/Validation.ts";
 
@@ -90,5 +92,28 @@ it("keeps the native caret where the user typed in the middle of a field", async
     2,
     2,
   ]);
+  await app.destroy();
+});
+
+it("puts the caret where the host left it on focus() before the script goes on, also after a dialog in the same task", async () => {
+  const app = launch(Validation);
+  const name = app.find(
+    (element): element is HTMLInputElement =>
+      element.localName === "input" &&
+      element.getAttribute("class")?.split(" ").includes("name") === true,
+  );
+  app.type(name, "hello");
+  name.blur();
+  const host = nativeHost();
+  if (host == null) throw new Error("no host");
+  host.focus = () => [2, 2, 5];
+  host.selected = hostSelected;
+  installDialogHost(host);
+  host.dialogPause?.();
+  name.focus();
+  expect([name.selectionStart, name.selectionEnd]).toEqual([2, 2]);
+  name.setSelectionRange(1, 3);
+  while (host.dialogResume?.() === true);
+  expect([name.selectionStart, name.selectionEnd]).toEqual([1, 3]);
   await app.destroy();
 });
