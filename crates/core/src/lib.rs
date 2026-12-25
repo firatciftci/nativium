@@ -3156,6 +3156,7 @@ impl Core {
             self.restyle(pass == 0 && self.styler.dependencies().containers);
             self.sync_transition();
             self.sync_hoist();
+            self.layout.settle_top_layer(&self.tree, &self.styles);
             if self.layout.needs_layout() {
                 self.paint_changed = true;
                 if anchoring.is_none() {
@@ -5213,6 +5214,9 @@ impl Core {
             && self.tree.element(id).is_some_and(capability::is_capability)
         {
             return capability::serialize_width(self.style(id)?, name == "min-width");
+        }
+        if name == "overlay" && self.layout.is_withheld(id) {
+            return Some("none".to_owned());
         }
         if computed::is_shorthand(name) {
             let style = self.style(id)?.clone();

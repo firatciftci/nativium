@@ -12,6 +12,7 @@ import {
   isComposedInclusiveAncestor,
   isConnectedNode,
   isFlatInclusiveAncestor,
+  isShadowIncluding,
   setDialogHooks,
   setTopLayer,
   slots,
@@ -40,12 +41,14 @@ type PopoverState = "auto" | "manual" | "hint";
 
 const layer = new ElementSet();
 const modals = new WeakSet<SNElement>();
-const popovers = new WeakSet<SNElement>();
+const popovers = new WeakMap<SNElement, PopoverState>();
 const fullscreens = new WeakSet<SNElement>();
 const watchers = new ElementSet();
 const elementWatchers = new WeakMap<SNElement, Watcher>();
 const requestResults = new WeakMap<SNElement, string | null>();
 const previous = new WeakMap<SNElement, SNElement | null>();
+const shown = new ElementSet();
+const arriving = new ElementSet();
 const returnValues = new WeakMap<SNElement, string>();
 const invokers = new WeakMap<SNElement, SNElement | null>();
 const POPOVER_COMMANDS = new Set([
@@ -75,7 +78,10 @@ function trusted(event: Event): Event {
 }
 
 function popoverOf(element: SNElement): PopoverState | null {
-  const value = slots(element).attributes.get("popover");
+  return popoverState(slots(element).attributes.get("popover"));
+}
+
+function popoverState(value: string | null | undefined): PopoverState | null {
   if (value == null) return null;
   const lower = value.toLowerCase();
   if (lower === "") return "auto";
@@ -184,6 +190,12 @@ function addWatcher(element: SNElement): void {
   );
 }
 
+function watchOpenDialog(dialog: SNElement): void {
+  if (!isDialog(dialog) || !slots(dialog).attributes.has("open")) return;
+  if (!isConnectedNode(dialog)) arriving.add(dialog);
+  else if (closedBy(dialog) !== "none") addWatcher(dialog);
+}
+
 function removeWatcher(element: SNElement): void {
   watchers.delete(element);
   const watcher = elementWatchers.get(element);
@@ -200,9 +212,19 @@ function rankOf(element: SNElement | null): number {
   return element == null ? -1 : [...layer].indexOf(element);
 }
 
+function rememberFocus(element: SNElement): void {
+  previous.set(element, activeElement());
+  shown.add(element);
+}
+
+function forgetFocus(element: SNElement): void {
+  previous.delete(element);
+  shown.delete(element);
+}
+
 function restoreFocus(element: SNElement): void {
   const target = previous.get(element) ?? null;
-  previous.delete(element);
+  forgetFocus(element);
   if (target != null && isConnectedNode(target)) focusTo(target);
 }
 
@@ -250,8 +272,7 @@ function show(dialog: SNElement): void {
     return;
   queueToggle(dialog, "closed", "open");
   dialog.setAttribute("open", "");
-  previous.set(dialog, activeElement());
-  if (closedBy(dialog) !== "none") addWatcher(dialog);
+  rememberFocus(dialog);
   hideAutoPopoversUntil(null);
   dialogFocusingSteps(dialog);
 }
@@ -287,7 +308,7 @@ function showModal(dialog: SNElement): void {
   dialog.setAttribute("open", "");
   modals.add(dialog);
   addToLayer(dialog);
-  previous.set(dialog, activeElement());
+  rememberFocus(dialog);
   addWatcher(dialog);
   hideAutoPopoversUntil(null);
   publish();
@@ -302,7 +323,6 @@ function close(dialog: SNElement, result: string | null): void {
   dialog.removeAttribute("open");
   const wasModal = modals.delete(dialog);
   if (wasModal) layer.delete(dialog);
-  removeWatcher(dialog);
   if (result != null) returnValues.set(dialog, result);
   if (wasModal) publish();
   restoreFocus(dialog);
@@ -357,6 +377,10 @@ function canChangePopover(
   return true;
 }
 
+function isAutoShowing(element: SNElement): boolean {
+  return popovers.has(element) && popovers.get(element) !== "manual";
+}
+
 function popoverAncestor(
   element: SNElement,
   invoker: SNElement | null,
@@ -368,7 +392,7 @@ function popoverAncestor(
       current != null;
       current = flatParentElement(current)
     )
-      if (popovers.has(current) && popoverOf(current) !== "manual") {
+      if (isAutoShowing(current)) {
         candidates.push(current);
         break;
       }
@@ -380,9 +404,7 @@ function popoverAncestor(
 }
 
 function autoPopovers(): Array<SNElement> {
-  return [...layer].filter(
-    (element) => popovers.has(element) && popoverOf(element) !== "manual",
-  );
+  return [...layer].filter((element) => isAutoShowing(element));
 }
 
 function hideAutoPopoversUntil(endpoint: SNElement | null): void {
@@ -410,10 +432,10 @@ function showPopover(
     hideAutoPopoversUntil(popoverAncestor(element, invoker));
   if (popovers.has(element) || popoverOf(element) !== state) return;
   invokers.set(element, invoker);
-  popovers.add(element);
+  popovers.set(element, state);
   addToLayer(element);
   if (state !== "manual") addWatcher(element);
-  previous.set(element, activeElement());
+  rememberFocus(element);
   publish();
   const target = slots(element).attributes.has("autofocus")
     ? element
@@ -428,7 +450,7 @@ function hidePopover(
   isEventFired: boolean,
 ): void {
   if (!popovers.has(element)) return;
-  if (popoverOf(element) !== "manual") hideAutoPopoversUntil(element);
+  if (isAutoShowing(element)) hideAutoPopoversUntil(element);
   if (isEventFired) didAllowToggle(element, "open", "closed");
   if (!popovers.has(element)) return;
   popovers.delete(element);
@@ -440,7 +462,7 @@ function hidePopover(
   const focused = activeElement();
   if (isFocusRestored && isComposedInclusiveAncestor(element, focused))
     restoreFocus(element);
-  else previous.delete(element);
+  else forgetFocus(element);
 }
 
 function optionOf(options: unknown, name: string): unknown {
@@ -613,7 +635,7 @@ function topmostPopoverFor(target: SNElement | null): SNElement | null {
     current != null;
     current = flatParentElement(current)
   )
-    if (popovers.has(current) && popoverOf(current) !== "manual") {
+    if (isAutoShowing(current)) {
       found = current;
       break;
     }
@@ -630,12 +652,7 @@ function invokedPopoverFor(target: SNElement | null): SNElement | null {
     current = flatParentElement(current)
   ) {
     const popover = invokedPopover(current);
-    if (
-      popover != null &&
-      popovers.has(popover) &&
-      popoverOf(popover) !== "manual"
-    )
-      return popover;
+    if (popover != null && isAutoShowing(popover)) return popover;
   }
   return null;
 }
@@ -664,17 +681,25 @@ function lightDismissDialogs(dialog: SNElement | null): void {
     requestClose(top, null);
 }
 
-function pruneDisconnected(): void {
+function prune(isGone: (element: SNElement) => boolean): void {
+  if (layer.size + watchers.size + shown.size === 0) return;
   let isChanged = false;
-  for (const element of [...layer, ...watchers]) {
-    if (isConnectedNode(element)) continue;
+  const open = new Set([...layer, ...watchers, ...shown]);
+  for (const element of open) {
+    if (!isGone(element)) continue;
     if (fullscreens.has(element)) fullscreenHooks.removed(element);
     if (popovers.has(element)) hidePopover(element, false, false);
     if (modals.delete(element)) isChanged = true;
     layer.delete(element);
     removeWatcher(element);
+    forgetFocus(element);
+    watchOpenDialog(element);
   }
   if (isChanged) publish();
+}
+
+function pruneDisconnected(): void {
+  prune((element) => !isConnectedNode(element));
 }
 
 const hooks: DialogHooks = {
@@ -705,7 +730,33 @@ const hooks: DialogHooks = {
     if (dialog == null) return;
     close(dialog, slots(submitter)?.attributes.get("value") ?? null);
   },
-  removed: pruneDisconnected,
+  inserted: () => {
+    if (arriving.size === 0) return;
+    for (const dialog of arriving) {
+      if (!isConnectedNode(dialog)) continue;
+      arriving.delete(dialog);
+      watchOpenDialog(dialog);
+    }
+  },
+  removed: (node) => {
+    prune((element) => isShadowIncluding(node, element));
+  },
+  attributeChanged: (element, name, old, value) => {
+    if (
+      name === "popover" &&
+      popovers.has(element) &&
+      popoverState(old) !== popoverState(value)
+    )
+      hidePopover(element, true, true);
+    if (
+      name !== "open" ||
+      !isDialog(element) ||
+      (old == null) === (value == null)
+    )
+      return;
+    if (value == null) removeWatcher(element);
+    else watchOpenDialog(element);
+  },
   retarget: (target) => {
     if (!isBlocked(target)) return target;
     return blocker() ?? target;

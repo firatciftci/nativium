@@ -2997,6 +2997,47 @@ fn ch_is_measured_once_per_font_and_again_after_fonts_change() {
 }
 
 #[test]
+fn the_top_layer_and_its_anchors_outlive_a_font_change() {
+    let mut b = Builder::new();
+    let parent = b.element(
+        BODY,
+        "div",
+        &[("style", "position: absolute; left: 100px; top: 50px")],
+    );
+    let anchor = b.element(parent, "div", &[("style", "width: 30px; height: 10px")]);
+    let open = b.element(
+        parent,
+        "div",
+        &[(
+            "style",
+            "position: absolute; left: 20px; top: 10px; width: 5px; height: 5px",
+        )],
+    );
+    let anchored = b.element(
+        parent,
+        "div",
+        &[(
+            "style",
+            "position: absolute; position-anchor: auto; left: anchor(right); top: anchor(bottom); width: 5px; height: 5px",
+        )],
+    );
+    let layer = b.string(&format!("{open} {anchored}:{anchor}"));
+    b.words.extend([op::SET_TOP_LAYER, layer]);
+    let mut core = b.core();
+    core.update();
+    let place = |core: &mut Core, id| {
+        let frame = core.absolute_frame(id).expect("frame");
+        (frame.x, frame.y)
+    };
+    assert_eq!(place(&mut core, open), (20.0, 10.0));
+    assert_eq!(place(&mut core, anchored), (130.0, 60.0));
+    core.invalidate_fonts();
+    core.update();
+    assert_eq!(place(&mut core, open), (20.0, 10.0));
+    assert_eq!(place(&mut core, anchored), (130.0, 60.0));
+}
+
+#[test]
 fn svg_filters_cover_foreign_objects_and_html_elements() {
     let mut b = Builder::new();
     let svg = b.element(

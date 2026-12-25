@@ -926,6 +926,7 @@ pub struct LayoutState {
     collapsed: HashSet<NodeId>,
     pub surfaces: HashSet<NodeId>,
     pub top_layer: Vec<NodeId>,
+    shown_layer: Vec<NodeId>,
     anchor_index: anchored::Index,
     oof_area: Option<(usize, Size<f32>)>,
     pub scrolled: HashMap<NodeId, (f32, f32)>,
@@ -1008,6 +1009,53 @@ fn is_button(tree: &Tree, id: NodeId) -> bool {
     tree.element(id)
         .and_then(|element| Pseudo::of_tag(&element.tag))
         .is_some_and(Pseudo::is_button)
+}
+
+struct Withheld {
+    menu: bool,
+    summary: Option<Option<NodeId>>,
+}
+
+impl Withheld {
+    fn of(tree: &Tree, parent: NodeId) -> Self {
+        let element = tree.element(parent);
+        Self {
+            menu: element.is_some_and(|element| {
+                element.is_menu_list() || crate::capability::is_capability(element)
+            }),
+            summary: element
+                .filter(|element| element.tag == "details" && element.attr("open").is_none())
+                .map(|_| {
+                    tree.element_children(parent).find(|&child| {
+                        tree.element(child)
+                            .is_some_and(|element| element.tag == "summary")
+                    })
+                }),
+        }
+    }
+
+    fn holds(&self, child: NodeId) -> bool {
+        !is_pseudo(child)
+            && (self.menu || self.summary.is_some_and(|summary| summary != Some(child)))
+    }
+}
+
+fn is_shown(tree: &Tree, styles: &NodeVec<Option<Rc<ComputedStyle>>>, id: NodeId) -> bool {
+    let style = |id: NodeId| styles.get(id).and_then(Option::as_deref);
+    if style(id).is_none_or(|style| style.display == Display::None) {
+        return false;
+    }
+    let mut node = id;
+    while let Some(parent) = tree.flat_parent(node) {
+        if style(parent).is_none_or(|style| style.display == Display::None || style.skipped)
+            || Withheld::of(tree, parent).holds(node)
+            || tree.is_out_of_context(node)
+        {
+            return false;
+        }
+        node = parent;
+    }
+    node == HTML
 }
 
 pub fn is_hoisted(tree: &Tree, id: NodeId) -> bool {
@@ -1175,6 +1223,8 @@ impl LayoutState {
         let first_line_boxes = std::mem::take(&mut self.first_line_boxes);
         let scroll = std::mem::take(&mut self.scroll);
         let scrolled = std::mem::take(&mut self.scrolled);
+        let top_layer = std::mem::take(&mut self.top_layer);
+        let implicit_anchors = std::mem::take(&mut self.implicit_anchors);
         *self = Self {
             stats: self.stats,
             fonts,
@@ -1185,6 +1235,8 @@ impl LayoutState {
             first_line_boxes,
             scroll,
             scrolled,
+            top_layer,
+            implicit_anchors,
             restructured: true,
             ..Self::default()
         };
@@ -1196,6 +1248,23 @@ impl LayoutState {
             .copied()
             .filter(|&index| index != VACANT)
             .map(|index| index as usize)
+    }
+
+    pub fn settle_top_layer(&mut self, tree: &Tree, styles: &NodeVec<Option<Rc<ComputedStyle>>>) {
+        let shown: Vec<NodeId> = self
+            .top_layer
+            .iter()
+            .copied()
+            .filter(|&open| is_shown(tree, styles, open))
+            .collect();
+        if shown != self.shown_layer {
+            self.shown_layer = shown;
+            self.invalidate(tree, HTML);
+        }
+    }
+
+    pub fn is_withheld(&self, id: NodeId) -> bool {
+        self.top_layer.contains(&id) && !self.shown_layer.contains(&id)
     }
 
     pub fn is_lifted(&self, tree: &Tree, id: NodeId) -> bool {
@@ -2588,26 +2657,12 @@ impl<'a> Layout<'a> {
 
     fn rendered(&self, id: NodeId) -> Vec<NodeId> {
         let outside = self.outside_marker(id);
-        let summary = self
-            .tree
-            .element(id)
-            .filter(|element| element.tag == "details" && element.attr("open").is_none())
-            .map(|_| {
-                self.tree.element_children(id).find(|&child| {
-                    self.tree
-                        .element(child)
-                        .is_some_and(|element| element.tag == "summary")
-                })
-            });
-        let menu = self.tree.element(id).is_some_and(|element| {
-            element.is_menu_list() || crate::capability::is_capability(element)
-        });
+        let withheld = Withheld::of(self.tree, id);
         let scroll = &self.state.scroll;
         let mut out = Vec::new();
         for child in self.tree.children(id) {
             if Some(child) == outside
-                || menu && !is_pseudo(child)
-                || summary.is_some_and(|summary| Some(child) != summary && !is_pseudo(child))
+                || withheld.holds(child)
                 || self.state.is_lifted(self.tree, child)
                 || self.tree.is_out_of_context(child)
                 || is_hoisted(self.tree, child)
@@ -2626,7 +2681,7 @@ impl<'a> Layout<'a> {
             out.extend(markers);
         }
         if id == HTML {
-            for &open in &self.state.top_layer {
+            for &open in &self.state.shown_layer {
                 out.extend(self.tree.pseudo(open, Pseudo::Backdrop));
                 out.push(open);
             }

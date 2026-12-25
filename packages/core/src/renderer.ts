@@ -465,7 +465,14 @@ export type DialogHooks = {
   pointerDown: (target: SNElement, point: Point) => void;
   pointerUp: (target: SNElement, point: Point) => void;
   submitDialog: (form: SNElement, submitter: SNElement | null) => void;
-  removed: () => void;
+  inserted: () => void;
+  removed: (node: SNChild) => void;
+  attributeChanged: (
+    element: SNElement,
+    name: string,
+    old: string | null,
+    value: string | null,
+  ) => void;
   retarget: (target: SNElement) => SNElement;
 };
 
@@ -663,6 +670,7 @@ function inserting<T>(run: () => T): T {
       if (insertion.depth === 0) {
         policyHooks.inserted();
         frameHooks.inserted();
+        dialogs.hooks?.inserted();
         scriptHooks.inserted();
       }
     }
@@ -7664,6 +7672,8 @@ export function writeAttribute(
     (previous == null) !== (text == null)
   )
     detailsToggled(element, text != null);
+  if (previous !== text)
+    dialogs.hooks?.attributeChanged(element, name, previous, text);
   const { hooks } = custom;
   if (hooks != null && (text != null || previous != null))
     reacting(() => {
@@ -8345,7 +8355,10 @@ function placeNode(
   restoreGone(parent);
   restoreGone(node);
   attach(parent, node, anchor);
-  if (previous != null) optionsRemoved(previous, node);
+  if (previous != null) {
+    optionsRemoved(previous, node);
+    if (!moving.isActive) dialogs.hooks?.removed(node);
+  }
   optionsInserted(node);
   rangesInserted(node, parent);
   bridge.emit(
@@ -8552,7 +8565,7 @@ function removeNodeNow(node: SNChild, isRecorded: boolean): void {
   styleChanged(node);
   if (hooks != null && wasConnected) customWalk(node, hooks.disconnected);
   frameHooks.removed(node);
-  dialogs.hooks?.removed();
+  dialogs.hooks?.removed(node);
 }
 
 const SHEET_ATTRIBUTES = new Set(["media", "title", "type", "rel", "href"]);

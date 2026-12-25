@@ -18,6 +18,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - A worker's keepalive fetch ends with its worker or its page, because Chromium cancels it in both cases.
 - Beacons and keepalive fetches share one quota of 64 KiB of bodies in flight. A fetch over it fails with "Failed to fetch", and `sendBeacon()` returns `false`.
 - A `no-cors` request that a redirect takes to another origin sends `Origin: null` from there on, as Chromium does, also while the page is open.
+### 2026-12-25: The top layer follows the document
+
+- An element in the top layer is laid out, painted, and hit only while it and every element around it have boxes. An ancestor with `display: none`, skipped contents (`content-visibility`), a closed `<details>`, or a host without a slot takes it off the screen with its `::backdrop`. It stays in the top layer, so it comes back with its ancestor, and a modal dialog that isn't drawn still blocks the page, as in Chromium.
+- `showModal()` and then `removeAttribute("open")` leaves the dialog modal but not drawn, so the page stays blocked. `close()` does nothing then, because the dialog isn't open. Chromium does the same.
+- Removing an element, or moving it with `append()` and the like, takes every dialog and popover in it out of the top layer without events. `moveBefore()` keeps them there.
+- Removing or changing a popover's `popover` attribute hides it, with its events. A dialog's close watcher follows its `open` attribute, also when a script writes the attribute or inserts the dialog.
+- `packages/core/test/top-layer-chromium.test.ts` compares each of these changes with Chromium for modal and plain dialogs and for popovers, and the paint suite draws them on devices.
 
 ### 2026-12-22: One rule decides which redirects a worker's scripts follow
 

@@ -414,6 +414,8 @@ export const PAINT_FIXTURES = [
   "Preserve3d",
   "ContainmentPaint",
   "TopLayer",
+  "TopLayerChanges",
+  "TopLayerClosed",
   "ScrollMarkers",
   "CollapsedColumns",
   "ClipProxies",

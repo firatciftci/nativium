@@ -1,0 +1,23 @@
+<div class="page">a</div> <dialog>b</dialog>
+<div class="page">c</div>
+
+<style>
+  .page {
+    width: 300px;
+    height: 200px;
+    background: plum;
+  }
+
+  dialog {
+    margin: 0;
+    top: 40px;
+    left: 40px;
+    width: 120px;
+    height: 80px;
+    padding: 0;
+  }
+
+  dialog::backdrop {
+    background: rgb(0 0 0 / 0.2);
+  }
+</style>

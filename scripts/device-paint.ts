@@ -226,6 +226,9 @@ details.marks[open] { anchor-name: --opened; }
 .g > .fl { position: absolute; top: 256px; left: 356px; width: 32px; height: 40px; padding: 0; border: 0; background: none; font: 10px/14px sans-serif; color: transparent; }
 .fl p { margin: 0; }
 .fl p::first-line { font-size: 14px; background: rgb(40 40 40); }
+.g > .top { position: absolute; top: 408px; left: 123px; width: 24px; height: 40px; padding: 0; border: 0; }
+.top [popover], .top dialog { position: absolute; inset: auto; width: 24px; height: 8px; margin: 0; padding: 0; border: 0; background: rgb(30 60 200); }
+.top dialog::backdrop { background: rgb(40 40 40 / 0.5); }
 .g > .bio { position: absolute; top: 34px; left: 360px; width: 24px; height: 40px; padding: 0; border: 0; background: none; image-rendering: pixelated; image-orientation: none; }
 .bio i { display: block; width: 8px; height: 0; border: 4px solid; border-image: url("${TURNED}") 4 fill / 4px stretch; }
 .bio u { display: block; margin-top: 2px; width: 16px; height: 8px; background: rgb(30 60 200); mask: url("${TURNED}") 0 0 / 100% 100% no-repeat luminance; }
@@ -300,6 +303,7 @@ details.marks[open] { anchor-name: --opened; }
 <div class="probe bio"><i></i><u></u></div>
 <div class="probe rb">X<ruby>X<rt>XXXXXX</rt></ruby>X<br><ruby class="under">XX<rt>XXXXXXXX</rt></ruby></div>
 <div class="probe il">XX X X</div>
+<div class="probe top">${"<div><i popover=manual></i></div>".repeat(4)}<dialog></dialog></div>
 <div class="probe cs"><b class="squircle"></b><b class="bevel"></b><b class="scoop"></b><b class="clip"><i></i></b></div>
 </div>
 <div id="sn-pan" style="position: fixed; right: 0; top: 40%; width: 12px; height: 120px; overflow: auto; opacity: 0; touch-action: pan-down"><div style="height: 600px"></div></div>
@@ -346,14 +350,28 @@ const SETUP = `(() => {
   document.body.style.margin = "0";
   const host = document.createElement("div");
   host.id = "sn-paint";
-  host.setAttribute("style", "position: absolute; left: 0; top: max(24px, env(safe-area-inset-top)); right: 0; min-height: 800px; background: white; z-index: 2147483647");
+  host.setAttribute("style", "position: absolute; left: 0; top: max(24px, env(safe-area-inset-top)); right: 0; min-height: 800px; background: white; z-index: 2147483000");
   host.innerHTML = '<div id="sn-marker" style="width: 12px; height: 12px; background: rgb(255 0 255)"></div>' + ${JSON.stringify(PROBES)};
   document.body.append(host);
   const find = (id) => document.getElementById(id).style;
+  const layer = document.querySelector("#sn-paint .top");
+  const { left, top } = layer.getBoundingClientRect();
+  const opened = [...layer.querySelectorAll("[popover], dialog")];
+  for (const [index, element] of opened.entries()) {
+    element.style.left = left + scrollX + "px";
+    element.style.top = top + scrollY + index * 8 + "px";
+    if (element.matches("dialog")) element.showModal();
+    else element.showPopover();
+  }
   requestAnimationFrame(() => requestAnimationFrame(() => {
     find("sn-color").backgroundColor = "rgb(30 200 60)";
     find("sn-revert").backgroundColor = "rgb(30 200 60)";
     setTimeout(() => {
+      const [, styled, inside, moved, modal] = opened;
+      styled.style.display = "none";
+      inside.parentElement.hidden = true;
+      modal.removeAttribute("open");
+      layer.append(moved, modal);
       find("sn-border").borderWidth = "5px";
       find("sn-border").borderBottomColor = "rgb(30 200 60)";
       find("sn-shadow").boxShadow = "inset 0 0 0 3px rgb(40 40 40)";
