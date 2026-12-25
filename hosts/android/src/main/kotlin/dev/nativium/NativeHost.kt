@@ -25,6 +25,8 @@ import java.lang.ref.ReferenceQueue
 import java.nio.ByteBuffer
 import org.json.JSONObject
 
+internal typealias FieldAnswer = (String?, Int, Int) -> Unit
+
 internal class NativeHost(private val page: NativiumView, baseURL: String, url: String) : NativeSink, NetworkSink {
   private val view: NativiumView
     get() {
@@ -295,10 +297,52 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
 
   fun attribute(id: Int, name: String): String? = if (handle == 0L) null else nativeAttribute(handle, id, name)
 
-  fun input(id: Int, value: String, start: Int, end: Int): String? =
-    if (handle == 0L) null else nativeInput(handle, id, value, start, end)
+  private val inputs = ArrayDeque<() -> Unit>()
+  private val answers = HashMap<Int, FieldAnswer>()
+  private var asked = 0
+  private var isTakingInputs = false
+  var lateness = 0L
+  var takesStaleAnswers = false
 
-  fun key(id: Int, key: String): Boolean = handle != 0L && nativeKey(handle, id, key)
+  private fun queue(answer: FieldAnswer, input: (Int) -> Unit) {
+    val token = ++asked
+    answers[token] = answer
+    inputs += { if (handle != 0L) input(token) }
+    if (lateness > 0) handler.postDelayed({ takeInputs(1) }, lateness) else takeInputs()
+  }
+
+  private fun takeInputs(limit: Int = Int.MAX_VALUE) {
+    if (isTakingInputs) return
+    isTakingInputs = true
+    try {
+      var left = limit
+      while (inputs.isNotEmpty() && left-- > 0) inputs.removeFirst()()
+    } finally {
+      isTakingInputs = false
+    }
+  }
+
+  fun edit(id: Int, base: TextField.Shown, next: TextField.Shown, isFocused: Boolean, answer: FieldAnswer) = queue(answer) { token ->
+    nativeEdit(
+      handle, token, id, base.text, base.start, base.end, base.markedStart, base.markedEnd,
+      next.text, next.start, next.end, next.markedStart, next.markedEnd, isFocused,
+    )
+  }
+
+  fun selected(id: Int, anchor: Int, focus: Int, length: Int, answer: FieldAnswer) =
+    queue(answer) { token -> nativeSelected(handle, token, id, anchor, focus, length) }
+
+  fun returned(id: Int, answer: FieldAnswer) = queue(answer) { token -> nativeReturned(handle, token, id) }
+
+  fun fieldAnswered(token: Int, text: String?, start: Int, end: Int) {
+    Halves.requireUi()
+    answers.remove(token)?.invoke(text, start, end)
+  }
+
+  fun key(id: Int, key: String): Boolean {
+    takeInputs()
+    return handle != 0L && nativeKey(handle, id, key)
+  }
 
   fun focused(id: Int) { if (handle != 0L) nativeFocused(handle, id) }
 
@@ -315,13 +359,17 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
 
   fun brokenImage(): String = nativeBrokenImage()
 
-  fun action(id: Int, name: String, value: String = ""): Boolean =
-    handle != 0L && nativeAction(handle, id, name, value, true)
+  fun action(id: Int, name: String, value: String = ""): Boolean {
+    takeInputs()
+    return handle != 0L && nativeAction(handle, id, name, value, true)
+  }
 
   fun resized(id: Int, size: String) { if (handle != 0L) nativeAction(handle, id, "resize", size, false) }
 
-  fun hardwareKey(code: String, key: String, down: Boolean, modifiers: Int, repeat: Boolean): Boolean =
-    handle != 0L && nativeHardwareKey(handle, code, key, down, modifiers, repeat)
+  fun hardwareKey(code: String, key: String, down: Boolean, modifiers: Int, repeat: Boolean): Boolean {
+    takeInputs()
+    return handle != 0L && nativeHardwareKey(handle, code, key, down, modifiers, repeat)
+  }
 
   fun reader(): String = view.accessibility.readerJSON()
 
@@ -823,7 +871,19 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
   private external fun nativePress(handle: Long, id: Int)
   private external fun nativeDispatch(handle: Long, id: Int, type: String, x: Float, y: Float, waits: Boolean): Boolean
   private external fun nativeAttribute(handle: Long, id: Int, name: String): String?
-  private external fun nativeInput(handle: Long, id: Int, value: String, start: Int, end: Int): String?
+  private external fun nativeEdit(
+    handle: Long, token: Int, id: Int,
+    baseText: String, baseStart: Int, baseEnd: Int, baseMarkedStart: Int, baseMarkedEnd: Int,
+    text: String, start: Int, end: Int, markedStart: Int, markedEnd: Int,
+    isFocused: Boolean,
+  )
+
+  private external fun nativeSelected(handle: Long, token: Int, id: Int, anchor: Int, focus: Int, length: Int)
+
+  private external fun nativeReturned(handle: Long, token: Int, id: Int)
+
+  private external fun nativeBrokenImage(): String
+
   private external fun nativeKey(handle: Long, id: Int, key: String): Boolean
   private external fun nativeFocused(handle: Long, id: Int)
   private external fun nativeA11y(handle: Long): Array<ByteArray>
@@ -831,8 +891,6 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
   private external fun nativeRoleName(code: Int): String
   private external fun nativeA11yFind(handle: Long, start: Int, key: String, forwards: Boolean): Int
   private external fun nativeA11yFindKeys(): String
-
-  private external fun nativeBrokenImage(): String
   private external fun nativeAction(handle: Long, id: Int, name: String, value: String, waits: Boolean): Boolean
   private external fun nativeHardwareKey(handle: Long, code: String, key: String, down: Boolean, modifiers: Int, repeat: Boolean): Boolean
   private external fun nativeBack(handle: Long, animated: Boolean): Boolean

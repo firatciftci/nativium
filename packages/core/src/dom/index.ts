@@ -12,7 +12,6 @@ import {
   hostFailed,
   hostFocused,
   hostHistory,
-  hostInput,
   hostLoaded,
   hostScrolled,
   hostScrollEnded,
@@ -47,15 +46,6 @@ native.dispatch = (id, type, x, y) => {
   );
   settle();
   return event != null && !event.defaultPrevented;
-};
-native.input = (id, value, start, end) => {
-  hostInput(
-    id,
-    value,
-    start == null || end == null || start < 0 ? null : [start, end],
-  );
-  settle();
-  return elementById(id)?.value ?? value;
 };
 native.edit = (id, base, next, isFocused) => {
   hostEdit(id, base, next, isFocused);

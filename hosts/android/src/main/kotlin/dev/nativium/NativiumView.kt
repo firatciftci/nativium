@@ -84,7 +84,7 @@ public class NativiumView @JvmOverloads public constructor(
   internal val fonts = Fonts(context, http, images::resolve) { host }
   internal val typesetter = Typesetter(density) { face -> Halves.toJs { fonts.load(face) } }
   internal val measuring = Typesetter(density, fonts::load)
-  private val host = NativeHost(this, baseURL, url)
+  internal val host = NativeHost(this, baseURL, url)
   internal val editor = ContentEditor(context, ::editorHost, host::sync)
   internal val selection = TextSelectionOverlay(context, ::editorHost, host::sync)
   private val tapHighlight = TapHighlight(context)
@@ -604,8 +604,6 @@ public class NativiumView @JvmOverloads public constructor(
     host.borderImagePieces(raw, width, height)
 
   internal fun attribute(id: Int, name: String): String? = host.attribute(id, name)
-
-  internal fun input(id: Int, value: String, start: Int, end: Int): String? = host.input(id, value, start, end)
 
   internal fun key(id: Int, key: String): Boolean = host.key(id, key)
 
@@ -1171,10 +1169,6 @@ public class NativiumView @JvmOverloads public constructor(
 
   private fun editorHost(): EditorHost? = host.nativeModuleOf("sn.editor") as? EditorHost
 
-  internal fun selectionChanged(id: Int, anchor: Int, focus: Int) {
-    (host.nativeModuleOf("sn.forms") as? FormsHost)?.selectionChanged(id, anchor, focus)
-  }
-
   internal fun focus(id: Int) {
     val field = views[id]?.field
     if (field == null) {
@@ -1218,6 +1212,14 @@ public class NativiumView @JvmOverloads public constructor(
     if (kind == "halves-probe") return host.evaluate("globalThis.__halvesProbe = ${JSONObject.quote(host.breakHalves())}", "halves-probe.js")
     if (kind == "scroll-probe") return host.evaluate("globalThis.__scrollProbe = ${host.scrollDuringDraw()}", "scroll-probe.js")
     if (kind == "apart-probe") return host.callApart(value)
+    if (kind == "late") {
+      host.lateness = value.toLong()
+      return
+    }
+    if (kind == "stale") {
+      host.takesStaleAnswers = value == "true"
+      return
+    }
     val target = rootView.findFocus() ?: return
     val connection = target.onCreateInputConnection(EditorInfo()) ?: return
     fun stroke(code: Int, modifiers: Int = 0) {

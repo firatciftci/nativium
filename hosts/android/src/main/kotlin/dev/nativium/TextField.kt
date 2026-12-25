@@ -26,7 +26,11 @@ import android.widget.EditText
 import kotlin.math.roundToInt
 
 @SuppressLint("ViewConstructor", "AppCompatCustomView")
-internal class TextField(context: Context, var nodeId: Int, private val root: NativiumView) : EditText(context) {
+internal class TextField(context: Context, id: Int, private val root: NativiumView) : EditText(context) {
+  class Shown(val text: String, val start: Int, val end: Int, val markedStart: Int, val markedEnd: Int) {
+    val isMarked get() = markedStart != -1
+  }
+
   class Options(
     val multiline: Boolean,
     val type: String,
@@ -55,6 +59,16 @@ internal class TextField(context: Context, var nodeId: Int, private val root: Na
     val textAlign: Int,
   )
 
+  var nodeId = id
+    set(value) {
+      if (field == value) return
+      field = value
+      generation++
+      unanswered = 0
+      wanted = null
+      requestedStart = -1
+    }
+
   private var hintStyle: Pair<Typeface, Float>? = null
   private var isConstructed = true
   private var isSelecting = false
@@ -64,12 +78,13 @@ internal class TextField(context: Context, var nodeId: Int, private val root: Na
   var multiline = false
     private set
   private var applying = false
-  private var echoing = false
   private var batching = false
-  private var known = ""
-  private var committed = ""
-  private var shown = ""
-  private var isComposingShown = false
+  private var known = Shown("", 0, 0, -1, -1)
+  private var expected = ""
+  private var wanted: Pair<Int, Int>? = null
+  private var unanswered = 0
+  private var generation = 0
+  private val takesAnswers get() = unanswered == 0 || root.host.takesStaleAnswers
   private var maxLength = -1
   private var readOnly = false
   private var inputConfig = -1
@@ -90,7 +105,7 @@ internal class TextField(context: Context, var nodeId: Int, private val root: Na
 
         override fun onTextChanged(s: CharSequence, start: Int, before: Int, count: Int) = Unit
 
-        override fun afterTextChanged(s: Editable) = edited(s)
+        override fun afterTextChanged(s: Editable) = edited()
       },
     )
     setOnEditorActionListener { _, _, event ->
@@ -172,11 +187,42 @@ internal class TextField(context: Context, var nodeId: Int, private val root: Na
     if (root.autofill(nodeId, text)) sync(text)
   }
 
+  private fun current(): Shown {
+    val editable = text ?: return Shown("", 0, 0, -1, -1)
+    val from = BaseInputConnection.getComposingSpanStart(editable)
+    val to = BaseInputConnection.getComposingSpanEnd(editable)
+    val isMarked = from != -1 && to != -1
+    val start = selectionStart.coerceAtLeast(0)
+    val end = selectionEnd.coerceAtLeast(0)
+    return Shown(
+      editable.toString(),
+      minOf(start, end),
+      maxOf(start, end),
+      if (isMarked) minOf(from, to) else -1,
+      if (isMarked) maxOf(from, to) else -1,
+    )
+  }
+
+  private fun ask(message: (FieldAnswer) -> Unit) {
+    unanswered++
+    val asked = generation
+    message { text, start, end -> if (generation == asked) answered(text, start, end) }
+  }
+
+  private fun answered(text: String?, start: Int, end: Int) {
+    unanswered--
+    if (text == null || !takesAnswers) return
+    expected = text
+    wanted = if (start < 0) null else start to end
+    requestedStart = -1
+    settle()
+  }
+
   private fun sync(value: String) {
-    committed = value
-    if (echoing) return
-    if (value != known) {
-      known = value
+    if (!takesAnswers) return
+    if (value != expected) {
+      expected = value
+      wanted = null
       replace(value, value.length)
       return
     }
@@ -184,70 +230,70 @@ internal class TextField(context: Context, var nodeId: Int, private val root: Na
   }
 
   private fun settle() {
-    if (batching || composing()) return
-    val current = text.toString()
-    if (current == known) return
-    replace(known, selectionEnd + known.length - current.length)
+    if (batching || composing() || !takesAnswers) return
+    val selection = wanted
+    wanted = null
+    val length = text?.length ?: 0
+    if (text.toString() != expected) return replace(expected, selection?.second ?: (selectionEnd + expected.length - length), selection?.first)
+    if (selection == null || !isFocused) return
+    val (start, end) = selection
+    if (start == minOf(selectionStart, selectionEnd) && end == maxOf(selectionStart, selectionEnd)) return
+    place(start, end)
   }
 
-  private fun replace(value: String, caret: Int) {
+  private fun replace(value: String, end: Int, start: Int? = null) {
     val editable = text ?: return
     if (editable.toString() == value) return
     applying = true
     try {
       BaseInputConnection.removeComposingSpans(editable)
       editable.replace(0, editable.length, value)
-      shown = value
     } finally {
       applying = false
     }
-    isSelecting = true
-    setSelection(caret.coerceIn(0, value.length))
-    isSelecting = false
+    place(start ?: end, end)
     applySelection()
   }
 
+  private fun place(start: Int, end: Int) {
+    val length = text?.length ?: 0
+    isSelecting = true
+    setSelection(start.coerceIn(0, length), end.coerceIn(0, length))
+    isSelecting = false
+    if (unanswered == 0) known = current()
+  }
+
   fun select(start: Int, end: Int) {
+    if (!takesAnswers) return
     requestedStart = start
     requestedEnd = end
     applySelection()
   }
 
   private fun applySelection() {
-    if (requestedStart < 0) return
-    val length = text?.length ?: 0
-    isSelecting = true
-    setSelection(requestedStart.coerceIn(0, length), requestedEnd.coerceIn(0, length))
-    isSelecting = false
+    if (requestedStart >= 0) place(requestedStart, requestedEnd)
   }
 
   private fun composing(): Boolean = text?.let { BaseInputConnection.getComposingSpanStart(it) } != -1
 
-  private fun edited(editable: Editable) {
-    if (applying || echoing) return
-    val value = editable.toString()
-    val start = BaseInputConnection.getComposingSpanStart(editable)
-    val end = BaseInputConnection.getComposingSpanEnd(editable)
-    val isComposing = start != -1 && end != -1
-    if (value == shown && isComposing == isComposingShown) return
-    shown = value
-    known = value
-    isComposingShown = isComposing
-    echoing = true
-    val id = nodeId
-    val result =
-      try {
-        if (isComposing) root.input(nodeId, value, minOf(start, end), maxOf(start, end)) else root.input(nodeId, value, -1, -1)
-      } finally {
-        echoing = false
-      }
-    if (nodeId != id) return sync(committed)
-    if (result == null) return
-    known = result
-    settle()
+  private fun edited() {
+    if (applying) return
+    val before = known
+    val next = current()
+    if (next.text == before.text && next.isMarked == before.isMarked) return
+    known = next
+    expected = next.text
+    wanted = null
+    requestedStart = -1
+    val isFieldFocused = isFocused
+    ask { root.host.edit(nodeId, before, next, isFieldFocused, it) }
   }
 
-  private fun enter(): Boolean = root.key(nodeId, "Enter") && multiline
+  private fun enter(): Boolean {
+    if (multiline) return root.key(nodeId, "Enter")
+    ask { root.host.returned(nodeId, it) }
+    return false
+  }
 
   private fun insertNewline() {
     val editable = text ?: return
@@ -280,9 +326,11 @@ internal class TextField(context: Context, var nodeId: Int, private val root: Na
   override fun onSelectionChanged(selStart: Int, selEnd: Int) {
     super.onSelectionChanged(selStart, selEnd)
     if (!isConstructed || isSelecting || applying || !isFocused) return
-    if (batching && !composing() && text.toString() != known) return
+    val next = current()
+    if (next.text != known.text || next.start == known.start && next.end == known.end) return
+    known = next
     requestedStart = -1
-    root.selectionChanged(nodeId, selStart, selEnd)
+    ask { root.host.selected(nodeId, selStart, selEnd, next.text.length, it) }
   }
 
   override fun onBeginBatchEdit() {
@@ -316,7 +364,7 @@ internal class TextField(context: Context, var nodeId: Int, private val root: Na
 
       override fun finishComposingText(): Boolean {
         val done = super.finishComposingText()
-        text?.let(::edited)
+        edited()
         settle()
         return done
       }
@@ -326,7 +374,7 @@ internal class TextField(context: Context, var nodeId: Int, private val root: Na
   private fun filter(source: CharSequence, start: Int, end: Int, dest: Spanned, dstart: Int, dend: Int): CharSequence? {
     if (applying) return null
     if (readOnly) return dest.subSequence(dstart, dend)
-    if (maxLength < 0) return null
+    if (maxLength < 0 || unanswered > 0) return null
     val room = maxLength - (dest.length - (dend - dstart))
     if (room >= end - start) return null
     if (room <= 0) return ""

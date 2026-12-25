@@ -13,7 +13,6 @@ import android.widget.SimpleAdapter
 import android.widget.TextView
 import dev.nativium.specs.FieldBox
 import dev.nativium.specs.FieldChoice
-import dev.nativium.specs.FieldSelection
 import dev.nativium.specs.FieldValue
 import dev.nativium.specs.PickerRequest
 import dev.nativium.specs.SnFormsSpec
@@ -34,10 +33,6 @@ internal class FormsHost : SnFormsSpec() {
     val lower = start.toInt()
     val upper = max(lower, end.toInt())
     if (direction == "backward") field.select(upper, lower) else field.select(lower, upper)
-  }
-
-  fun selectionChanged(id: Int, anchor: Int, focus: Int) {
-    emitSelected(FieldSelection(id.toDouble(), anchor.toDouble(), focus.toDouble()))
   }
 
   override fun showBubble(node: Double, message: String, box: FieldBox, limit: Double) {

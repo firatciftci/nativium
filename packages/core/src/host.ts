@@ -112,7 +112,6 @@ export type Host = Backend & {
   type?: (id: number, text: string, marked?: Array<string>) => void;
   scrollBy?: (id: number, dx: number, dy: number) => void;
   dispatch?: (id: number, type: string, x?: number, y?: number) => boolean;
-  input?: (id: number, value: string, start?: number, end?: number) => string;
   edit?: (
     id: number,
     base: FieldText,

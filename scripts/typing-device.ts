@@ -202,6 +202,15 @@ const CASES: Array<Case> = [
     setup: "field.maxLength = 5;",
     steps: typed(LETTERS),
     wanted: "Buy m",
+    caret: 5,
+  },
+  {
+    name: "input at its maximum length drops a letter typed in the middle",
+    field: "input",
+    setup: "field.maxLength = 5;",
+    steps: [...typed("Buy m"), "caret:3", ...typed("ab")],
+    wanted: "Buy m",
+    caret: 3,
   },
   {
     name: "input keeps every letter through a filter to uppercase",
@@ -271,13 +280,14 @@ const CASES: Array<Case> = [
 ];
 
 const isControl = process.env.NATIVIUM_DEVICE_CONTROL === "typing";
-const STALE_ANSWERS =
-  '{ const real = __nativium.input; let stale = ""; __nativium.input = (...args) => { const answer = stale; stale = real(...args); return answer; }; }';
+const LATENESS = 40;
+const late = (name: string): string =>
+  `${name}, with JavaScript ${LATENESS} ms behind`;
 const PLANTS: Array<[Fault, string]> = [
   ...CASES.flatMap(({ name, planted, only }): Array<[Fault, string]> =>
     planted == null || (only != null && only !== platform)
       ? []
-      : [[planted, name]],
+      : [[planted, platform === "android" ? late(name) : name]],
   ),
   ...(platform === "ios"
     ? ([
@@ -431,7 +441,8 @@ async function run(test: Case): Promise<void> {
 
 async function prepare(): Promise<void> {
   await evaluate(SETUP);
-  if (isControl && platform === "android") await evaluate(STALE_ANSWERS);
+  if (isControl && platform === "android")
+    await evaluate('__nativium.keys(["stale:true"], 0)');
   await evaluate(
     'typing.host.innerHTML = "<button id=copy>copy</button>"; document.getElementById("copy").addEventListener("click", async () => { await navigator.clipboard.writeText("milk"); typing.host.dataset.copied = ""; })',
   );
@@ -449,6 +460,15 @@ async function prepare(): Promise<void> {
   await hasBegun("input");
   await evaluate('__nativium.keys(["insert:a", "insert:b"], 12)');
   await settled();
+}
+
+async function runLate(test: Case): Promise<void> {
+  await evaluate(`__nativium.keys(["late:${LATENESS}"], 0)`);
+  try {
+    await run({ ...test, name: late(test.name) });
+  } finally {
+    await evaluate('__nativium.keys(["late:0"], 0)');
+  }
 }
 
 async function runReplaced(): Promise<void> {
@@ -631,6 +651,12 @@ const RUNS: Array<[string, () => Promise<void>]> = [
   ...CASES.map((test): [string, () => Promise<void>] => [
     test.name,
     async () => run(test),
+  ]),
+  ...CASES.filter(
+    ({ field }) => platform === "android" && field !== "edit",
+  ).map((test): [string, () => Promise<void>] => [
+    late(test.name),
+    async () => runLate(test),
   ]),
   [REPLACED, runReplaced],
   [RELOADED, runReloaded],

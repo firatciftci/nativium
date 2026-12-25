@@ -1825,6 +1825,14 @@ struct Renderer {
   }
 };
 
+struct FieldText {
+  std::u16string text;
+  int start;
+  int end;
+  int markedStart;
+  int markedEnd;
+};
+
 struct Host {
   JavaVM* vm;
   jobject owner;
@@ -1872,6 +1880,7 @@ struct Host {
   jmethodID cancelRequest;
   jmethodID fontFaces;
   jmethodID takeFonts;
+  jmethodID fieldAnswered;
   jmethodID loadFont;
   jmethodID reader;
   jmethodID printPaper;
@@ -3079,15 +3088,32 @@ struct Host {
     enter([&] { callBridge("receive", jsi::String::createFromUtf16(*runtime(), text.data(), text.size())); });
   }
 
-  std::optional<std::u16string> input(uint32_t id, const std::u16string& value, int start, int end) {
-    std::optional<std::u16string> out;
-    enter([&] {
-      jsi::Value result = callBridge("input", static_cast<double>(id),
-                                     jsi::String::createFromUtf16(*runtime(), value.data(), value.size()),
-                                     static_cast<double>(start), static_cast<double>(end));
-      if (result.isString()) out = result.getString(*runtime()).utf16(*runtime());
-    });
+  static jsi::Object fieldObject(jsi::Runtime& rt, const FieldText& field) {
+    jsi::Object out(rt);
+    out.setProperty(rt, "text", jsi::String::createFromUtf16(rt, field.text.data(), field.text.size()));
+    out.setProperty(rt, "start", field.start);
+    out.setProperty(rt, "end", field.end);
+    if (field.markedStart < 0) out.setProperty(rt, "marked", jsi::Value::null());
+    else out.setProperty(rt, "marked", jsi::Array::createWithElements(rt, field.markedStart, field.markedEnd));
     return out;
+  }
+
+  template <typename Body>
+  void takeInput(jint token, uint32_t id, Body&& body) {
+    enter(body);
+    std::optional<std::u16string> text;
+    jint start = -1;
+    jint end = -1;
+    enter([&] {
+      jsi::Runtime& rt = *runtime();
+      jsi::Value shown = callBridge("shownField", static_cast<double>(id));
+      if (!shown.isObject()) return;
+      jsi::Array parts = shown.getObject(rt).getArray(rt);
+      text = parts.getValueAtIndex(rt, 0).asString(rt).utf16(rt);
+      start = static_cast<jint>(parts.getValueAtIndex(rt, 1).asNumber());
+      end = static_cast<jint>(parts.getValueAtIndex(rt, 2).asNumber());
+    });
+    post(fieldAnswered, token, std::move(text), start, end);
   }
 
   bool action(uint32_t id, const std::string& name, const std::u16string& value) {
@@ -3498,6 +3524,7 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
   host->storageClear = env->GetMethodID(type, "storageClear", "(I)V");
   host->storageVersion = env->GetMethodID(type, "storageVersion", "(I)D");
   host->fontFaces = env->GetMethodID(type, "fontFaces", "([Ljava/lang/String;)V");
+  host->fieldAnswered = env->GetMethodID(type, "fieldAnswered", "(ILjava/lang/String;II)V");
   host->takeFonts = env->GetMethodID(type, "takeFonts", "()Ljava/util/Map;");
   host->loadFont = env->GetMethodID(type, "loadFont", "(I)V");
   host->reader = env->GetMethodID(type, "reader", "()Ljava/lang/String;");
@@ -3705,10 +3732,37 @@ JNIEXPORT jstring JNICALL Java_dev_nativium_NativeHost_nativeAttribute(JNIEnv* e
   return javaString(env, value.ptr, value.len);
 }
 
-JNIEXPORT jstring JNICALL Java_dev_nativium_NativeHost_nativeInput(JNIEnv* env, jobject, jlong handle, jint id,
-                                                                       jstring value, jint start, jint end) {
-  auto result = threads::withJs([&] { return from(handle)->input(static_cast<uint32_t>(id), nativeString(env, value), start, end); });
-  return result ? javaString(env, *result) : nullptr;
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeEdit(
+    JNIEnv* env, jobject, jlong handle, jint token, jint id, jstring baseText, jint baseStart, jint baseEnd,
+    jint baseMarkedStart, jint baseMarkedEnd, jstring text, jint start, jint end, jint markedStart, jint markedEnd,
+    jboolean isFocused) {
+  Host* host = from(handle);
+  threads::toJs([host, token, id, isFocused,
+                 base = FieldText{nativeString(env, baseText), baseStart, baseEnd, baseMarkedStart, baseMarkedEnd},
+                 next = FieldText{nativeString(env, text), start, end, markedStart, markedEnd}] {
+    host->takeInput(token, static_cast<uint32_t>(id), [&] {
+      jsi::Runtime& rt = *host->runtime();
+      host->callBridge("edit", static_cast<double>(id), Host::fieldObject(rt, base), Host::fieldObject(rt, next),
+                       isFocused == JNI_TRUE);
+    });
+  });
+}
+
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSelected(JNIEnv*, jobject, jlong handle, jint token, jint id,
+                                                                     jint anchor, jint focus, jint length) {
+  Host* host = from(handle);
+  threads::toJs([=] {
+    host->takeInput(token, static_cast<uint32_t>(id), [&] { host->callBridge("selected", id, anchor, focus, length); });
+  });
+}
+
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeReturned(JNIEnv*, jobject, jlong handle, jint token, jint id) {
+  Host* host = from(handle);
+  threads::toJs([=] {
+    host->takeInput(token, static_cast<uint32_t>(id), [&] {
+      host->callBridge("key", id, jsi::String::createFromAscii(*host->runtime(), "Enter"));
+    });
+  });
 }
 
 JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeKey(JNIEnv* env, jobject, jlong handle, jint id,
