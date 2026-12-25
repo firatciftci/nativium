@@ -36,10 +36,10 @@ internal class StorageHost : SnStorageSpec() {
     }
   }
 
-  override suspend fun write(origin: String, ops: ByteArray) {
+  override suspend fun write(origin: String, ops: ByteArray, isStrict: Boolean) {
     val data = store()
     suspendCancellableCoroutine { continuation ->
-      data.write(ops) { failure ->
+      data.write(ops, isStrict) { failure ->
         if (failure != null) continuation.resumeWithException(error(failure)) else continuation.resume(Unit)
       }
     }

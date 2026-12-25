@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, vi } from "vitest";
 import { dataStore, HeadlessData } from "#headless-data";
 import { Blob, File } from "#web/form-data";
@@ -336,9 +337,10 @@ it("aborts with the host's error when a commit fails", async () => {
     name: "UnknownError",
   });
   vi.restoreAllMocks();
-  expect(await done(db.transaction("items").objectStore("items").count())).toBe(
-    0,
-  );
+  const again = await open(globals, "failing");
+  expect(
+    await done(again.transaction("items").objectStore("items").count()),
+  ).toBe(0);
 });
 
 it("opens a large database without reading its records", async () => {
@@ -368,3 +370,200 @@ it("opens a large database without reading its records", async () => {
     await done(again.transaction("items").objectStore("items").count()),
   ).toBe(20_000);
 }, 30_000);
+
+it("commits strict and version change transactions with a full sync, and no others", async () => {
+  const data = new HeadlessData();
+  const globals = launch(data);
+  const write = vi.spyOn(dataStore(data), "write");
+  const run: unknown = Reflect.get(DatabaseSync.prototype, "exec");
+  const modes: Array<string> = [];
+  vi.spyOn(DatabaseSync.prototype, "exec").mockImplementation(function (
+    this: DatabaseSync,
+    sql: string,
+  ) {
+    if (sql === "COMMIT") {
+      const { synchronous } = this.prepare("PRAGMA synchronous").get() ?? {};
+      const { fullfsync } = this.prepare("PRAGMA fullfsync").get() ?? {};
+      modes.push(`${String(synchronous)} ${String(fullfsync)}`);
+    }
+    if (typeof run === "function") Reflect.apply(run, this, [sql]);
+  });
+  const db = await open(globals, "library", 1, (connection) => {
+    connection.createObjectStore("books");
+  });
+  for (const durability of [
+    undefined,
+    "strict",
+    "relaxed",
+    "strict",
+    "default",
+  ] as const) {
+    const transaction = db.transaction(
+      "books",
+      "readwrite",
+      durability == null ? {} : { durability },
+    );
+    transaction.objectStore("books").put(durability ?? "none", "key");
+    await finished(transaction);
+  }
+  db.close();
+  await done(globals.indexedDB.deleteDatabase("library"));
+  expect(write.mock.calls.map((args) => args[2])).toEqual([
+    true,
+    false,
+    true,
+    false,
+    true,
+    false,
+    false,
+  ]);
+  const [full, normal] = ["2 1", "1 0"];
+  expect(modes).toEqual([full, normal, full, normal, full, normal, normal]);
+});
+
+function failSync(data: HeadlessData): void {
+  const store = dataStore(data);
+  const original = store.write.bind(store);
+  const spy = vi.spyOn(store, "write");
+  spy.mockImplementation((...args) => {
+    spy.mockRestore();
+    original(...args);
+    throw new Error("the sync failed");
+  });
+}
+
+it("force-closes a database whose commit was stored but not synced, and reads what is stored", async () => {
+  const data = new HeadlessData();
+  const globals = launch(data);
+  const db = await open(globals, "library", 1, (connection) => {
+    connection.createObjectStore("books", { autoIncrement: true });
+    connection.createObjectStore("notes");
+  });
+  const add = db.transaction("books", "readwrite");
+  add.objectStore("books").add("first");
+  await finished(add);
+  const events: Array<string> = [];
+  db.addEventListener("close", () => {
+    events.push("close");
+  });
+  Object.assign(db, {
+    onabort: () => {
+      events.push("onabort of the database");
+    },
+    onclose: () => {
+      events.push("onclose");
+    },
+  });
+
+  failSync(data);
+  const strict = db.transaction("books", "readwrite", { durability: "strict" });
+  strict.objectStore("books").add("second");
+  strict.addEventListener("abort", () => {
+    events.push("strict");
+  });
+  Object.assign(strict, {
+    onabort: () => {
+      events.push("onabort of strict");
+    },
+  });
+  const waiting = db.transaction("books", "readwrite");
+  waiting.objectStore("books").add("never");
+  waiting.addEventListener("abort", () => {
+    events.push("waiting");
+  });
+  Object.assign(waiting, {
+    onabort: () => {
+      events.push("onabort of waiting");
+    },
+  });
+  await expect(finished(strict)).rejects.toMatchObject({
+    name: "UnknownError",
+  });
+  await vi.waitFor(() => {
+    expect(events).toEqual([
+      "strict",
+      "onabort of strict",
+      "onabort of the database",
+      "waiting",
+      "onabort of waiting",
+      "onabort of the database",
+      "close",
+      "onclose",
+    ]);
+  });
+  expect(waiting.error?.name).toBe("AbortError");
+  expect(() => db.transaction("books")).toThrow(
+    expect.objectContaining({ name: "InvalidStateError" }),
+  );
+
+  for (const reader of [globals, launch(data)]) {
+    const again = await open(reader, "library");
+    const books = again.transaction("books").objectStore("books");
+    expect(await done(books.count())).toBe(2);
+    expect(await done(books.getAll())).toEqual(["first", "second"]);
+    again.close();
+  }
+  const again = await open(globals, "library");
+  const retry = again.transaction("books", "readwrite");
+  expect(await done(retry.objectStore("books").add("third"))).toBe(3);
+  await finished(retry);
+});
+
+it("fails an open whose upgrade was stored but not synced, and opens what is stored next", async () => {
+  const data = new HeadlessData();
+  const globals = launch(data);
+  const first = await open(globals, "library", 1, (connection) => {
+    connection.createObjectStore("books");
+  });
+  first.close();
+  failSync(data);
+  await expect(
+    open(globals, "library", 2, (connection) => {
+      connection.createObjectStore("notes");
+    }),
+  ).rejects.toMatchObject({ name: "AbortError" });
+  expect(await globals.indexedDB.databases()).toEqual([
+    { name: "library", version: 2 },
+  ]);
+  for (const reader of [globals, launch(data)]) {
+    const db = await open(reader, "library");
+    expect(db.version).toBe(2);
+    expect([...db.objectStoreNames]).toEqual(["books", "notes"]);
+    db.close();
+  }
+});
+
+it("fails an upgrade that waits on a database which is force-closed", async () => {
+  const data = new HeadlessData();
+  const globals = launch(data);
+  const db = await open(globals, "library", 1, (connection) => {
+    connection.createObjectStore("books", { autoIncrement: true });
+  });
+  const strict = db.transaction("books", "readwrite", { durability: "strict" });
+  strict.objectStore("books").add("first");
+  const events: Array<string> = [];
+  strict.addEventListener("abort", () => {
+    events.push("abort");
+  });
+  db.addEventListener("close", () => {
+    events.push("close");
+  });
+  failSync(data);
+  const upgrade = open(globals, "library", 2, () => {
+    events.push("upgradeneeded");
+  });
+  void upgrade.catch(() => {
+    events.push("error");
+  });
+  const refused = expect(upgrade).rejects.toMatchObject({ name: "AbortError" });
+  await expect(finished(strict)).rejects.toMatchObject({
+    name: "UnknownError",
+  });
+  await refused;
+  expect(events).toEqual(["abort", "close", "error"]);
+  const again = await open(globals, "library");
+  expect(again.version).toBe(1);
+  expect(
+    await done(again.transaction("books").objectStore("books").getAll()),
+  ).toEqual(["first"]);
+});

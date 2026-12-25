@@ -1,6 +1,7 @@
 import type { DataStore, Entry, StoreOp } from "#web/data-store";
 import type { Key } from "#web/keys";
 import {
+  forceCloseDatabase,
   IDBCursor,
   IDBCursorWithValue,
   IDBDatabase,
@@ -65,6 +66,8 @@ type RawDatabase = {
   name: string;
   version: number;
   rawObjectStores: Map<string, RawStore>;
+  transactions: Array<RawTransaction>;
+  connections: Array<RawConnection>;
 };
 type QueuedRequest = {
   operation: () => unknown;
@@ -79,11 +82,18 @@ type RawTransaction = {
   error: { message: string } | null;
   _error: { message: string } | null;
   mode: string;
+  durability: string;
   db: { _rawDatabase: RawDatabase };
   _abort: (name: string | null) => void;
   _start: () => void;
+  addEventListener: (type: "abort", listener: () => void) => void;
 };
-type RawConnection = { _rawDatabase: RawDatabase; version: number };
+type RawConnection = {
+  _rawDatabase: RawDatabase;
+  _closePending: boolean;
+  _runningVersionchangeTransaction: boolean;
+  version: number;
+};
 type RawObjectStore = {
   _rawObjectStore: RawStore;
   transaction: RawTransaction;
@@ -739,6 +749,7 @@ class Persistence {
   private loading = 0;
   private classes: Constructors | null = null;
 
+  opened: Map<string, RawDatabase> | null = null;
   readonly store: DataStore;
   readonly constructors: Promise<Constructors>;
   readonly budget: number;
@@ -1209,7 +1220,11 @@ class Persistence {
         ? this.describe(database, state, ops)
         : null;
     const touched = this.changes(transaction, ops);
-    await this.store.write(ops);
+    await this.store.write(ops, {
+      isStrict:
+        transaction.durability === "strict" ||
+        transaction.mode === "versionchange",
+    });
     for (const records of touched) records.settle();
     if (live == null) return;
     state.persisted = live;
@@ -1342,6 +1357,28 @@ const databases = method(IDBFactory.prototype, "databases") as (
   this: RawFactory,
 ) => Promise<Array<{ name: string; version: number }>>;
 
+function forceClose(transaction: RawTransaction): void {
+  const database = transaction.db._rawDatabase;
+  const opened = owners.get(database)?.opened;
+  if (opened?.get(database.name) === database) opened.delete(database.name);
+  let last = transaction;
+  for (const other of database.transactions) {
+    if (other._state === "finished") continue;
+    other._abort("AbortError");
+    last = other;
+  }
+  for (const connection of database.connections) {
+    if (connection._closePending) continue;
+    connection._closePending = true;
+    if (!connection._runningVersionchangeTransaction)
+      last.addEventListener("abort", () => {
+        setTimeout(() => {
+          Reflect.apply(forceCloseDatabase, undefined, [connection]);
+        }, 0);
+      });
+  }
+}
+
 async function finish(
   persistence: Persistence,
   transaction: RawTransaction,
@@ -1349,14 +1386,16 @@ async function finish(
   try {
     await persistence.commit(transaction);
   } catch (error) {
-    transaction._abort(
-      error instanceof Error && error.name === "QuotaExceededError"
-        ? "QuotaExceededError"
-        : "UnknownError",
-    );
+    if (transaction._state === "finished") return;
+    if (error instanceof Error && error.name === "QuotaExceededError") {
+      transaction._abort("QuotaExceededError");
+      return;
+    }
+    transaction._abort("UnknownError");
+    forceClose(transaction);
     return;
   }
-  start.call(transaction);
+  if (transaction._state !== "finished") start.call(transaction);
 }
 
 async function resume(
@@ -1552,6 +1591,7 @@ class Databases extends Map<string, RawDatabase> {
   constructor(persistence: Persistence) {
     super();
     this.persistence = persistence;
+    persistence.opened = this;
   }
 
   override set(name: string, database: RawDatabase): this {

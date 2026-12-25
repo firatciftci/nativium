@@ -10,6 +10,7 @@ export type ReadOptions = {
   limit?: number | undefined;
   isReverse?: boolean | undefined;
 };
+export type WriteOptions = { isStrict?: boolean };
 export type Range = [Uint8Array, Uint8Array];
 export type DataStore = {
   readRanges: (
@@ -21,7 +22,7 @@ export type DataStore = {
     upper: Uint8Array,
     options?: ReadOptions,
   ) => Promise<Array<Entry>>;
-  write: (ops: Array<StoreOp>) => Promise<void>;
+  write: (ops: Array<StoreOp>, options?: WriteOptions) => Promise<void>;
   estimate: () => Estimate;
 };
 

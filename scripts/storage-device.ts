@@ -1,13 +1,21 @@
 import { DEV_ACTIVITY } from "nativium/internal/hosts";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
+import { once } from "node:events";
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { devShell } from "#cli/build";
 import { withToken } from "#core/dev/token";
-import { adb as runAdb } from "./adb.ts";
+import { adbPath, adb as runAdb } from "./adb.ts";
 import { isEventually, startDev, suiteExit, target } from "./device.ts";
 import { simctl } from "./simctl.ts";
 
@@ -36,8 +44,8 @@ globalThis.ended = (transaction) => new Promise((resolve) => {
   transaction.oncomplete = () => resolve("complete");
   transaction.onabort = () => resolve(transaction.error.name);
 });
-globalThis.putNote = async (key) => {
-  const transaction = (await openNotes()).transaction("notes", "readwrite");
+globalThis.putNote = async (key, durability = "default") => {
+  const transaction = (await openNotes()).transaction("notes", "readwrite", { durability });
   transaction.objectStore("notes").put("note " + key, key);
   return ended(transaction);
 };
@@ -67,6 +75,42 @@ globalThis.item = (key) => {
   try { return String(localStorage.getItem(key)); } catch (error) { return "threw " + error.message; }
 };
 true;`;
+
+const SYNCS = String.raw`
+#include <fcntl.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+static void note(const char *how, int file) {
+  char path[1024];
+  const char *log = getenv("SYNC_LOG");
+  if (log == NULL || fcntl(file, F_GETPATH, path) != 0) return;
+  int out = open(log, O_WRONLY | O_APPEND | O_CREAT, 0644);
+  dprintf(out, "%s %s\n", how, path);
+  close(out);
+}
+static int planted_fcntl(int file, int command, ...) {
+  va_list arguments;
+  va_start(arguments, command);
+  void *argument = va_arg(arguments, void *);
+  va_end(arguments);
+  int result = fcntl(file, command, argument);
+  if (command == F_FULLFSYNC) note("full", file);
+  if (command == F_BARRIERFSYNC) note("barrier", file);
+  return result;
+}
+static int planted_fsync(int file) {
+  int result = fsync(file);
+  note("fsync", file);
+  return result;
+}
+__attribute__((used, section("__DATA,__interpose"))) static struct { const void *with, *what; } swaps[] = {
+  { planted_fcntl, fcntl },
+  { planted_fsync, fsync },
+};
+`;
 
 const results: Array<[string, boolean]> = [];
 
@@ -224,6 +268,101 @@ async function relaunch(): Promise<void> {
   await start();
 }
 
+async function syncsOf(
+  writes: ReadonlyArray<readonly [string, string]>,
+): Promise<Array<string>> {
+  const folder = mkdtempSync(path.join(os.tmpdir(), "nativium-syncs-"));
+  const log = path.join(folder, "log");
+  writeFileSync(log, "");
+  const wal = `${path.basename(files.data)}-wal`;
+  const seen = async (code: string): Promise<string> => {
+    const from = readFileSync(log, "utf8").length;
+    const end = await evaluate(code);
+    if (end !== "complete") throw new Error(`${code} ended ${String(end)}`);
+    await delay(1000);
+    const lines = readFileSync(log, "utf8").slice(from).split("\n");
+    const found = lines
+      .filter((line) => line.includes(wal))
+      .map(
+        (line) =>
+          /\b(?:full|barrier|fsync|fdatasync)\b/.exec(line)?.[0] ?? line,
+      );
+    return found.join(" ") || "none";
+  };
+  const measure = async (): Promise<Array<string>> => {
+    const out: Array<string> = [];
+    for (const [key, durability] of writes)
+      out.push(await seen(`putNote("${key}", "${durability}")`));
+    return out;
+  };
+  try {
+    if (isIos) {
+      const source = path.join(folder, "syncs.c");
+      const library = path.join(folder, "syncs.dylib");
+      writeFileSync(source, SYNCS);
+      execFileSync("xcrun", [
+        "--sdk",
+        "iphonesimulator",
+        "clang",
+        "-dynamiclib",
+        "-target",
+        "arm64-apple-ios26.0-simulator",
+        "-o",
+        library,
+        source,
+      ]);
+      const planted = {
+        SIMCTL_CHILD_DYLD_INSERT_LIBRARIES: library,
+        SIMCTL_CHILD_SYNC_LOG: log,
+      };
+      Object.assign(process.env, planted);
+      try {
+        await relaunch();
+      } finally {
+        for (const name of Object.keys(planted))
+          Reflect.deleteProperty(process.env, name);
+      }
+      return await measure();
+    }
+    const pid = adb("shell", "pidof", id).trim();
+    const trace = spawn(
+      adbPath(),
+      [
+        "-s",
+        serial,
+        "shell",
+        "su",
+        "0",
+        "strace",
+        "-f",
+        "-y",
+        "-e",
+        "trace=fsync,fdatasync",
+        "-p",
+        pid,
+      ],
+      { stdio: ["ignore", "pipe", "pipe"] },
+    );
+    const ended = once(trace, "close");
+    let output = "";
+    for (const stream of [trace.stdout, trace.stderr])
+      stream.on("data", (chunk: Uint8Array) => {
+        output += String(chunk);
+        writeFileSync(log, output);
+      });
+    try {
+      if (!(await isEventually(() => output.includes("attached"), 20_000)))
+        throw new Error(`strace didn't attach: ${output}`);
+      return await measure();
+    } finally {
+      adb("shell", "su", "0", "pkill", "-INT", "strace");
+      await ended;
+    }
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
 function hide(): void {
   if (isIos) simctl(["launch", udid, "com.apple.Preferences"]);
   else adb("shell", "input", "keyevent", "KEYCODE_HOME");
@@ -236,6 +375,24 @@ try {
   check(
     "three notes are stored",
     await isEventually(async () => (await evaluate("countNotes()")) === 3),
+  );
+
+  const full = isIos ? "full" : "fdatasync";
+  const syncs = await syncsOf([
+    ["a", "relaxed"],
+    ["b", "strict"],
+    ["c", "default"],
+    ["d", "strict"],
+    ["e", "relaxed"],
+  ]);
+  check(
+    "only a strict transaction waits until the disk has its records",
+    syncs.join(",") === `none,${full},none,${full},none`,
+    syncs.join(","),
+  );
+  await relaunch();
+  await evaluate(
+    `openNotes().then((db) => { const transaction = db.transaction("notes", "readwrite"); transaction.objectStore("notes").delete(IDBKeyRange.bound("a", "e")); return ended(transaction); })`,
   );
 
   const long = '"aé€😀".repeat(60_000)';
@@ -305,12 +462,12 @@ try {
 
   await relaunch();
   plantFull(files.data, "entries");
-  const full = await evaluate("putNote(4)");
+  const refused = await evaluate("putNote(4)");
   freeSpace(files.data);
   check(
     "a full disk aborts the transaction with QuotaExceededError",
-    full === "QuotaExceededError",
-    full,
+    refused === "QuotaExceededError",
+    refused,
   );
 
   plantFull(files.local, local);

@@ -415,11 +415,12 @@ export class HeadlessWeb {
           limit: number | null,
           isReverse: boolean,
         ) => this.later(() => this.readStore(origin, data, limit, isReverse)),
-        write: async (origin: string, data: ArrayBuffer) =>
+        write: async (origin: string, data: ArrayBuffer, isStrict: boolean) =>
           this.later(() => {
             dataStore(this.data).write(
               origin,
               decodeWrite(new Uint8Array(data)),
+              isStrict,
             );
           }),
         estimate: (origin: string) => dataStore(this.data).estimate(origin),

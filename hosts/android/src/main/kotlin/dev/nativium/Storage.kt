@@ -292,10 +292,11 @@ internal class DataStore private constructor(context: Context, scope: String) {
       }
     }
 
-  fun write(ops: ByteArray, done: (Failure?) -> Unit) =
+  fun write(ops: ByteArray, isStrict: Boolean, done: (Failure?) -> Unit) =
     executor.execute {
       try {
         val db = helper.writableDatabase
+        db.execSQL("PRAGMA synchronous = ${if (isStrict) "FULL" else "NORMAL"}")
         db.transact {
           val put = db.compileStatement("INSERT OR REPLACE INTO entries (key, value) VALUES (?, coalesce(?, zeroblob(0)))")
           val remove = db.compileStatement("DELETE FROM entries WHERE key = ?")

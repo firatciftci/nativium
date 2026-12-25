@@ -163,11 +163,16 @@ const runVersionchangeTransaction = (connection, version, request, cb) => {
 
     // Wait until all connections in openConnections are closed.
     const waitForOthersClosed = () => {
+      const forceClosed = connection._closePending;
       const anyOpen2 = openConnections.some(openDatabase2 => {
-        return !openDatabase2._closed && !openDatabase2._closePending;
+        return !openDatabase2._closed && (forceClosed || !openDatabase2._closePending);
       });
       if (anyOpen2) {
         queueTask(waitForOthersClosed);
+        return;
+      }
+      if (forceClosed) {
+        cb(new AbortError());
         return;
       }
 

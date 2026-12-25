@@ -32,10 +32,10 @@ final class StorageHost: SnStorageSpec {
     }
   }
 
-  @MainActor func write(origin: String, ops: Data) async throws {
+  @MainActor func write(origin: String, ops: Data, isStrict: Bool) async throws {
     let store = try store()
     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-      store.write(ops) { failure in
+      store.write(ops, isStrict: isStrict) { failure in
         if let failure { continuation.resume(throwing: Self.error(failure)) } else { continuation.resume() }
       }
     }

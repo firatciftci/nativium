@@ -344,9 +344,13 @@ export function hostDataStore(origin: string): DataStore | null {
       const [entries] = await readRanges([[lower, upper]], options);
       return entries ?? [];
     },
-    write: async (ops) => {
+    write: async (ops, options) => {
       if (ops.length === 0) return;
-      await Host.write(origin, encodeWrite(ops).buffer);
+      await Host.write(
+        origin,
+        encodeWrite(ops).buffer,
+        options?.isStrict === true,
+      );
     },
     estimate: () => Host.estimate(origin),
   };

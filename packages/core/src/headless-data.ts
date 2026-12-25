@@ -35,7 +35,7 @@ class DataStore {
     ]);
   }
 
-  write(origin: string, ops: Array<StoreOp>): void {
+  write(origin: string, ops: Array<StoreOp>, isStrict = false): void {
     const put = this.database.prepare(
       "INSERT OR REPLACE INTO entries (origin, key, value) VALUES (?, ?, ?)",
     );
@@ -44,6 +44,11 @@ class DataStore {
     );
     const range = this.database.prepare(
       "DELETE FROM entries WHERE origin = ? AND key >= ? AND key < ?",
+    );
+    this.database.exec(
+      isStrict
+        ? "PRAGMA synchronous = FULL; PRAGMA fullfsync = 1"
+        : "PRAGMA synchronous = NORMAL; PRAGMA fullfsync = 0",
     );
     this.database.exec("BEGIN");
     try {

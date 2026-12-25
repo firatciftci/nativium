@@ -42,7 +42,9 @@ private final class Database {
     return folder
   }
 
-  func transaction(_ body: () throws -> Void) throws {
+  func transaction(isStrict: Bool = false, _ body: () throws -> Void) throws {
+    let log = isStrict ? try openLog() : nil
+    defer { if let log { close(log) } }
     try exec("BEGIN IMMEDIATE")
     do {
       try body()
@@ -51,6 +53,7 @@ private final class Database {
       try? exec("ROLLBACK")
       throw error
     }
+    if let log, fcntl(log, F_FULLFSYNC) != 0, fsync(log) != 0 { throw Self.logFailure() }
   }
 
   func run(_ sql: String, _ values: Value..., row: (OpaquePointer) -> Void = { _ in }) throws {
@@ -69,6 +72,18 @@ private final class Database {
       guard code == SQLITE_ROW else { throw Self.failure(database, code) }
       row(statement)
     }
+  }
+
+  private func openLog() throws -> Int32? {
+    _ = try open()
+    guard let file else { return nil }
+    let log = Darwin.open(file.path + "-wal", O_RDONLY)
+    guard log >= 0 else { throw Self.logFailure() }
+    return log
+  }
+
+  private static func logFailure() -> StorageFailure {
+    StorageFailure(message: "syncing the storage failed: \(String(cString: strerror(errno)))")
   }
 
   private func open() throws -> OpaquePointer {
@@ -286,10 +301,10 @@ final class DataStore: @unchecked Sendable {
     }
   }
 
-  func write(_ ops: Data, done: @escaping @Sendable (Error?) -> Void) {
+  func write(_ ops: Data, isStrict: Bool, done: @escaping @Sendable (Error?) -> Void) {
     queue.async { [self] in
       do {
-        try database.transaction {
+        try database.transaction(isStrict: isStrict) {
           var offset = ops.startIndex
           while offset < ops.endIndex {
             let op = ops[offset]
