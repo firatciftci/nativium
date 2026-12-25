@@ -4,7 +4,13 @@ import path from "node:path";
 import { afterEach, expect, it } from "vitest";
 import type { Linked, LinkedPackage } from "#link";
 import { registration } from "#android";
-import { explain, kotlinModule, link as linkWith, swiftModule } from "#link";
+import {
+  explain,
+  isIOSSource,
+  kotlinModule,
+  link as linkWith,
+  swiftModule,
+} from "#link";
 import { devStamp } from "#stamp";
 
 function moduleSpec(
@@ -303,8 +309,20 @@ it("says where a package's native code goes when its folder is missing", () => {
   expect(() =>
     link(app({ "src/clock.native.ts": SPEC, "ios/.keep": "" })),
   ).toThrow(
-    /fixture has native modules and no .*\/android folder; put its Kotlin code there/,
+    /fixture has native modules and no .*[/\\]android folder; put its Kotlin code there/,
   );
+});
+
+it.each([
+  ["/app/ios", "/"],
+  [String.raw`C:\app\ios`, "\\"],
+])("tells source code from a resource in %s", (folder, separator) => {
+  const isSource = (...names: Array<string>): boolean =>
+    isIOSSource([folder, ...names].join(separator));
+  expect(isSource(".keep")).toBe(true);
+  expect(isSource("Views", "Clock.swift")).toBe(true);
+  expect(isSource("Clock.xcassets", "Contents.json")).toBe(false);
+  expect(isSource(".hidden", "sound.wav")).toBe(false);
 });
 
 it("asks for a resource in the ios folder to be listed", () => {
@@ -536,7 +554,7 @@ function linkClocks(version: string): Linked {
 
 it("names both versions when two of one package are installed, and counts one version once", () => {
   expect(() => linkClocks("1.0.0")).toThrow(
-    /^the app has two versions of clock, 2\.0\.0 \(.*node_modules\/clock\) and 1\.0\.0 \(.*node_modules\/old-clock\).*pnpm's overrides/,
+    /^the app has two versions of clock, 2\.0\.0 \(.*node_modules[/\\]clock\) and 1\.0\.0 \(.*node_modules[/\\]old-clock\).*pnpm's overrides/,
   );
   expect(linkClocks("2.0.0").packages).toHaveLength(1);
 });

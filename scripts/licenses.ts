@@ -285,7 +285,7 @@ function metadataFor(triple: string, crates: Array<string>): Metadata {
         "metadata",
         "--format-version",
         "1",
-        "--offline",
+        "--locked",
         "--filter-platform",
         triple,
         ...hostFeatures(crates),

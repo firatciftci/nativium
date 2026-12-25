@@ -74,9 +74,7 @@ it("gives up on a lock whose holder is still alive, naming the holder", () => {
   const started = Date.now();
   try {
     expect(() => lockDirectory(directory, 600)).toThrow(
-      new RegExp(
-        String.raw`^${lock} is still held after 0\.6 s by pid ${holder.pid} \(.*setInterval`,
-      ),
+      `${lock} is still held after 0.6 s by pid ${holder.pid} (${process.platform === "win32" ? "command unknown" : `${process.execPath} -e setInterval(`}`,
     );
     expect(Date.now() - started).toBeGreaterThanOrEqual(600);
     expect(readdirSync(directory)).toEqual([".build-lock"]);

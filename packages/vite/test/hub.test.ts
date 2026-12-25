@@ -13,7 +13,7 @@ import { createLogger, resolveConfig, createServer as startVite } from "vite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import { devServer } from "#dev-server";
-import { Hub } from "#hub";
+import { Hub, keyed } from "#hub";
 import { Inspectors } from "#inspector";
 
 const TOKEN = env.NATIVIUM_DEV_TOKEN ?? "";
@@ -24,6 +24,27 @@ const open: Array<() => void> = [];
 afterEach(() => {
   for (const close of open.splice(0).toReversed()) close();
 });
+
+it.each(["/app", "C:/app"])(
+  "keys a module of %s the same in every checkout, and keeps the addresses the dev server answers",
+  (root) => {
+    const served = root.startsWith("/") ? `/@fs${root}` : `/@fs/${root}`;
+    const cacheDir = `${root}/node_modules/.vite`;
+    const cached = `${served}/node_modules/.vite/deps/a.js?v=1234abcd`;
+    const { code, urls } = keyed(
+      "/main.js",
+      `await __vite_ssr_import__("${cached}"); await __vite_ssr_import__("/b.js");`,
+      { root, cacheDir },
+    );
+    expect(code).toBe(
+      `await __vite_ssr_import__("/@nativium-cache/deps/a.js?v="); await __vite_ssr_import__("${served}/b.js");`,
+    );
+    expect(urls).toEqual({
+      "/@nativium-cache/deps/a.js?v=": cached,
+      [`${served}/b.js`]: "/b.js",
+    });
+  },
+);
 
 type Served = {
   server: Server;

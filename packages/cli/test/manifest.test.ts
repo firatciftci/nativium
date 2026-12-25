@@ -81,7 +81,9 @@ it("signs an Android release with the app's own key, and with the debug key only
     String.raw`-keystore \"${homedir().replaceAll("\\", "/")}/upload.jks\"`,
   );
   vi.stubEnv("GRADLE_USER_HOME", "/gradle");
-  expect(androidBuild(false)).toContain("/gradle/gradle.properties:");
+  expect(androidBuild(false)).toContain(
+    `${path.join("/gradle", "gradle.properties")}:`,
+  );
   vi.unstubAllEnvs();
   const debug = androidBuild(true);
   expect(signedWith(debug)).toEqual(['signingConfigs.getByName("debug")']);

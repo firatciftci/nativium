@@ -2,7 +2,7 @@ import type { Plugin } from "vite";
 import { modulePath } from "@nativium/core/internal/build";
 import { createContext, runInContext } from "node:vm";
 import { expect, it } from "vitest";
-import { lazyParts } from "#parts";
+import { lazyParts, lazyPartsModule } from "#parts";
 import { emitWorkers } from "#workers";
 
 type Hooks = {
@@ -40,6 +40,25 @@ async function emitted(): Promise<Map<string, string>> {
   );
   return files;
 }
+
+it.each(["/", "\\"])(
+  "keeps the parts out of a worker whose modules Rolldown names with %s",
+  async (separator) => {
+    const native = (name: string): string =>
+      modulePath(name).replaceAll("/", () => separator);
+    const plugin = lazyPartsModule("es2024") as Plugin & Hooks;
+    expect(await plugin.load(native("web/dom-parts"))).toBe("");
+    expect(await plugin.load(native("web/parts"))).toContain("whenPartLoads");
+    expect(() => {
+      void plugin.generateBundle.call(
+        { emitFile: () => {} },
+        {},
+        { main: { moduleIds: [native("web/parts/streams")] } },
+      );
+    }).toThrow("belongs to the streams part");
+  },
+  120_000,
+);
 
 it("loads the web streams and EventSource polyfills in a worker on first use", async () => {
   const files = await emitted();

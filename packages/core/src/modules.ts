@@ -3,8 +3,12 @@ import { fileURLToPath } from "node:url";
 
 const EXT = path.extname(import.meta.filename);
 
+export function forwardSlashes(file: string): string {
+  return file.replaceAll("\\", "/");
+}
+
 export const SOURCE_ROOT = path.posix.normalize(
-  fileURLToPath(new URL(".", import.meta.url)).replaceAll("\\", "/"),
+  forwardSlashes(fileURLToPath(new URL(".", import.meta.url))),
 );
 
 export function modulePath(name: string): string {

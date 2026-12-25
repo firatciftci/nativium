@@ -1,5 +1,6 @@
 import type { Plugin } from "vite";
 import {
+  forwardSlashes,
   modulePath,
   PARTS_GLOBAL,
   PARTS_PATH,
@@ -85,7 +86,9 @@ function isOwnModule(name: string, id: string): boolean {
 function checkReach(
   bundle: Record<string, { type: string; moduleIds?: Array<string> }>,
 ): void {
-  const ids = Object.values(bundle).flatMap((output) => output.moduleIds ?? []);
+  const ids = Object.values(bundle)
+    .flatMap((output) => output.moduleIds ?? [])
+    .map((id) => forwardSlashes(id));
   for (const id of ids) {
     const name = PART_NAMES.find((candidate) => isOwnModule(candidate, id));
     if (name != null)
@@ -241,8 +244,9 @@ export function lazyPartsModule(target: string): Plugin {
   return {
     name: "nativium:lazy-parts-module",
     async load(id) {
-      if (DOM_PARTS_MODULES.has(id)) return "";
-      if (id !== PARTS_MODULE) return null;
+      const file = forwardSlashes(id);
+      if (DOM_PARTS_MODULES.has(file)) return "";
+      if (file !== PARTS_MODULE) return null;
       current.built ??= buildParts(target);
       const { workerShared } = await current.built;
       return partsModule(workerShared);

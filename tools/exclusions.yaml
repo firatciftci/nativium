@@ -1679,3 +1679,13 @@
   kind: known difference
   reason: "A bug of ours on iOS: a page that a reload replaced still runs its last task, and a call that task makes to the host reports an error. Chromium reports nothing."
   track: native
+- file: packages/cli/test/xcode-output.test.ts
+  match: it.skipIf(process.platform === "win32")
+  kind: environment guard
+  reason: The test stands in for xcodebuild with a shell script, which Windows can't run, and Xcode exists only on macOS.
+  track: release
+- file: packages/cli/test/token.test.ts
+  match: runIf(process.platform === "win32")
+  kind: environment guard
+  reason: Windows has no file modes, so there the test reads the file's access list with icacls.
+  track: release

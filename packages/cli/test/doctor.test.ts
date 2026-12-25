@@ -16,6 +16,7 @@ import { doctor, report } from "#doctor";
 const emptyHome = mkdtempSync(path.join(tmpdir(), "nativium-home-"));
 beforeEach(() => {
   vi.stubEnv("HOME", emptyHome);
+  vi.stubEnv("USERPROFILE", emptyHome);
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -24,9 +25,26 @@ afterAll(() => {
   rmSync(emptyHome, { recursive: true, force: true });
 });
 
-const HOME = "/Users/ada";
-const SDK = `${HOME}/Library/Android/sdk`;
-const SDKMAN = `${HOME}/.sdkman/candidates/java`;
+const HOME = path.normalize("/Users/ada");
+const SDK = path.join(HOME, "Library", "Android", "sdk");
+const SDKMANAGER = path.join(
+  SDK,
+  "cmdline-tools",
+  "latest",
+  "bin",
+  "sdkmanager",
+);
+const EMULATOR = path.join(SDK, "emulator", "emulator");
+const SDKMAN = path.join(HOME, ".sdkman", "candidates", "java");
+
+function byPath<T>(entries: Record<string, T>): Map<string, T> {
+  return new Map(
+    Object.entries(entries).map(([file, value]) => [
+      path.normalize(file),
+      value,
+    ]),
+  );
+}
 
 const RUNTIMES = JSON.stringify({
   runtimes: [
@@ -85,8 +103,11 @@ const HEALTHY: Required<Fake> = {
 };
 
 function fake(changes: Fake = {}): System {
-  const files = { ...HEALTHY.files, ...changes.files };
-  const directories = { ...HEALTHY.directories, ...changes.directories };
+  const files = byPath({ ...HEALTHY.files, ...changes.files });
+  const directories = byPath({
+    ...HEALTHY.directories,
+    ...changes.directories,
+  });
   const commands = { ...HEALTHY.commands, ...changes.commands };
   return {
     os: changes.os ?? HEALTHY.os,
@@ -100,8 +121,8 @@ function fake(changes: Fake = {}): System {
       if (output == null) throw new Error(`${command} failed`);
       return output;
     },
-    read: (file) => files[file] ?? null,
-    list: (directory) => directories[directory] ?? [],
+    read: (file) => files.get(file) ?? null,
+    list: (directory) => directories.get(directory) ?? [],
   };
 }
 
@@ -129,7 +150,7 @@ describe("nativium doctor", () => {
       "iPhone 18 Pro (iOS 27.3)",
     );
     expect(byId(checks, "jdk")?.detail).toBe(
-      `21.0.13 in ${SDKMAN}/21-tem/Contents/Home`,
+      `21.0.13 in ${path.join(SDKMAN, "21-tem", "Contents", "Home")}`,
     );
     expect(byId(checks, "android-devices")?.detail).toBe("Pixel_9");
   });
@@ -237,7 +258,7 @@ describe("nativium doctor", () => {
     expect(byId(licensed, "android-platform")?.status).toBe("warning");
     expect(byId(licensed, "android-ndk")).toMatchObject({
       status: "warning",
-      fix: `Run \`${SDK}/cmdline-tools/latest/bin/sdkmanager "ndk;30.0.16248370"\`.`,
+      fix: `Run \`${SDKMANAGER} "ndk;30.0.16248370"\`.`,
     });
     const unlicensed = await doctor(
       { ...fake({ directories: missing }), read: () => null },
@@ -245,7 +266,7 @@ describe("nativium doctor", () => {
     );
     expect(byId(unlicensed, "android-platform")).toMatchObject({
       status: "error",
-      fix: `Run \`${SDK}/cmdline-tools/latest/bin/sdkmanager --licenses\`.`,
+      fix: `Run \`${SDKMANAGER} --licenses\`.`,
     });
   });
 
@@ -254,7 +275,7 @@ describe("nativium doctor", () => {
       fake({
         commands: {
           "adb devices": "List of devices attached\n\n",
-          [`${SDK}/emulator/emulator -list-avds`]:
+          [`${EMULATOR} -list-avds`]:
             "INFO    | Storing crashdata in: /tmp/android-ada/emu-crash.db\nPixel_9\n",
         },
       }),
@@ -262,13 +283,13 @@ describe("nativium doctor", () => {
     );
     expect(byId(checks, "android-devices")).toMatchObject({
       status: "warning",
-      fix: `Start one with \`${SDK}/emulator/emulator -avd Pixel_9\` (or connect a phone with USB debugging on).`,
+      fix: `Start one with \`${EMULATOR} -avd Pixel_9\` (or connect a phone with USB debugging on).`,
     });
     const noAdb = await doctor(fake({ commands: { "adb version": null } }), [
       "android",
     ]);
     expect(byId(noAdb, "adb")?.fix).toBe(
-      `Run \`export PATH="${SDK}/platform-tools:$PATH"\` and add it to your shell profile.`,
+      `Run \`export PATH="${path.join(SDK, "platform-tools")}:$PATH"\` and add it to your shell profile.`,
     );
   });
 

@@ -8,7 +8,9 @@ import { afterAll, expect, it, vi } from "vitest";
 
 type Answer = { url?: string; code?: string; key?: string };
 
-const root = realpathSync(mkdtempSync(path.join(tmpdir(), "sn-module-cache-")));
+const root = realpathSync.native(
+  mkdtempSync(path.join(tmpdir(), "sn-module-cache-")),
+);
 const SHOWN = path.join(root, "shown.js");
 const shown = (text: string): string =>
   `export const text = ${JSON.stringify(text)};\nif (import.meta.hot) import.meta.hot.accept((next) => { document.body.textContent = next.text; });\n`;

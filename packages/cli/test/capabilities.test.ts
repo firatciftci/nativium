@@ -10,6 +10,7 @@ import { iosProject, plist, privacyManifest, requiredReasons } from "#ios";
 import { privacyDraft } from "#privacy";
 import { bundleApp } from "nativium/internal/build";
 
+const EXTENSION = path.resolve("/app/ios/NotificationService");
 const HOST = { directory: "/hosts/ios", checkout: null, version: "0" };
 
 const outs: Array<string> = [];
@@ -242,10 +243,7 @@ it("writes entitlements, the privacy manifest, extensions, and hook changes into
     ios: {
       ...app.linked.ios,
       extensions: [
-        {
-          kind: "notification-service" as const,
-          sources: "/app/ios/NotificationService",
-        },
+        { kind: "notification-service" as const, sources: EXTENSION },
       ],
     },
   };
@@ -273,7 +271,7 @@ it("writes entitlements, the privacy manifest, extensions, and hook changes into
   });
   expect(project.project.files).toContainEqual({
     kind: "folder",
-    path: "/app/ios/NotificationService",
+    path: EXTENSION,
     "target-membership": ["NotificationService"],
   });
   expect(project.plists.NotificationService).toMatchObject({

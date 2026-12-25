@@ -74,7 +74,15 @@ const JAVA_KEYWORDS = new Set(
   ),
 );
 const IOS_SOURCE =
-  /(?:\.(?:swift|mm?|[chs]|cc|cpp|cxx|hh|hpp|modulemap|md|txt)|\/\.[^/]+)$/i;
+  /(?:\.(?:swift|mm?|[chs]|cc|cpp|cxx|hh|hpp|modulemap|md|txt)|[/\\]\.[^/\\]+)$/i;
+
+export function isIOSSource(file: string): boolean {
+  return IOS_SOURCE.test(file);
+}
+
+function inPackage(directory: string, file: string): string {
+  return path.relative(directory, file).replaceAll("\\", "/");
+}
 
 function specFiles(directory: string): Array<string> {
   if (!existsSync(directory)) return [];
@@ -113,7 +121,7 @@ function problemOf(
   { subject, rule }: Reference,
   where: string,
 ): string {
-  return `${linked.name}: ${path.relative(linked.directory, file)} ${subject}. It must be ${rule}, ${where}; add it there, or correct the spec.`;
+  return `${linked.name}: ${inPackage(linked.directory, file)} ${subject}. It must be ${rule}, ${where}; add it there, or correct the spec.`;
 }
 
 function referencesOf(
@@ -270,7 +278,7 @@ function checkImplementations(
         ? `"${spec.type}${suffix}"`
         : `{ ${platform === "ios" ? "uikit" : "view"}: "${spec.type}${suffix}" }`;
     throw new Error(
-      `${owner}: ${path.relative(directory, file)} names no ${platform === "ios" ? "iOS" : "Android"} implementation of ${spec.name}; add ${platform}: ${example} to its options`,
+      `${owner}: ${inPackage(directory, file)} names no ${platform === "ios" ? "iOS" : "Android"} implementation of ${spec.name}; add ${platform}: ${example} to its options`,
     );
   }
 }
@@ -282,7 +290,7 @@ function checkTypes(
 ): void {
   const types = new Map<string, string>();
   for (const { spec, file } of specs) {
-    const relative = path.relative(directory, file);
+    const relative = inPackage(directory, file);
     const generated = [
       `${spec.type}Spec`,
       ...[...spec.records, ...spec.enums, ...spec.unions, ...spec.classes].map(
@@ -372,9 +380,9 @@ function checkFolders(
       );
   const sources = filesIn(path.join(directory, "ios"));
   for (const file of sources)
-    if (!IOS_SOURCE.test(file))
+    if (!isIOSSource(file))
       throw new Error(
-        `${owner}: ${path.relative(directory, file)} isn't source code, and the ios folder compiles into a library; move it out of ios and list it in nativium.ios.resources in ${manifest}`,
+        `${owner}: ${inPackage(directory, file)} isn't source code, and the ios folder compiles into a library; move it out of ios and list it in nativium.ios.resources in ${manifest}`,
       );
 }
 

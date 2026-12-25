@@ -16,7 +16,7 @@ const CORE = path.join(path.dirname(INTEGRATION), path.sep);
 type Answer = { url?: string; id?: string; code?: string; key?: string };
 
 const temporary = (name: string): string =>
-  realpathSync(mkdtempSync(path.join(tmpdir(), name)));
+  realpathSync.native(mkdtempSync(path.join(tmpdir(), name)));
 const root = temporary("sn-dev-engine-app-");
 const shell = temporary("sn-dev-engine-shell-");
 writeFileSync(path.join(root, "style.css"), "p { color: green; }\n");

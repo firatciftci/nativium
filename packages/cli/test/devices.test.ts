@@ -22,6 +22,7 @@ import {
 const emptyHome = mkdtempSync(path.join(tmpdir(), "nativium-home-"));
 beforeEach(() => {
   vi.stubEnv("HOME", emptyHome);
+  vi.stubEnv("USERPROFILE", emptyHome);
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -90,6 +91,7 @@ describe("nativeDevices", () => {
 });
 
 vi.stubEnv("HOME", emptyHome);
+vi.stubEnv("USERPROFILE", emptyHome);
 const devices = await nativeDevices(run);
 vi.unstubAllEnvs();
 
@@ -248,6 +250,7 @@ describe("leased emulators", () => {
   beforeEach(() => {
     asked.length = 0;
     vi.stubEnv("HOME", home);
+    vi.stubEnv("USERPROFILE", home);
   });
 
   afterEach(() => {

@@ -26,7 +26,7 @@ function pathDependencies(folder: string): Array<string> {
   if (!existsSync(file)) return [];
   const manifest = readFileSync(file, "utf8");
   return [...manifest.matchAll(/path\s*=\s*"([^"]+)"/g)].map(([, found = ""]) =>
-    path.relative(root, path.join(root, folder, found)),
+    path.posix.join(folder, found),
   );
 }
 

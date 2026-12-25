@@ -9,6 +9,7 @@ import {
 import { spawn } from "node:child_process";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -99,7 +100,7 @@ export const ENV = Object.fromEntries(
 );
 
 export async function stop(child: ChildProcess): Promise<void> {
-  if (child.exitCode != null) return;
+  if (child.exitCode != null || child.signalCode != null) return;
   const exited = new Promise((resolve) => child.once("exit", resolve));
   child.kill("SIGINT");
   await exited;
@@ -360,7 +361,9 @@ export function testRestart(name: string, title: string, file: string): void {
     const root = fileURLToPath(
       new URL(`../../../../frameworks/${name}`, import.meta.url),
     );
-    const app = mkdtempSync(path.join(tmpdir(), `nativium-${name}-`));
+    const scratch = fileURLToPath(new URL("../.scratch", import.meta.url));
+    mkdirSync(scratch, { recursive: true });
+    const app = mkdtempSync(path.join(scratch, `${name}-`));
     copyApp(root, path.join(app, name));
     const { child, output, started } = devServer(path.join(app, name), []);
     const hosts: Array<HeadlessHost> = [];

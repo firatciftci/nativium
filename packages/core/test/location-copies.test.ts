@@ -7,7 +7,8 @@ const require = createRequire(new URL("../package.json", import.meta.url));
 
 function anotherCSSOM(): object {
   for (const file of Object.keys(require.cache))
-    if (file.includes(CSSOM)) Reflect.deleteProperty(require.cache, file);
+    if (file.replaceAll("\\", "/").includes(CSSOM))
+      Reflect.deleteProperty(require.cache, file);
   return { ...(require(CSSOM) as object) };
 }
 

@@ -23,6 +23,7 @@ import {
   projectToken,
 } from "@nativium/core/internal/build";
 import { createHash } from "node:crypto";
+import path from "node:path";
 import { WebSocketServer } from "ws";
 import type { AllowedHosts } from "./guard.ts";
 import type { Mapped } from "./stack.ts";
@@ -48,14 +49,18 @@ export type Keyed = {
 
 export type Folders = { root: string; cacheDir: string };
 
+const servedFolder = (folder: string): string =>
+  path.posix.join("/@fs", folder);
+
 function canonicalURL(url: string, { root, cacheDir }: Folders): string {
   const unversioned = url.replaceAll(VERSION, "$1");
   const absolute =
     unversioned.startsWith("/") && !unversioned.startsWith("/@")
-      ? `/@fs${root}${unversioned}`
+      ? `${servedFolder(root)}${unversioned}`
       : unversioned;
-  return absolute.startsWith(`/@fs${cacheDir}/`)
-    ? `/@nativium-cache${absolute.slice(`/@fs${cacheDir}`.length)}`
+  const cache = servedFolder(cacheDir);
+  return absolute.startsWith(`${cache}/`)
+    ? `/@nativium-cache${absolute.slice(cache.length)}`
     : absolute;
 }
 

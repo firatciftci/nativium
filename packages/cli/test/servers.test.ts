@@ -91,7 +91,7 @@ it("names the process that already listens on a dev port", async () => {
   try {
     expect(await takenPort(port)).toMatch(
       new RegExp(
-        String.raw`^port ${port} is already in use by process ${process.pid} \(.+\); stop it or pass another --port$`,
+        `^port ${port} is already in use${process.platform === "win32" ? "; stop what listens there" : String.raw` by process ${process.pid} \(.+\); stop it`} or pass another --port$`,
       ),
     );
   } finally {

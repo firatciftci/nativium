@@ -39,58 +39,66 @@ try { runXcode(["-quiet", "-derivedDataPath", "derived", "build"], ${JSON.string
   return { status, stdout, stderr };
 }
 
-it("drops the line Xcode's -quiet prints for a task that only warned", () => {
-  const { status, stdout } = build(
-    String.raw`printf '%s\n' '${NOISE}' "SwiftCompile normal arm64 (in target 'App' from project 'App')" 'App.swift:2:7: warning: never used'`,
-  );
-  expect(status).toBe(0);
-  expect(stdout).toBe(
-    "SwiftCompile normal arm64 (in target 'App' from project 'App')\nApp.swift:2:7: warning: never used\n",
-  );
-});
+it.skipIf(process.platform === "win32")(
+  "drops the line Xcode's -quiet prints for a task that only warned",
+  () => {
+    const { status, stdout } = build(
+      String.raw`printf '%s\n' '${NOISE}' "SwiftCompile normal arm64 (in target 'App' from project 'App')" 'App.swift:2:7: warning: never used'`,
+    );
+    expect(status).toBe(0);
+    expect(stdout).toBe(
+      "SwiftCompile normal arm64 (in target 'App' from project 'App')\nApp.swift:2:7: warning: never used\n",
+    );
+  },
+);
 
-it("ends a failed build with each compiler error, its file, and its line, and prints the rest to stderr", () => {
-  const error =
-    "/app/ios/Lab.swift:36:11: error: cannot find 'DOMException' in scope";
-  const { status, stdout, stderr } = build(
-    `cat <<'END'\n${NOISE}\n${error}\n    throw DOMException.notAllowed(reason)\n${error}\nEND\necho '** BUILD FAILED **' >&2\nexit 65`,
-  );
-  expect(status).toBe(1);
-  expect(stdout).toBe(`thrown: ${error}\n\nxcodebuild exited with 65\n`);
-  expect(stderr).toBe(
-    `${error}\n    throw DOMException.notAllowed(reason)\n${error}\n** BUILD FAILED **\n`,
-  );
-});
+it.skipIf(process.platform === "win32")(
+  "ends a failed build with each compiler error, its file, and its line, and prints the rest to stderr",
+  () => {
+    const error =
+      "/app/ios/Lab.swift:36:11: error: cannot find 'DOMException' in scope";
+    const { status, stdout, stderr } = build(
+      `cat <<'END'\n${NOISE}\n${error}\n    throw DOMException.notAllowed(reason)\n${error}\nEND\necho '** BUILD FAILED **' >&2\nexit 65`,
+    );
+    expect(status).toBe(1);
+    expect(stdout).toBe(`thrown: ${error}\n\nxcodebuild exited with 65\n`);
+    expect(stderr).toBe(
+      `${error}\n    throw DOMException.notAllowed(reason)\n${error}\n** BUILD FAILED **\n`,
+    );
+  },
+);
 
 it("ends a failed Gradle build with each Kotlin, Java, and C++ error, its file, and its line", () => {
+  const output = String.raw`e: file:///app/android/Lab.kt:72:23 Initializer type mismatch: expected 'Int', actual 'String'.
+e: file:///C:/app/android/Lab.kt:72:23 Unresolved reference 'x'.
+/app/android/Lab.java:9: error: cannot find symbol
+C:\app\android\Lab.java:9: error: cannot find symbol
+/app/android/lab.cpp:4:3: error: use of undeclared identifier 'x'
+FAILURE: Build failed with an exception.`;
   expect(() =>
     runGradle(
-      "/bin/sh",
-      [
-        "-c",
-        `cat >&2 <<'END'
-e: file:///app/android/Lab.kt:72:23 Initializer type mismatch: expected 'Int', actual 'String'.
-/app/android/Lab.java:9: error: cannot find symbol
-/app/android/lab.cpp:4:3: error: use of undeclared identifier 'x'
-FAILURE: Build failed with an exception.
-END
-exit 1`,
-      ],
+      process.execPath,
+      ["-e", `console.error(${JSON.stringify(output)}); process.exit(1);`],
       tmpdir(),
       () => [],
     ),
   ).toThrow(
-    `/app/android/Lab.kt:72:23: error: Initializer type mismatch: expected 'Int', actual 'String'.
+    String.raw`/app/android/Lab.kt:72:23: error: Initializer type mismatch: expected 'Int', actual 'String'.
+C:/app/android/Lab.kt:72:23: error: Unresolved reference 'x'.
 /app/android/Lab.java:9: error: cannot find symbol
+C:\app\android\Lab.java:9: error: cannot find symbol
 /app/android/lab.cpp:4:3: error: use of undeclared identifier 'x'
 
-/bin/sh exited with 1`,
+${process.execPath} exited with 1`,
   );
 });
 
-it("keys SwiftPM's manifest cache on the files of the iOS host, which Package.swift reads", () => {
-  const { stdout } = build(String.raw`printf '%s\n' "$NATIVIUM_IOS_LAYOUT"`);
-  expect(stdout.trim().split(",")).toEqual(
-    expect.arrayContaining(["Package.swift", "Sources"]),
-  );
-});
+it.skipIf(process.platform === "win32")(
+  "keys SwiftPM's manifest cache on the files of the iOS host, which Package.swift reads",
+  () => {
+    const { stdout } = build(String.raw`printf '%s\n' "$NATIVIUM_IOS_LAYOUT"`);
+    expect(stdout.trim().split(",")).toEqual(
+      expect.arrayContaining(["Package.swift", "Sources"]),
+    );
+  },
+);
