@@ -14,7 +14,8 @@ internal class TapHighlight(context: Context) : View(context) {
   private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
   private val path = Path()
   private var shownAt = 0L
-  private var isFading = false
+  var isFading = false
+    private set
 
   init {
     isClickable = false

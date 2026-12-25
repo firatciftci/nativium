@@ -1050,7 +1050,7 @@ pub fn markup(
 }
 
 pub struct Clip {
-    pub list: DisplayList,
+    pub list: std::sync::Arc<DisplayList>,
     pub levels: Vec<(usize, usize)>,
 }
 
@@ -1101,12 +1101,21 @@ pub fn clip(
         .collect();
     let text = markup.text;
     if !levels.is_empty() {
-        return Some((text, Some(Clip { list, levels })));
+        return Some((
+            text,
+            Some(Clip {
+                list: std::sync::Arc::new(list),
+                levels,
+            }),
+        ));
     }
     let levels = vec![(list.clips.len(), 0)];
     Some((
         text,
-        list.commands.is_empty().then_some(Clip { list, levels }),
+        list.commands.is_empty().then_some(Clip {
+            list: std::sync::Arc::new(list),
+            levels,
+        }),
     ))
 }
 

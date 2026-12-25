@@ -85,6 +85,7 @@ internal class Tracks(private val root: NativiumView) : Choreographer.FrameCallb
       at += count * stride
       val track = Track(node, scroller, isVertical, isTransform, begin, period, repeat, before, after, times, values)
       if (scroller < 0) {
+        scrolled.remove(key)
         tracks[key] = track
       } else {
         tracks.remove(key)
@@ -100,6 +101,20 @@ internal class Tracks(private val root: NativiumView) : Choreographer.FrameCallb
     for (track in scrolled.values) {
       if (track.scroller == id) play(track, abs(if (track.isVertical) y else x).toDouble())
     }
+  }
+
+  fun transforms(): Pair<IntArray, FloatArray> {
+    val now = System.nanoTime() / 1_000_000.0
+    val shown = (tracks.values + scrolled.values).mapNotNull { track -> if (track.isTransform) shown(track, now)?.let { track.node to it } else null }
+    val values = FloatArray(shown.size * 9)
+    for ((at, entry) in shown.withIndex()) entry.second.copyInto(values, at * 9)
+    return IntArray(shown.size) { shown[it].first } to values
+  }
+
+  private fun shown(track: Track, now: Double): FloatArray? {
+    val view = root.nodeView(track.node) ?: return null
+    if (track.scroller >= 0 || !view.composited) return view.played
+    return FloatArray(track.stride).also { sample(track, now, it) }
   }
 
   private fun play(track: Track, position: Double) {

@@ -27,6 +27,8 @@ import org.json.JSONObject
 
 internal typealias FieldAnswer = (String?, Int, Int) -> Unit
 
+internal class Hit(val target: Int = NodeView.NONE, val resizer: Int = NodeView.NONE, val touchAction: Int = TOUCH_AUTO)
+
 internal class NativeHost(private val page: NativiumView, baseURL: String, url: String) : NativeSink, NetworkSink {
   private val view: NativiumView
     get() {
@@ -271,19 +273,20 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
 
   fun fontsChanged() { if (handle != 0L) nativeFontsChanged(handle) }
 
-  fun tapHighlight(id: Int): FloatArray = if (handle == 0L) FloatArray(0) else nativeTapHighlight(handle, id)
+  fun tapHighlight(id: Int, press: Int) { if (handle != 0L) nativeTapHighlight(handle, id, press) }
 
-  fun hitTest(x: Float, y: Float): Int = if (handle == 0L) NodeView.NONE else nativeHitTest(handle, x, y)
+  fun tapHighlighted(press: Int, values: FloatArray) = view.tapHighlighted(press, values)
 
-  fun touchAction(id: Int): Int = if (handle == 0L || id == NodeView.NONE) TOUCH_AUTO else nativeTouchAction(handle, id)
+  fun hit(surface: Int, x: Float, y: Float): Hit {
+    if (handle == 0L) return Hit()
+    val (played, transforms) = view.tracks.transforms()
+    val (target, resizer, touchAction) = nativeHit(handle, surface, x, y, played, transforms)
+    return if (target == NodeView.NONE) Hit() else Hit(target, resizer, touchAction)
+  }
 
-  fun resizeBegin(surface: Int, x: Float, y: Float): Int =
-    if (handle == 0L) NodeView.NONE else nativeResizeBegin(handle, surface, x, y)
+  fun resizeBegin(id: Int, x: Float, y: Float) { if (handle != 0L) nativeResizeBegin(handle, id, x, y) }
 
-  fun resizeMove(x: Float, y: Float): FloatArray? = if (handle == 0L) null else nativeResizeMove(handle, x, y)
-
-  fun hitTestSurface(surface: Int, x: Float, y: Float): Int =
-    if (handle == 0L) NodeView.NONE else nativeHitTestSurface(handle, surface, x, y)
+  fun resizeMove(id: Int, x: Float, y: Float) { if (handle != 0L) nativeResizeMove(handle, id, x, y) }
 
   fun surface(id: Int, width: Float, insets: FloatArray?) { if (handle != 0L) nativeSurface(handle, id, width, insets) }
 
@@ -361,10 +364,8 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
 
   fun action(id: Int, name: String, value: String = ""): Boolean {
     takeInputs()
-    return handle != 0L && nativeAction(handle, id, name, value, true)
+    return handle != 0L && nativeAction(handle, id, name, value)
   }
-
-  fun resized(id: Int, size: String) { if (handle != 0L) nativeAction(handle, id, "resize", size, false) }
 
   fun hardwareKey(code: String, key: String, down: Boolean, modifiers: Int, repeat: Boolean): Boolean {
     takeInputs()
@@ -851,14 +852,12 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
   private external fun nativeInvalidateFonts(handle: Long)
   private external fun nativeFontStatus(handle: Long, index: Int, status: Int)
   private external fun nativeFontsChanged(handle: Long)
-  private external fun nativeHitTest(handle: Long, x: Float, y: Float): Int
+  private external fun nativeHit(handle: Long, surface: Int, x: Float, y: Float, played: IntArray, transforms: FloatArray): IntArray
 
-  private external fun nativeTapHighlight(handle: Long, id: Int): FloatArray
-  private external fun nativeTouchAction(handle: Long, id: Int): Int
-  private external fun nativeResizeBegin(handle: Long, surface: Int, x: Float, y: Float): Int
-  private external fun nativeResizeMove(handle: Long, x: Float, y: Float): FloatArray?
+  private external fun nativeTapHighlight(handle: Long, id: Int, press: Int)
+  private external fun nativeResizeBegin(handle: Long, id: Int, x: Float, y: Float)
+  private external fun nativeResizeMove(handle: Long, id: Int, x: Float, y: Float)
   private external fun nativeSnap(handle: Long, id: Int, x: Float, y: Float, dx: Float, dy: Float): FloatArray?
-  private external fun nativeHitTestSurface(handle: Long, surface: Int, x: Float, y: Float): Int
   private external fun nativeSurface(handle: Long, id: Int, width: Float, insets: FloatArray?)
   private external fun nativeDeliverSpec(
     handle: Long,
@@ -898,7 +897,7 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
   private external fun nativeRoleName(code: Int): String
   private external fun nativeA11yFind(handle: Long, start: Int, key: String, forwards: Boolean): Int
   private external fun nativeA11yFindKeys(): String
-  private external fun nativeAction(handle: Long, id: Int, name: String, value: String, waits: Boolean): Boolean
+  private external fun nativeAction(handle: Long, id: Int, name: String, value: String): Boolean
   private external fun nativeHardwareKey(handle: Long, code: String, key: String, down: Boolean, modifiers: Int, repeat: Boolean): Boolean
   private external fun nativeBack(handle: Long, animated: Boolean): Boolean
 

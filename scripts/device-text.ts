@@ -513,19 +513,22 @@ const HALVES = [
   /nativeBreakHalves.* used the core from the UI thread's half/,
   /nativeBreakHalves.* used the runtime from the UI thread's half/,
   /dataOf\(.* used the committed tree from JavaScript's half/,
+  /\bhit\(.* used the committed tree from JavaScript's half/,
   /NativeHost\.requestFrame used a view from JavaScript's half/,
 ];
 
 async function halves(dev: Awaited<ReturnType<typeof startDev>>) {
   await dev.drive("eval", [
-    '__nativium.keys(["halves-probe:", "scroll-probe:"], 0)',
+    '__nativium.keys(["halves-probe:", "scroll-probe:", "highlight-probe:"], 0)',
   ]);
   let found: unknown;
   let scrolled: unknown;
+  let highlighted: unknown;
   await isEventually(async () => {
     found = await dev.drive("eval", ["globalThis.__halvesProbe"]);
     scrolled = await dev.drive("eval", ["globalThis.__scrollProbe"]);
-    return typeof found === "string" && scrolled != null;
+    highlighted = await dev.drive("eval", ["globalThis.__highlightProbe"]);
+    return typeof found === "string" && scrolled != null && highlighted != null;
   }, 30_000);
   const text = typeof found === "string" ? found : "";
   for (const violation of HALVES)
@@ -536,6 +539,51 @@ async function halves(dev: Awaited<ReturnType<typeof startDev>>) {
   if (Number(scrolled) !== 900)
     throw new Error(
       `a scroll to 900 made while a scroll to 100 was drawn left the core at ${String(scrolled)}`,
+    );
+  if (highlighted !== "hidden fading")
+    throw new Error(
+      `tap highlights that came after a canceled press and after a finished one were ${String(highlighted)}, wanted hidden fading`,
+    );
+}
+
+const MOVING = `(() => {
+  const style = document.createElement("style");
+  style.textContent = "@keyframes sn-moving { to { transform: translateX(300px) } } @keyframes sn-turning { to { transform: translateX(300px) rotate(1deg) } } #sn-moving { position: fixed; z-index: 9; left: 0; top: 0; width: 40px; height: 40px; animation: sn-moving 10s linear infinite } #sn-moving.turning { animation: sn-turning 10s linear infinite } #sn-moving.scrolling { animation: sn-turning linear both; animation-timeline: scroll(root); animation-range: 0px 1000px }";
+  const box = document.createElement("div");
+  box.id = "sn-moving";
+  const tall = document.createElement("div");
+  tall.style.height = "3000px";
+  document.body.append(style, box, tall);
+  globalThis.__move = (name) => { box.className = name; };
+  globalThis.__unmove = () => { style.remove(); box.remove(); tall.remove(); };
+})()`;
+
+const MOVES: Array<[string, RegExp]> = [
+  ["", /^(?:surface|window): hit missed, held, hit missed$/],
+  ["turning", /^window: hit missed, held, hit missed$/],
+  ["scrolling", /^window: hit hit, scrolled, hit missed$/],
+  ["turning", /^window: hit missed, held, hit missed$/],
+];
+
+async function moving(dev: Awaited<ReturnType<typeof startDev>>) {
+  await dev.drive("eval", [MOVING]);
+  const wrong = new Array<string>();
+  for (const [name, wanted] of MOVES) {
+    await dev.drive("eval", [
+      `(globalThis.__touchProbe = undefined, __move(${JSON.stringify(name)}))`,
+    ]);
+    await delay(2000);
+    await dev.drive("eval", ['__nativium.keys(["touch-probe:"], 0)']);
+    await delay(4000);
+    const found = String(await dev.drive("eval", ["globalThis.__touchProbe"]));
+    process.stdout.write(`touches on a moving box "${name}": ${found}\n`);
+    if (!wanted.test(found))
+      wrong.push(`"${name}" gave ${found}, wanted ${String(wanted)}`);
+  }
+  await dev.drive("eval", ["globalThis.__unmove()"]);
+  if (wrong.length > 0)
+    throw new Error(
+      `touches where an animated box is drawn, and where it was at rest, went wrong: ${wrong.join("; ")}`,
     );
 }
 
@@ -564,6 +612,7 @@ async function native(): Promise<Result> {
       ]);
     await delay(3000);
     if (platform === "android") {
+      await moving(dev);
       await halves(dev);
       await probeAll(dev);
     }

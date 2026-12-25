@@ -363,10 +363,14 @@ impl Core {
         if self.scroll_markers.hoisted == 0 || !self.in_viewport(x, y) {
             return serde_json::Value::Null;
         }
-        let Some(hit) = self.hit_walk(HTML, x, y, &mut None) else {
+        let hit = self
+            .placed_scene(HTML)
+            .and_then(|placed| placed.walk(Some(self)).hit(x, y))
+            .and_then(|hit| self.render.get(hit.index as usize));
+        let Some(hit) = hit else {
             return serde_json::Value::Null;
         };
-        let found = std::iter::successors(Some(hit), |&id| self.tree.get(id)?.parent)
+        let found = std::iter::successors(Some(hit.style_of), |&id| self.tree.get(id)?.parent)
             .take_while(|&id| is_pseudo(id))
             .find_map(|id| {
                 let pseudo = Pseudo::of_tag(&self.tree.element(id)?.tag)?;

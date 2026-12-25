@@ -21,6 +21,7 @@ pub mod font;
 pub mod generated;
 pub mod glyph;
 pub mod grid;
+pub mod hits;
 mod initial;
 mod invalidation;
 pub mod keepalive;
@@ -74,6 +75,7 @@ pub mod viewport;
 mod web_fonts;
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use layout::{Frame, Layout, LayoutState, RenderNode, SurfaceSpec};
 use style::{ComputedStyle, Display, Env, Reach, Styler};
@@ -291,7 +293,7 @@ struct Drawing {
     offset: [f32; 2],
     size: [f32; 2],
     markup: vector::Markup,
-    list: std::cell::OnceCell<vector::DisplayList>,
+    list: std::cell::OnceCell<Arc<vector::DisplayList>>,
     members: Vec<(NodeId, Member)>,
     ids: rustc_hash::FxHashMap<(NodeId, u8, u32), NodeId>,
 }
@@ -612,17 +614,12 @@ pub struct Core {
     transitions: view_transition::Transitions,
     spinners: rustc_hash::FxHashMap<NodeId, (f64, u32)>,
     resizing: Option<resizer::Drag>,
-    hits: std::cell::RefCell<rustc_hash::FxHashMap<NodeId, Rc<HitPlan>>>,
-    trees: std::cell::RefCell<rustc_hash::FxHashMap<(usize, usize), Rc<stack::PaintTree>>>,
+    hits: std::cell::RefCell<Option<Arc<hits::Scene>>>,
+    placed: std::cell::RefCell<Vec<Rc<hits::Placed>>>,
+    trees: std::cell::RefCell<rustc_hash::FxHashMap<(usize, usize), Arc<stack::PaintTree>>>,
     paint_changed: bool,
     scrolls: u64,
     initial_style: Option<(style::Env, Rc<ComputedStyle>)>,
-}
-
-struct HitPlan {
-    tree: Rc<stack::PaintTree>,
-    placements: Vec<paint::Projective>,
-    reach: Vec<Option<[f32; 4]>>,
 }
 
 impl Core {
@@ -743,6 +740,7 @@ impl Core {
             spinners: rustc_hash::FxHashMap::default(),
             resizing: None,
             hits: std::cell::RefCell::default(),
+            placed: std::cell::RefCell::default(),
             trees: std::cell::RefCell::default(),
             paint_changed: true,
             scrolls: 0,
@@ -3327,7 +3325,7 @@ impl Core {
             styles: self.changes.styles.len(),
         };
         self.tree.recycle();
-        self.hits.get_mut().clear();
+        self.forget_hits();
         let changed = std::mem::take(&mut self.paint_changed)
             || ids_changed
             || rebuilt
@@ -3474,7 +3472,7 @@ impl Core {
             changed = true;
         }
         if changed {
-            self.hits.get_mut().clear();
+            self.forget_hits();
         }
     }
 
@@ -3679,20 +3677,6 @@ impl Core {
         }
     }
 
-    fn range_of(&self, root: NodeId) -> Option<std::ops::Range<usize>> {
-        if root == HTML {
-            return Some(0..self.main_len);
-        }
-        let mut start = self.main_len;
-        for (id, nodes) in &self.surface_nodes {
-            if *id == root {
-                return Some(start..start + nodes.len());
-            }
-            start += nodes.len();
-        }
-        None
-    }
-
     fn sync_drawings(&mut self) {
         let mut forced = std::mem::take(&mut self.redraw);
         if self.ids_changed {
@@ -3794,7 +3778,7 @@ impl Core {
             let key = std::hash::Hasher::finish(&hasher).max(1);
             let list = std::cell::OnceCell::new();
             if !markup.foreign.is_empty() {
-                let _ = list.set(vector::build(&markup, offset, self.env.scale));
+                let _ = list.set(Arc::new(vector::build(&markup, offset, self.env.scale)));
             }
             let tree = &self.tree;
             self.foreign.retain(|&object, _| {
@@ -4382,7 +4366,7 @@ impl Core {
         decoded
     }
 
-    fn sync_masks(&mut self) -> Option<Rc<stack::PaintTree>> {
+    fn sync_masks(&mut self) -> Option<Arc<stack::PaintTree>> {
         let images = std::mem::take(&mut self.images_changed);
         let moved = self.fresh_layout() || images || self.ids_changed || self.paint_changed;
         if !moved && self.fresh_styles().is_empty() {
@@ -4432,7 +4416,7 @@ impl Core {
                 .map(|mask| mask.signature.bounds);
             let bounds = kept.unwrap_or_else(|| {
                 let (_, frames) = device_frames.get_or_insert_with(|| {
-                    let tree = Rc::new(self.paint_tree(0..self.render.len()));
+                    let tree = Arc::new(self.paint_tree(0..self.render.len()));
                     let frames = self.device_frames(&tree);
                     (tree, frames)
                 });
@@ -4643,12 +4627,18 @@ impl Core {
     }
 
     fn drawn(&self, svg: NodeId) -> Option<&vector::DisplayList> {
+        self.shared_list(svg).map(|list| &**list)
+    }
+
+    pub(crate) fn shared_list(&self, svg: NodeId) -> Option<&Arc<vector::DisplayList>> {
         let drawing = self.drawings.get(&svg)?;
-        Some(
-            drawing
-                .list
-                .get_or_init(|| vector::build(&drawing.markup, drawing.offset, self.env.scale)),
-        )
+        Some(drawing.list.get_or_init(|| {
+            Arc::new(vector::build(
+                &drawing.markup,
+                drawing.offset,
+                self.env.scale,
+            ))
+        }))
     }
 
     fn glyph(&self, id: NodeId) -> Option<(glyph::Glyph, values::Rgba)> {
@@ -5958,7 +5948,7 @@ impl Core {
         self.a11y.scrolled(id);
         let changed = self.scroll_offset(id) != (x, y);
         if changed {
-            self.hits.get_mut().clear();
+            self.placed.get_mut().clear();
             self.timing.invalidate();
             self.anchors.remove(&id);
             self.scroll_markers.pinned.clear();
@@ -6946,7 +6936,7 @@ impl Core {
         )
     }
 
-    fn hit_lines(&self, node: &RenderNode) -> impl Iterator<Item = [f32; 4]> + '_ {
+    pub(crate) fn hit_lines(&self, node: &RenderNode) -> impl Iterator<Item = [f32; 4]> + '_ {
         let group = tree::is_pseudo(node.id)
             && self
                 .tree
@@ -7040,10 +7030,12 @@ impl Core {
 
     pub fn hit_test(&mut self, x: f32, y: f32) -> Option<NodeId> {
         self.update();
-        if !self.in_viewport(x, y) {
-            return None;
-        }
-        self.hit_test_in(HTML, x, y).or(Some(HTML))
+        Some(
+            self.placed_scene(HTML)?
+                .walk(Some(self))
+                .hit_page(x, y)?
+                .target,
+        )
     }
 
     pub fn hit_test_all(&mut self, x: f32, y: f32) -> Vec<NodeId> {
@@ -7051,15 +7043,9 @@ impl Core {
         if !self.in_viewport(x, y) {
             return Vec::new();
         }
-        let mut sink = Some(Vec::new());
-        self.hit_walk(HTML, x, y, &mut sink);
-        let mut found: Vec<NodeId> = Vec::new();
-        for id in sink.unwrap_or_default() {
-            let id = self.tree.originating(id);
-            if !found.contains(&id) {
-                found.push(id);
-            }
-        }
+        let mut found = self
+            .placed_scene(HTML)
+            .map_or_else(Vec::new, |placed| placed.walk(Some(self)).hit_all(x, y));
         if !found.contains(&HTML) {
             found.push(HTML);
         }
@@ -7068,27 +7054,17 @@ impl Core {
 
     pub fn touch_action(&mut self, id: NodeId) -> u8 {
         self.update();
-        let mut action = style::TOUCH_AUTO;
-        let mut current = Some(id);
-        while let Some(node) = current {
-            if let Some(style) = self.style(node) {
-                action &= style.touch_action;
-                if node != HTML
-                    && node != tree::BODY
-                    && (style.overflow_x == Overflow::Scroll
-                        || style.overflow_y == Overflow::Scroll)
-                {
-                    break;
-                }
-            }
-            current = self.tree.get(node).and_then(|node| node.parent);
-        }
-        action
+        self.touch_of(id, &mut rustc_hash::FxHashMap::default())
     }
 
     pub fn hit_test_surface(&mut self, surface: NodeId, x: f32, y: f32) -> Option<NodeId> {
         self.update();
-        self.hit_test_in(surface, x, y)
+        Some(
+            self.placed_scene(surface)?
+                .walk(Some(self))
+                .hit(x, y)?
+                .target,
+        )
     }
 
     pub fn resizer(&self, id: NodeId) -> u8 {
@@ -7105,43 +7081,35 @@ impl Core {
         })
     }
 
-    fn resizer_hit(&mut self, surface: Option<NodeId>, x: f32, y: f32) -> Option<resizer::Drag> {
-        let hit = match surface {
-            Some(surface) => self.hit_test_surface(surface, x, y),
-            None => self.hit_test(x, y),
-        }?;
-        let owner =
-            std::iter::successors(Some(hit), |&id| self.render_node(id)?.parent).find(|&id| {
-                id == HTML
-                    || self.style(id).is_some_and(|style| {
-                        style.position != style::Position::Static
-                            || style.overflow_x != Overflow::Visible
-                            || style.overflow_y != Overflow::Visible
-                            || style.paint.has_transform()
-                            || style.opacity < 1.0
-                    })
-            })?;
-        let flags = self.resizer(owner);
-        let index = *self.render_index.get(&owner)?;
-        let size = [
-            self.render[index].frame.width,
-            self.render[index].frame.height,
-        ];
-        let borders =
-            [0, 1, 2, 3].map(|side| self.style(owner).map_or(0.0, |style| style.border(side)));
-        let placement = self.matrix(index, true)?;
-        let (lx, ly) = paint::unproject(&placement, x.floor(), y.floor())?;
-        (flags != 0 && resizer::touches(flags, size, borders, [lx, ly]))
-            .then(|| resizer::Drag::new(owner, flags, placement, [x, y], size))
-    }
-
     pub fn resizer_at(&mut self, surface: Option<NodeId>, x: f32, y: f32) -> Option<NodeId> {
-        self.resizer_hit(surface, x, y).map(|drag| drag.id)
+        self.update();
+        let placed = self.placed_scene(surface.unwrap_or(HTML))?;
+        let walk = placed.walk(Some(self));
+        let hit = match surface {
+            Some(_) => walk.hit(x, y),
+            None => walk.hit_page(x, y),
+        }?;
+        walk.resizer(hit, x, y)
     }
 
     pub fn resize_begin(&mut self, surface: Option<NodeId>, x: f32, y: f32) -> Option<NodeId> {
-        self.resizing = self.resizer_hit(surface, x, y);
-        self.resizing.as_ref().map(|drag| drag.id)
+        self.resizing = None;
+        let id = self.resizer_at(surface, x, y)?;
+        self.resize_from(id, x, y).then_some(id)
+    }
+
+    pub fn resize_from(&mut self, id: NodeId, x: f32, y: f32) -> bool {
+        self.update();
+        self.resizing = self.resize_drag(id, [x, y]);
+        self.resizing.is_some()
+    }
+
+    fn resize_drag(&self, id: NodeId, at: [f32; 2]) -> Option<resizer::Drag> {
+        let index = *self.render_index.get(&id)?;
+        let Frame { width, height, .. } = self.render[index].frame;
+        let flags = self.resizer(id);
+        let placement = self.matrix(index, true)?;
+        (flags != 0).then(|| resizer::Drag::new(id, flags, placement, at, [width, height]))
     }
 
     pub fn resize_move(&mut self, x: f32, y: f32) -> [Option<f32>; 2] {
@@ -7163,393 +7131,25 @@ impl Core {
         drag.sizes([x, y], [node.frame.width, node.frame.height], extra)
     }
 
-    fn hit_test_in(&self, root: NodeId, x: f32, y: f32) -> Option<NodeId> {
-        self.hit_walk(root, x, y, &mut None)
-            .map(|id| self.tree.originating(id))
+    fn forget_hits(&mut self) {
+        *self.hits.get_mut() = None;
+        self.placed.get_mut().clear();
     }
 
-    fn report(sink: &mut Option<Vec<NodeId>>, hit: NodeId) -> Option<NodeId> {
-        match sink {
-            Some(list) => {
-                list.push(hit);
-                None
-            }
-            None => Some(hit),
-        }
-    }
-
-    fn hit_walk(
-        &self,
-        root: NodeId,
-        x: f32,
-        y: f32,
-        sink: &mut Option<Vec<NodeId>>,
-    ) -> Option<NodeId> {
-        let (x, y) = (device::layout_unit(x), device::layout_unit(y));
-        let cached = self.hits.borrow().get(&root).cloned();
-        let plan = match cached {
-            Some(plan) => plan,
-            None => {
-                let plan = Rc::new(self.hit_plan(root)?);
-                self.hits.borrow_mut().insert(root, Rc::clone(&plan));
-                plan
-            }
-        };
-        plan.tree
-            .roots
-            .iter()
-            .rev()
-            .find_map(|&root| self.hit_node(&plan, root, x, y, sink))
-    }
-
-    pub(crate) fn shared_paint_tree(&self, range: std::ops::Range<usize>) -> Rc<stack::PaintTree> {
+    pub(crate) fn shared_paint_tree(&self, range: std::ops::Range<usize>) -> Arc<stack::PaintTree> {
         if self.dirty {
-            return Rc::new(self.paint_tree(range));
+            return Arc::new(self.paint_tree(range));
         }
         let key = (range.start, range.end);
         if let Some(tree) = self.trees.borrow().get(&key) {
-            return Rc::clone(tree);
+            return Arc::clone(tree);
         }
-        let tree = Rc::new(self.paint_tree(range));
-        self.trees.borrow_mut().insert(key, Rc::clone(&tree));
+        let tree = Arc::new(self.paint_tree(range));
+        self.trees.borrow_mut().insert(key, Arc::clone(&tree));
         tree
     }
 
-    fn hit_plan(&self, root: NodeId) -> Option<HitPlan> {
-        let range = self.range_of(root)?;
-        let tree = self.shared_paint_tree(range.clone());
-        let mut placements = vec![paint::IDENTITY_PROJECTIVE; range.len()];
-        for index in range.clone() {
-            let node = &self.render[index];
-            let reference = tree.reference(index);
-            let (sx, sy) = self.shift_of(
-                reference.map(|parent| self.render[parent].id),
-                node.id,
-                true,
-            );
-            let [ox, oy] = tree.step(index);
-            let [px, py] = self.pin(index, true);
-            let step = match tree.local(index) {
-                Some(local) => *local,
-                None => self.local(index, [ox - sx + px, oy - sy + py], stack::Space::Hit),
-            };
-            placements[index - range.start] = match reference {
-                Some(parent) => paint::project(&placements[parent - range.start], &step),
-                None => step,
-            };
-        }
-        let mut reach: Vec<Option<[f32; 4]>> = vec![None; range.len()];
-        for index in range.clone().rev() {
-            let node = &self.render[index];
-            let placement = &placements[index - range.start];
-            if !paint::is_affine(placement)
-                || tree.plane(index).is_some()
-                || self.members.contains_key(&node.id)
-                || self.drawings.contains_key(&node.id)
-            {
-                continue;
-            }
-            let affine = paint::affine_part(placement);
-            let mut area = [
-                f32::INFINITY,
-                f32::INFINITY,
-                f32::NEG_INFINITY,
-                f32::NEG_INFINITY,
-            ];
-            let boxes = self.hit_lines(node);
-            for [left, top, right, bottom] in
-                std::iter::once([0.0, 0.0, node.frame.width, node.frame.height]).chain(boxes)
-            {
-                for (cx, cy) in [(left, top), (right, top), (left, bottom), (right, bottom)] {
-                    let (px, py) = paint::apply(&affine, cx, cy);
-                    area = [
-                        area[0].min(px),
-                        area[1].min(py),
-                        area[2].max(px),
-                        area[3].max(py),
-                    ];
-                }
-            }
-            let mut is_bounded = true;
-            for &child in tree.children(index) {
-                let Some(inner) = reach[child - range.start] else {
-                    is_bounded = false;
-                    break;
-                };
-                area = [
-                    area[0].min(inner[0]),
-                    area[1].min(inner[1]),
-                    area[2].max(inner[2]),
-                    area[3].max(inner[3]),
-                ];
-            }
-            reach[index - range.start] = is_bounded.then_some(area);
-        }
-        Some(HitPlan {
-            tree,
-            placements,
-            reach,
-        })
-    }
-
-    fn hit_node(
-        &self,
-        plan: &HitPlan,
-        index: usize,
-        x: f32,
-        y: f32,
-        sink: &mut Option<Vec<NodeId>>,
-    ) -> Option<NodeId> {
-        let HitPlan {
-            tree,
-            placements,
-            reach,
-        } = plan;
-        let side = device::scale().recip();
-        if reach[index - tree.start].is_some_and(|[left, top, right, bottom]| {
-            x + side < left - 1.0 || x > right + 1.0 || y + side < top - 1.0 || y > bottom + 1.0
-        }) {
-            return None;
-        }
-        let node = &self.render[index];
-        if tree.is_hidden(index)
-            || node.id == node.node
-                && self
-                    .tree
-                    .element(node.node)
-                    .is_some_and(|element| element.attr("inert").is_some())
-        {
-            return None;
-        }
-        if tree.clip(index).is_some() {
-            let mut clipper = tree.clip(index);
-            while let Some(at) = clipper {
-                if !self.clips_point(
-                    at,
-                    &placements[at - tree.start],
-                    tree.layer(at).stacking,
-                    x,
-                    y,
-                ) {
-                    return None;
-                }
-                clipper = tree.chain(at);
-            }
-        }
-        let style = self.style(node.style_of);
-        let (lx, ly) =
-            paint::unproject(&placements[index - tree.start], x, y).unwrap_or((f32::NAN, f32::NAN));
-        let (width, height) = (node.frame.width, node.frame.height);
-        let placement = &placements[index - tree.start];
-        let probe = Self::probe(placement, x, y);
-        if node.id == node.style_of
-            && (self
-                .html_clips
-                .get(&node.id)
-                .is_some_and(|html| !html.clip.list.within_box(&html.clip.levels, lx, ly))
-                || self.html_masks.contains_key(&node.id)
-                    && !Self::overlaps(probe, [0.0, 0.0, width, height]))
-        {
-            return None;
-        }
-        let bounds = if matches!(node.paint, layout::Paint::Text { .. }) {
-            Self::text_bounds(placement, width, height)
-        } else {
-            [0.0, 0.0, width, height]
-        };
-        let cut = match node.paint {
-            layout::Paint::Box => self.layout.cut(node.id),
-            _ => 0,
-        };
-        let inside = Self::overlaps(probe, bounds)
-            && style.is_none_or(|style| {
-                node.id != node.style_of && cut == 0 || {
-                    let radii = ffi::corner_radii(style, width, height, |corner| {
-                        layout::corner_cut(cut, corner)
-                    });
-                    if contour::is_round(style.paint.corner_shape) {
-                        Self::within_rounded(probe, [width, height], [0.0; 4], radii)
-                    } else {
-                        Self::overlaps(probe, [0.0, 0.0, width, height])
-                            && contour::intersects(
-                                [0.0, 0.0, width, height],
-                                radii,
-                                style.paint.corner_shape,
-                                [0.0; 4],
-                                probe,
-                            )
-                    }
-                }
-            });
-        let member = self.members.get(&node.id);
-        let clipped = node.id == node.style_of
-            && node.id != HTML
-            && node.id != tree::BODY
-            && style.is_some_and(|style| {
-                let probe = Self::clip_probe(placement, tree.layer(index).stacking, x, y);
-                self.clips_node(node, style, probe)
-            })
-            || matches!(member, Some(Member { role: Role::Group { clips, .. }, svg, node: owner, .. })
-            if !self.drawn(*svg).is_some_and(|list| {
-                if *owner != node.id
-                    && self.tree.element(*owner).is_some_and(|element| element.tag == "foreignObject")
-                {
-                    list.within_box(clips, lx, ly)
-                } else {
-                    list.within(clips, lx, ly)
-                }
-            }));
-        let inside = inside
-            || !clipped
-                && (node.id == node.style_of || cut != 0)
-                && self.hit_lines(node).any(|line| Self::overlaps(probe, line));
-        if let Some(Member {
-            role: Role::Run { pieces, .. },
-            svg,
-            frame,
-            ..
-        }) = member
-        {
-            if !inside || node.hidden {
-                return None;
-            }
-            let list = self.drawn(*svg)?;
-            return list
-                .hit(
-                    &run_commands(list, pieces),
-                    lx + frame.x,
-                    ly + frame.y,
-                    |shape| self.hit_rule(shape),
-                )
-                .and_then(|hit| Self::report(sink, hit));
-        }
-        let children = if clipped { &[] } else { tree.children(index) };
-        let split = children.partition_point(|&child| tree.layer(child).order < 0);
-        let (below, above) = children.split_at(split);
-        let search = |list: &[usize], sink: &mut Option<Vec<NodeId>>| {
-            let mut end = list.len();
-            while end > 0 {
-                let key = tree.key(list[end - 1]);
-                let begin = list[..end]
-                    .iter()
-                    .rposition(|&child| tree.key(child) != key)
-                    .map_or(0, |at| at + 1);
-                let run = &list[begin..end];
-                end = begin;
-                if run.len() > 1 && run.iter().any(|&child| tree.plane(child).is_some()) {
-                    let depth = |child: usize| {
-                        tree.plane(child).map_or(0.0, |plane| {
-                            let (lx, ly) = paint::unproject(&placements[child - tree.start], x, y)
-                                .unwrap_or((0.0, 0.0));
-                            let (lx, ly) = (f64::from(lx), f64::from(ly));
-                            let z = plane[2] * lx + plane[6] * ly + plane[14];
-                            let w = plane[3] * lx + plane[7] * ly + plane[15];
-                            if w > 1e-9 { z / w } else { f64::NEG_INFINITY }
-                        })
-                    };
-                    if sink.is_some() {
-                        let mut order: Vec<(f64, usize)> = run
-                            .iter()
-                            .rev()
-                            .map(|&child| (depth(child), child))
-                            .collect();
-                        order.sort_by(|left, right| right.0.total_cmp(&left.0));
-                        for (_, child) in order {
-                            self.hit_node(plan, child, x, y, sink);
-                        }
-                        continue;
-                    }
-                    let mut best: Option<(f64, NodeId)> = None;
-                    for &child in run.iter().rev() {
-                        let Some(hit) = self.hit_node(plan, child, x, y, sink) else {
-                            continue;
-                        };
-                        let depth = depth(child);
-                        if best.is_none_or(|(top, _)| depth > top) {
-                            best = Some((depth, hit));
-                        }
-                    }
-                    if let Some((_, hit)) = best {
-                        return Some(hit);
-                    }
-                    continue;
-                }
-                if let Some(hit) = run
-                    .iter()
-                    .rev()
-                    .find_map(|&child| self.hit_node(plan, child, x, y, sink))
-                {
-                    return Some(hit);
-                }
-            }
-            None
-        };
-        if let Some(hit) = search(above, sink) {
-            return Some(hit);
-        }
-        let stacking = tree.layer(index).stacking;
-        if stacking && let Some(hit) = search(below, sink) {
-            return Some(hit);
-        }
-        if !clipped
-            && !node.hidden
-            && member.is_none()
-            && let Some(drawing) = self.drawings.get(&node.id)
-            && drawing.members.is_empty()
-            && let Some(list) = self.drawn(node.id)
-            && let Some(shape) = list.hit(&list.commands, lx, ly, |shape| self.hit_rule(shape))
-            && let Some(hit) = Self::report(sink, shape)
-        {
-            return Some(hit);
-        }
-        let holds_block = matches!(
-            node.paint,
-            layout::Paint::Inline { cut } if cut & layout::BLOCK_LINE != 0
-        );
-        if inside
-            && (!node.hidden || holds_block)
-            && !matches!(
-                member,
-                Some(Member {
-                    role: Role::Group { .. },
-                    ..
-                })
-            )
-            && style.is_some_and(|style| {
-                style.visible
-                    && style.pointer_events != 1
-                    && !(node.node == node.style_of
-                        && matches!(
-                            style.display,
-                            Display::TableRowGroup
-                                | Display::TableHeaderGroup
-                                | Display::TableFooterGroup
-                                | Display::TableRow
-                                | Display::TableColumn
-                                | Display::TableColumnGroup
-                        ))
-            })
-            && !self.is_blocked(self.tree.unproxied(node.style_of))
-        {
-            let styled = self.tree.unproxied(node.style_of);
-            let slotted = node.node != node.style_of
-                && self
-                    .tree
-                    .get(node.node)
-                    .is_some_and(|text| text.slot.is_some());
-            let hit = if slotted {
-                self.tree.dom_parent(node.node).unwrap_or(styled)
-            } else {
-                styled
-            };
-            if let Some(hit) = Self::report(sink, hit) {
-                return Some(hit);
-            }
-        }
-        if stacking { None } else { search(below, sink) }
-    }
-
-    fn hit_rule(&self, shape: NodeId) -> Option<vector::HitRule> {
+    pub(crate) fn hit_rule(&self, shape: NodeId) -> Option<vector::HitRule> {
         let style = self.style(shape)?;
         if self.is_blocked(shape) {
             return None;
@@ -7592,86 +7192,6 @@ impl Core {
             },
         };
         (rule.fill || rule.stroke || rule.bbox).then_some(rule)
-    }
-
-    fn probe(placement: &paint::Projective, x: f32, y: f32) -> [f32; 4] {
-        let side = device::scale().recip();
-        let mut bounds = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
-        for (cx, cy) in [(x, y), (x + side, y), (x, y + side), (x + side, y + side)] {
-            let Some((lx, ly)) = paint::unproject(placement, cx, cy) else {
-                return [f32::NAN; 4];
-            };
-            bounds = [
-                bounds[0].min(lx),
-                bounds[1].min(ly),
-                bounds[2].max(lx),
-                bounds[3].max(ly),
-            ];
-        }
-        [
-            device::floor_unit(bounds[0]),
-            device::floor_unit(bounds[1]),
-            -device::floor_unit(-bounds[2]),
-            -device::floor_unit(-bounds[3]),
-        ]
-    }
-
-    fn clip_probe(placement: &paint::Projective, stacking: bool, x: f32, y: f32) -> [f32; 4] {
-        let mut probe = Self::probe(placement, x, y);
-        if stacking && paint::is_affine(placement) {
-            let shift = [6, 7].map(|at| device::round(placement[at]) - placement[at]);
-            for (at, value) in probe.iter_mut().enumerate() {
-                *value -= shift[at % 2];
-            }
-        }
-        probe
-    }
-
-    fn text_bounds(placement: &paint::Projective, width: f32, height: f32) -> [f32; 4] {
-        if placement[..6] != [1.0, 0.0, 0.0, 0.0, 1.0, 0.0] || placement[8] != 1.0 {
-            return [0.0, 0.0, width, height];
-        }
-        let [x, y] = [placement[6], placement[7]];
-        [
-            (device::round(x) - x).max(0.0),
-            (device::round(y) - y).max(0.0),
-            (device::round(x + width) - x).min(width),
-            device::round(y + height) - y,
-        ]
-    }
-
-    fn overlaps(probe: [f32; 4], rect: [f32; 4]) -> bool {
-        let unit = |value: f32| (value * device::units()).round();
-        let [x0, y0, x1, y1] = probe.map(unit);
-        let [left, top, right, bottom] = rect.map(unit);
-        left < right && top < bottom && x0 < right && x1 > left && y0 < bottom && y1 > top
-    }
-
-    fn within_rounded(probe: [f32; 4], size: [f32; 2], edges: [f32; 4], radii: [f32; 8]) -> bool {
-        let (left, top) = (edges[3], edges[0]);
-        let (right, bottom) = (size[0] - edges[1], size[1] - edges[2]);
-        if !Self::overlaps(probe, [left, top, right, bottom]) {
-            return false;
-        }
-        let corners = [
-            (left, top, radii[0], radii[1], 1.0, 1.0),
-            (right, top, radii[2], radii[3], -1.0, 1.0),
-            (right, bottom, radii[4], radii[5], -1.0, -1.0),
-            (left, bottom, radii[6], radii[7], 1.0, -1.0),
-        ];
-        corners.iter().all(|&(cx, cy, rx, ry, sx, sy)| {
-            if rx <= 0.0 || ry <= 0.0 {
-                return true;
-            }
-            let (ox, oy) = (cx + sx * rx, cy + sy * ry);
-            let lx = ox.clamp(probe[0], probe[2]);
-            let ly = oy.clamp(probe[1], probe[3]);
-            let (dx, dy) = ((lx - ox) * sx, (ly - oy) * sy);
-            if dx >= 0.0 || dy >= 0.0 {
-                return true;
-            }
-            (dx / rx).powi(2) + (dy / ry).powi(2) <= 1.0
-        })
     }
 
     pub(crate) fn overflow_clip(
@@ -7735,55 +7255,6 @@ impl Core {
         Some((inset, radii))
     }
 
-    fn clips_point(
-        &self,
-        index: usize,
-        placement: &paint::Projective,
-        stacking: bool,
-        x: f32,
-        y: f32,
-    ) -> bool {
-        let node = &self.render[index];
-        let Some(style) = self.style(node.style_of) else {
-            return true;
-        };
-        let probe = Self::clip_probe(placement, stacking, x, y);
-        !self.clips_node(node, style, probe)
-    }
-
-    fn clips_node(&self, node: &RenderNode, style: &ComputedStyle, probe: [f32; 4]) -> bool {
-        let (width, height) = (node.frame.width, node.frame.height);
-        let clipped = style.clip_rect().is_some_and(|[top, right, bottom, left]| {
-            !Self::overlaps(
-                probe,
-                [
-                    left.unwrap_or(0.0),
-                    top.unwrap_or(0.0),
-                    right.unwrap_or(width),
-                    bottom.unwrap_or(height),
-                ],
-            )
-        });
-        clipped
-            || self
-                .overflow_clip(node, style)
-                .is_some_and(|(inset, radii)| {
-                    if contour::is_round(style.paint.corner_shape)
-                        || radii.iter().all(|&radius| radius <= 0.0)
-                    {
-                        !Self::within_rounded(probe, [width, height], inset, radii)
-                    } else {
-                        !contour::intersects(
-                            [0.0, 0.0, width, height],
-                            ffi::corner_radii(style, width, height, |_| false),
-                            style.paint.corner_shape,
-                            inset,
-                            probe,
-                        )
-                    }
-                })
-    }
-
     pub(crate) fn clips_content(&self, id: NodeId) -> bool {
         if self.frame_overflow(id).is_some() {
             return true;
@@ -7803,7 +7274,7 @@ impl Core {
         self.layout.top_layer.iter().position(|&open| open == id)
     }
 
-    fn top_modal(&self) -> Option<NodeId> {
+    pub(crate) fn top_modal(&self) -> Option<NodeId> {
         self.layout.top_layer.iter().rev().copied().find(|&open| {
             self.tree
                 .element(open)

@@ -9,6 +9,8 @@ use super::{
     svg_path, text_paint_of,
 };
 use crate::Core;
+use crate::hits::Scene;
+use crate::tree::HTML;
 use crate::values::Rgba;
 use crate::vector::{Command, DisplayList, GroupFilter, MaskImage, span};
 
@@ -60,6 +62,8 @@ pub struct Committed {
     nodes: HashMap<u32, Arc<SnNodeData>>,
     snaps: HashMap<u32, Arc<SnSnap>>,
     pins: HashMap<u32, Arc<SnPin>>,
+    wants_hits: bool,
+    scene: Option<Arc<Scene>>,
     requests: Vec<(u32, [f32; 2])>,
     reader: Reader,
 }
@@ -90,6 +94,7 @@ pub struct SnCommit {
     a11y_full: bool,
     snaps: Vec<(u32, Option<Arc<SnSnap>>)>,
     pins: Vec<(u32, Option<Arc<SnPin>>)>,
+    hits: Option<Arc<Scene>>,
     scrolls: Vec<(u32, [f32; 2])>,
     viewport_fit: u8,
     keyboard_mode: u8,
@@ -457,6 +462,7 @@ pub fn commit(
         a11y_full: false,
         snaps: Vec::new(),
         pins: Vec::new(),
+        hits: None,
         scrolls: Vec::new(),
         viewport_fit: 0,
         keyboard_mode: 0,
@@ -486,6 +492,17 @@ pub fn commit(
             if moved {
                 out.snaps = snaps(core, &mut committed.snaps);
                 out.pins = pins(core, &mut committed.pins);
+            }
+            if committed.wants_hits && !core.rendering_held() && !core.is_updating() {
+                let scene = frames.hits(core, committed.scene.as_ref());
+                if committed
+                    .scene
+                    .as_ref()
+                    .is_none_or(|before| !Arc::ptr_eq(before, &scene))
+                {
+                    out.hits = Some(Arc::clone(&scene));
+                    committed.scene = Some(scene);
+                }
             }
             reader(core, &mut committed.reader, &mut out);
         }
@@ -1092,4 +1109,111 @@ pub unsafe extern "C" fn sn_node_data_attribute(data: *const SnNodeData, name: S
         .iter()
         .find(|(key, _)| *key == name)
         .map_or(SnStr::EMPTY, |(_, value)| SnStr::of(value))
+}
+
+/// # Safety
+/// `core` must be live. From now on, each commit carries what a hit test needs, when it changed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_want_hits(core: *mut SnCore) {
+    let core = unsafe { &mut *core };
+    core.committed.wants_hits = true;
+}
+
+pub struct SnHits(Arc<Scene>);
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SnHit {
+    pub target: u32,
+    pub resizer: u32,
+    pub touch_action: u8,
+}
+
+/// # Safety
+/// `commit` must be live. Returns the page as hit tests see it, for the caller to free with
+/// `sn_hits_free`, or null when it's the same as in the commit before.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_commit_hits(commit: *const SnCommit) -> *mut SnHits {
+    let commit = unsafe { &*commit };
+    commit.hits.as_ref().map_or(std::ptr::null_mut(), |scene| {
+        Box::into_raw(Box::new(SnHits(Arc::clone(scene))))
+    })
+}
+
+/// # Safety
+/// `hits` must be null or come from `sn_commit_hits`, and must not be used afterward.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_hits_free(hits: *mut SnHits) {
+    if !hits.is_null() {
+        drop(unsafe { Box::from_raw(hits) });
+    }
+}
+
+/// What the UI thread shows now. `offsets` holds a pair of floats for each of `scrollers`: how far
+/// it's scrolled, with any scroller left out at 0. `transforms` holds nine floats for each of
+/// `played`: the value of the transform track that the UI thread plays on it.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct SnShown {
+    pub scrollers: *const u32,
+    pub offsets: *const f32,
+    pub scroller_count: usize,
+    pub played: *const u32,
+    pub transforms: *const f32,
+    pub played_count: usize,
+}
+
+unsafe fn by_id<const N: usize>(
+    ids: *const u32,
+    values: *const f32,
+    count: usize,
+) -> HashMap<u32, [f32; N]> {
+    if count == 0 {
+        return HashMap::default();
+    }
+    let ids = unsafe { std::slice::from_raw_parts(ids, count) };
+    let values = unsafe { std::slice::from_raw_parts(values.cast::<[f32; N]>(), count) };
+    ids.iter().copied().zip(values.iter().copied()).collect()
+}
+
+/// # Safety
+/// `hits` must be live, and the lists of `shown` must be as long as it says. Finds what is at `x`,
+/// `y` in `surface`, or in the page when `surface` is `u32::MAX`. The target is `u32::MAX` when
+/// nothing is, and so is the resizer when no resize handle is.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_hits_at(
+    hits: *const SnHits,
+    surface: u32,
+    x: f32,
+    y: f32,
+    shown: SnShown,
+) -> SnHit {
+    let SnHits(scene) = unsafe { &*hits };
+    let scrolled = unsafe { by_id::<2>(shown.scrollers, shown.offsets, shown.scroller_count) };
+    let played = unsafe { by_id::<9>(shown.played, shown.transforms, shown.played_count) };
+    let is_page = surface == u32::MAX;
+    scene
+        .place(
+            if is_page { HTML } else { surface },
+            |id| scrolled.get(&id).copied().unwrap_or_default(),
+            |id| played.get(&id).copied(),
+        )
+        .and_then(|placed| {
+            let walk = placed.walk(None);
+            let hit = if is_page {
+                walk.hit_page(x, y)
+            } else {
+                walk.hit(x, y)
+            }?;
+            Some(SnHit {
+                target: hit.target,
+                resizer: walk.resizer(hit, x, y).unwrap_or(u32::MAX),
+                touch_action: hit.touch,
+            })
+        })
+        .unwrap_or(SnHit {
+            target: u32::MAX,
+            resizer: u32::MAX,
+            touch_action: crate::style::TOUCH_AUTO,
+        })
 }

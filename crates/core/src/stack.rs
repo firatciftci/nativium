@@ -168,6 +168,33 @@ pub(crate) enum Space {
     Hit,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Local {
+    Fixed(Projective),
+    Placed {
+        matrix: Matrix,
+        delta: [f32; 2],
+        perspective: Option<Box<Matrix>>,
+    },
+}
+
+impl Local {
+    pub fn at(&self, offset: [f32; 2]) -> Projective {
+        match self {
+            Local::Fixed(projective) => *projective,
+            Local::Placed {
+                matrix,
+                delta,
+                perspective,
+            } => placed(
+                matrix,
+                [offset[0] + delta[0], offset[1] + delta[1]],
+                perspective.as_deref(),
+            ),
+        }
+    }
+}
+
 fn subpixel_keeps(matrix: &Matrix) -> [bool; 2] {
     let scales = [1, 2, 3, 4, 6, 7, 8, 9, 11]
         .iter()
@@ -1049,12 +1076,16 @@ impl Core {
     }
 
     pub(crate) fn local(&self, index: usize, offset: [f32; 2], space: Space) -> Projective {
-        let node = &self.render[index];
-        let Some(local) = self.local_transform(node) else {
-            return paint::shift(offset[0], offset[1]);
-        };
+        self.local_in(index, space).map_or_else(
+            || paint::shift(offset[0], offset[1]),
+            |local| local.at(offset),
+        )
+    }
+
+    pub(crate) fn local_in(&self, index: usize, space: Space) -> Option<Local> {
+        let matrix = self.local_transform(&self.render[index])?;
         let snapped = space != Space::Layout;
-        if let Some(matrix) = self.matrix_3d(index, snapped)
+        if let Some(own) = self.matrix_3d(index, snapped)
             && let Some(parent) = self.parent_index(index)
             && let Some(back) = paint::invert_projective(&paint::flatten(
                 &self
@@ -1062,10 +1093,10 @@ impl Core {
                     .unwrap_or_else(|| self.outer_3d(parent, snapped)),
             ))
         {
-            return paint::project(&back, &paint::flatten(&matrix));
+            return Some(Local::Fixed(paint::project(&back, &paint::flatten(&own))));
         }
-        let [dx, dy] = if snapped {
-            self.subpixel_snap(index, &local)
+        let delta = if snapped {
+            self.subpixel_snap(index, &matrix)
         } else {
             [0.0, 0.0]
         };
@@ -1081,11 +1112,11 @@ impl Core {
                 None => perspective,
             }
         });
-        placed(
-            &local,
-            [offset[0] + dx, offset[1] + dy],
-            perspective.as_ref(),
-        )
+        Some(Local::Placed {
+            matrix,
+            delta,
+            perspective: perspective.map(Box::new),
+        })
     }
 
     fn subpixel_snap(&self, index: usize, local: &Matrix) -> [f32; 2] {

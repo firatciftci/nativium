@@ -1758,6 +1758,24 @@ pub(crate) fn host_nodes(core: &Core) -> (Vec<SnNode>, HashMap<u32, [f32; 2]>) {
     (out, subpixels)
 }
 
+fn holder(core: &Core, id: u32, positions: &mut Option<Vec<usize>>) {
+    let tree = core.tree();
+    let (Some(element), Some(list)) = (tree.element(id), positions.as_mut()) else {
+        return;
+    };
+    if element.svg {
+        list.extend(
+            std::iter::successors(Some(id), |&id| tree.get(id)?.parent)
+                .find_map(|id| core.render_position(id)),
+        );
+    } else if core
+        .style(id)
+        .is_some_and(|style| style.display != crate::style::Display::None)
+    {
+        *positions = None;
+    }
+}
+
 #[derive(Default)]
 pub struct Frames {
     pub nodes: Vec<SnNode>,
@@ -1766,6 +1784,7 @@ pub struct Frames {
     pub subpixels: HashMap<u32, [f32; 2]>,
     pub stale: Vec<u32>,
     pub sent: u32,
+    pub(crate) positions: Option<Vec<usize>>,
     owners: Vec<crate::tree::NodeId>,
     seen: HashMap<u32, Sent>,
     generation: u32,
@@ -1775,7 +1794,7 @@ pub struct Frames {
 }
 
 struct Placed {
-    tree: std::rc::Rc<PaintTree>,
+    tree: std::sync::Arc<PaintTree>,
     scrolls: u64,
     placements: Vec<Placement>,
     ordinals: Vec<u32>,
@@ -1796,12 +1815,25 @@ impl Frames {
         known
     }
 
+    pub fn hits(
+        &self,
+        core: &Core,
+        previous: Option<&std::sync::Arc<crate::hits::Scene>>,
+    ) -> std::sync::Arc<crate::hits::Scene> {
+        core.hit_scene(previous.zip(self.positions.as_deref()))
+    }
+
+    pub fn can_patch_hits(&self) -> bool {
+        self.positions.is_some()
+    }
+
     pub fn collect(&mut self, core: &mut Core) {
         self.nodes.clear();
         self.owners.clear();
         self.removed.clear();
         self.pieces.clear();
         self.stale.clear();
+        self.positions = Some(Vec::new());
         if core.rendering_held() || core.is_updating() {
             return;
         }
@@ -1810,7 +1842,8 @@ impl Frames {
         let tree = core.shared_paint_tree(0..core.rendered().len());
         let three_d = tree.is_3d();
         let reused = self.placed.as_ref().is_some_and(|placed| {
-            std::rc::Rc::ptr_eq(&placed.tree, &tree) && placed.scrolls == core.scroll_generation()
+            std::sync::Arc::ptr_eq(&placed.tree, &tree)
+                && placed.scrolls == core.scroll_generation()
         });
         let placed = match self.placed.take() {
             Some(placed) if reused => placed,
@@ -1818,7 +1851,7 @@ impl Frames {
                 placements: placements(core, &tree),
                 ordinals: tree.ordinals(),
                 scrolls: core.scroll_generation(),
-                tree: std::rc::Rc::clone(&tree),
+                tree: std::sync::Arc::clone(&tree),
             },
         };
         let scale = core.env().scale;
@@ -1862,6 +1895,7 @@ impl Frames {
     ) {
         let rendered = core.rendered();
         let ordinals = &placed.ordinals;
+        self.positions = None;
         self.generation = self.generation.wrapping_add(1);
         let generation = self.generation;
         self.subpixels.clear();
@@ -1941,11 +1975,13 @@ impl Frames {
                     }))
                 });
         let mut visited: HashSet<u32> = HashSet::default();
+        let mut unrendered = Some(Vec::new());
         for id in candidates.chain(changes.touched.iter().copied()) {
             if !visited.insert(id) {
                 continue;
             }
             let Some(start) = core.render_position(id) else {
+                holder(core, id, &mut unrendered);
                 continue;
             };
             for offset in 0..core.fragments(id).len() {
@@ -1979,6 +2015,14 @@ impl Frames {
         }
         pending.sort_unstable_by_key(|&(position, forced)| (position, !forced));
         pending.dedup_by_key(|&mut (position, _)| position);
+        self.positions = unrendered
+            .filter(|_| changes.inserted.is_empty() && changes.removed.is_empty())
+            .map(|mut positions| {
+                positions.extend(pending.iter().map(|&(position, _)| position));
+                positions.sort_unstable();
+                positions.dedup();
+                positions
+            });
         for (position, forced) in pending {
             let node = &rendered[position];
             let Some(style) = core.style(node.style_of) else {
@@ -2395,6 +2439,15 @@ pub unsafe extern "C" fn sn_core_resize_begin(
     core.core
         .resize_begin((surface != u32::MAX).then_some(surface), x, y)
         .unwrap_or(u32::MAX)
+}
+
+/// # Safety
+/// `core` must be live. Begins a drag at `x`, `y` on the resize handle of `id`, wherever the handle
+/// is by now. Returns false when `id` has none.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_resize_from(core: *mut SnCore, id: u32, x: f32, y: f32) -> bool {
+    let core = unsafe { enter(core) };
+    core.core.resize_from(id, x, y)
 }
 
 /// # Safety

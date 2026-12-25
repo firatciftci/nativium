@@ -90,13 +90,16 @@ public class NativiumView @JvmOverloads public constructor(
   private val tapHighlight = TapHighlight(context)
   private var isShowPressPending = false
   private val showPress = Runnable { showTapHighlight() }
-  private val fadeTapHighlight = Runnable { tapHighlight.fade() }
+  private val fadeTapHighlight = Runnable { endTapHighlight() }
+  private var highlighted = 0
+  private var isHighlightOver = false
   private val parking =
     FrameLayout(context).apply {
       visibility = INVISIBLE
       importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
     }
   private var isHandleDrag = false
+  private var downHit = Hit()
   private var resizing = NodeView.NONE
   private var resizeSurface = NodeView.NONE
   private var isResizeTap = false
@@ -975,8 +978,10 @@ public class NativiumView @JvmOverloads public constructor(
     val x = event.x / density
     val y = event.y / density
     if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-      resizing = host.resizeBegin(surface, x, y)
+      downHit = host.hit(surface, x, y)
+      resizing = downHit.resizer
       if (resizing == NodeView.NONE) return false
+      host.resizeBegin(resizing, x, y)
       resizeSurface = surface
       downX = event.x
       downY = event.y
@@ -990,15 +995,11 @@ public class NativiumView @JvmOverloads public constructor(
         if (hypot(event.x - downX, event.y - downY) > touchSlop) isResizeTap = false
         if (event.actionMasked == MotionEvent.ACTION_UP) resizing = NodeView.NONE
         if (event.actionMasked == MotionEvent.ACTION_UP && isResizeTap) {
-          val hit = hitTest(surface, downX / density, downY / density)
+          val hit = host.hit(surface, downX / density, downY / density).target
           if (hit != NodeView.NONE) activate(hit, downX / density, downY / density)
           host.sync()
         } else {
-          val size = host.resizeMove(x, y)
-          if (size != null) {
-            host.resized(target, size.joinToString(" ") { if (it.isNaN()) "" else it.toInt().toString() })
-            host.sync()
-          }
+          host.resizeMove(target, x, y)
         }
       }
       MotionEvent.ACTION_CANCEL -> resizing = NodeView.NONE
@@ -1027,8 +1028,8 @@ public class NativiumView @JvmOverloads public constructor(
         touching = true
         downX = event.x
         downY = event.y
-        val hit = hitTest(surface, x, y)
-        touchAction = host.touchAction(hit)
+        val hit = downHit.target
+        touchAction = downHit.touchAction
         val isFlingStop = SystemClock.uptimeMillis() - lastFling < FLING_GRACE
         isTap = true
         lastX = x
@@ -1048,7 +1049,7 @@ public class NativiumView @JvmOverloads public constructor(
       MotionEvent.ACTION_MOVE -> {
         if (isTap && hypot(event.x - downX, event.y - downY) > touchSlop) {
           isTap = false
-          endTapHighlight()
+          endTapHighlight(isCanceled = true)
         }
         if (pressed != NodeView.NONE && (x != lastX || y != lastY)) {
           lastX = x
@@ -1059,7 +1060,7 @@ public class NativiumView @JvmOverloads public constructor(
         if (!isTap) longPresses.disarm()
       }
       MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> {
-        endTapHighlight()
+        endTapHighlight(isCanceled = true)
         longPresses.disarm()
         if (pressed != NodeView.NONE) release()
       }
@@ -1079,7 +1080,7 @@ public class NativiumView @JvmOverloads public constructor(
       if (isTap && isShowPressPending) showTapHighlight()
       endTapHighlight()
       release("pointerup")
-      if (isTap && contains(target, hitTest(surface, x, y))) activate(target, x, y)
+      if (isTap && contains(target, host.hit(surface, x, y).target)) activate(target, x, y)
     }
     return true
   }
@@ -1121,20 +1122,62 @@ public class NativiumView @JvmOverloads public constructor(
     moved.recycle()
   }
 
-  private fun hitTest(surface: Int, x: Float, y: Float): Int =
-    if (surface == NodeView.NONE) host.hitTest(x, y) else host.hitTestSurface(surface, x, y)
-
   private fun showTapHighlight() {
     if (!isShowPressPending || pressed == NodeView.NONE) return
     isShowPressPending = false
-    tapHighlight.show(host.tapHighlight(pressed))
+    isHighlightOver = false
+    host.tapHighlight(pressed, ++highlighted)
   }
 
-  private fun endTapHighlight() {
+  internal fun tapHighlighted(press: Int, values: FloatArray) {
+    if (press != highlighted) return
+    tapHighlight.show(values)
+    if (isHighlightOver) tapHighlight.fade()
+  }
+
+  private fun endTapHighlight(isCanceled: Boolean = false) {
+    if (isCanceled) highlighted++
+    isHighlightOver = true
     isShowPressPending = false
     removeCallbacks(showPress)
     removeCallbacks(fadeTapHighlight)
     tapHighlight.fade()
+  }
+
+  private fun lateHighlights(): String =
+    listOf(true, false).joinToString(" ") { isCanceled ->
+      val press = ++highlighted
+      isHighlightOver = false
+      endTapHighlight(isCanceled)
+      tapHighlighted(press, FloatArray(17) { 1f })
+      if (tapHighlight.isFading) "fading" else if (tapHighlight.visibility == VISIBLE) "shown" else "hidden"
+    }
+
+  private fun touchMoving(): String {
+    val view = views.values.firstOrNull { it.played != null } ?: return "no track"
+    val rest = floatArrayOf(view.width / 2f, view.height / 2f)
+    val origin = Rect().also { offsetDescendantRectToMyCoords(view, it) }
+    fun touches(): String {
+      val track = tracks.track(view.nodeId, true)
+      val moved = rest.copyOf()
+      if (view.composited && track != null) {
+        Tracks.sample(track, System.nanoTime() / 1_000_000.0, track.out)
+        moved[0] += track.out[6] * density
+        moved[1] += track.out[7] * density
+      } else {
+        view.animationMatrix?.mapPoints(moved)
+      }
+      return listOf(moved, rest).joinToString(" ") { (x, y) ->
+        val hit = host.hit(NodeView.NONE, (origin.left + x) / density, (origin.top + y) / density)
+        if (hit.target == view.nodeId) "hit" else "missed"
+      }
+    }
+    SystemClock.sleep(1000)
+    val before = touches()
+    val drawn = view.animationMatrix.toString()
+    tracks.scrolled(viewport.nodeId, 0f, 500f)
+    val change = if (view.animationMatrix.toString() == drawn) "held" else "scrolled"
+    return "${if (view.composited) "surface" else "window"}: $before, $change, ${touches()}"
   }
 
   internal fun cancelPress() {
@@ -1210,6 +1253,11 @@ public class NativiumView @JvmOverloads public constructor(
   private fun press(kind: String, value: String) {
     if (kind == "text-probe") return probeText(value)
     if (kind == "halves-probe") return host.evaluate("globalThis.__halvesProbe = ${JSONObject.quote(host.breakHalves())}", "halves-probe.js")
+    if (kind == "highlight-probe") return host.evaluate("globalThis.__highlightProbe = ${JSONObject.quote(lateHighlights())}", "highlight-probe.js")
+    if (kind == "touch-probe") {
+      postDelayed({ host.evaluate("globalThis.__touchProbe = ${JSONObject.quote(touchMoving())}", "touch-probe.js") }, 1000)
+      return
+    }
     if (kind == "scroll-probe") return host.evaluate("globalThis.__scrollProbe = ${host.scrollDuringDraw()}", "scroll-probe.js")
     if (kind == "apart-probe") return host.callApart(value)
     if (kind == "late") {

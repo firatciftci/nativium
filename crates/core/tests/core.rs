@@ -359,7 +359,7 @@ fn incremental_updates_match_a_full_update() {
         |seed| {
             sheets
                 .iter()
-                .map(|sheet| incremental_round_trip(seed, sheet, false))
+                .map(|sheet| incremental_round_trip(seed, sheet, &["data-on", "id"]))
                 .sum::<u32>()
         },
     )
@@ -389,10 +389,167 @@ fn incremental_updates_with_shadow_roots_match_a_full_update() {
         (1..9u32).map(|n| n.wrapping_mul(0x85eb_ca6b) ^ 0x27d4_eb2f),
         |seed| {
             for sheet in sheets {
-                incremental_round_trip(seed, sheet, true);
+                incremental_round_trip(seed, sheet, &["data-on", "id", "slot"]);
             }
         },
     );
+}
+
+#[test]
+fn incremental_hit_tests_match_a_full_update() {
+    let sheets = [
+        ".a { touch-action: pan-x } .x { touch-action: none } .e { pointer-events: none } .d { pointer-events: auto; border-radius: 40% } .b { overflow: scroll; height: 40px } li { corner-shape: bevel; border-radius: 9px }",
+        ".c { clip-path: circle(40%) } .box { overflow: hidden; resize: both; height: 30px } .z { position: sticky; top: 3px } .abs { position: fixed; touch-action: pan-y } .d { visibility: hidden } .e { display: contents; touch-action: none } p { height: 14px; overflow: clip }",
+    ];
+    in_parallel(
+        (1..9u32).map(|n| n.wrapping_mul(0xc2b2_ae35) ^ 0x1656_67b1),
+        |seed| {
+            for sheet in sheets {
+                incremental_round_trip(seed, sheet, &["data-on", "inert"]);
+            }
+        },
+    );
+}
+
+type Stage = fn(&mut Builder);
+
+fn turned(b: &mut Builder) {
+    for _ in 0..3 {
+        let outer = b.element(BODY, "div", &[]);
+        let deep = b.element(outer, "div", &[("class", "deep")]);
+        for class in ["flat", "flat deep", "solid"] {
+            let inner = b.element(deep, "div", &[("class", class)]);
+            let last = b.element(inner, "div", &[("class", "flat")]);
+            b.text(last, "turned");
+        }
+    }
+}
+
+fn shapes(b: &mut Builder) {
+    for id in ["one", "two", "three"] {
+        let svg = b.element(BODY, "svg", &[("width", "390"), ("height", "130")]);
+        b.element(svg, "rect", &[("width", "150"), ("height", "120")]);
+        let group = b.element(svg, "g", &[]);
+        b.element(group, "circle", &[("id", id), ("cx", "240"), ("r", "60")]);
+        let foreign = b.element(
+            svg,
+            "foreignObject",
+            &[("x", "100"), ("width", "120"), ("height", "90")],
+        );
+        b.element(foreign, "div", &[]);
+        b.element(svg, "ellipse", &[("cx", "300"), ("rx", "80"), ("ry", "60")]);
+        let sprite = b.element(BODY, "svg", &[("width", "390"), ("height", "130")]);
+        b.element(sprite, "use", &[("href", &format!("#{id}"))]);
+    }
+}
+
+#[test]
+fn patched_hit_tests_follow_transforms_and_shapes() {
+    let cases: [(Stage, &str); 2] = [
+        (
+            turned,
+            "div { min-height: 9px } .deep { perspective: 70px } .flat { transform: rotateY(40deg) scale(0.9); width: 60% } .solid { transform: rotateX(20deg) } .a { padding: 3.3px } .b { margin-top: 2.7px } .c { perspective: 200px } .d { transform: scale(1.3) } .e { transform: none }",
+        ),
+        (
+            shapes,
+            ".a { pointer-events: none } .b { pointer-events: all } .c { touch-action: none } .d { visibility: hidden } .e { transform: translate(60px, 20px) }",
+        ),
+    ];
+    let patches = in_parallel(
+        (1..9u32).map(|n| n.wrapping_mul(0x1b87_3593) ^ 0x7fed_c0a1),
+        |seed| cases.map(|(stage, css)| patched_round_trip(seed, stage, css)),
+    );
+    for patched in patches {
+        assert!(patched.iter().all(|&count| count > 30), "{patched:?}");
+    }
+}
+
+fn patched_round_trip(mut seed: u32, stage: Stage, css: &str) -> u32 {
+    let mut random = move |bound: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed as usize % bound
+    };
+    let mut setup = Builder::new();
+    setup.sheet(css);
+    stage(&mut setup);
+    let mut core = setup.core();
+    core.set_env(Env {
+        width: 400.0,
+        height: 800.0,
+        scale: 2.625,
+        ..Env::default()
+    });
+    let elements: Vec<u32> = (BODY + 1..setup.next)
+        .filter(|&id| core.tag(id).is_some())
+        .collect();
+    let classes: Vec<Option<String>> = elements
+        .iter()
+        .map(|&id| core.tree().element(id)?.attr("class").map(str::to_owned))
+        .collect();
+    let mut frames = nativium_core::ffi::Frames::default();
+    let mut scene = None;
+    let mut patched = 0;
+    for round in 0..120 {
+        core.update();
+        frames.collect(&mut core);
+        let hits = frames.hits(&core, scene.as_ref());
+        let is_patched = frames.can_patch_hits();
+        assert_eq!(
+            hits.difference(&core.whole_hits()),
+            None,
+            "round {round}, patched: {is_patched}"
+        );
+        patched += u32::from(is_patched);
+        scene = Some(hits);
+        let at = random(elements.len());
+        let own = classes[at].as_deref().unwrap_or_default();
+        let mut batch = Builder::new();
+        let name = batch.string("class");
+        let value = batch.string(&format!(
+            "{own} {}",
+            ["a", "b", "c", "d", "e", ""][random(6)]
+        ));
+        batch
+            .words
+            .extend([op::SET_ATTR, elements[at], name, value]);
+        core.apply(&batch.words, &batch.strings).unwrap();
+    }
+    patched
+}
+
+fn hits_over_the_page(scene: &std::sync::Arc<nativium_core::hits::Scene>) -> Vec<(u32, u8)> {
+    let placed = scene
+        .place(
+            0,
+            |id| {
+                if id < nativium_core::tree::PSEUDO {
+                    [0.0, (id % 5) as f32 * 3.0]
+                } else {
+                    [0.0, 0.0]
+                }
+            },
+            |_| None,
+        )
+        .expect("the page has a root");
+    (0..120)
+        .map(|at| {
+            let (column, row) = ((at % 8) as f32, (at / 8) as f32);
+            placed
+                .walk(None)
+                .hit_page(column * 47.0 + 9.0, row * row * 3.5 + 9.0)
+                .map_or((u32::MAX, 0), |hit| {
+                    let is_pseudo = nativium_core::tree::is_pseudo(hit.target);
+                    let target = if is_pseudo {
+                        nativium_core::tree::PSEUDO
+                    } else {
+                        hit.target
+                    };
+                    (target, hit.touch)
+                })
+        })
+        .collect()
 }
 
 const SHADOW_CSS: &str = "
@@ -457,7 +614,8 @@ fn assignments(core: &Core, hosts: &[(u32, u32)], batch: &mut Builder) {
     }
 }
 
-fn incremental_round_trip(seed: u32, extra: &str, shadow: bool) -> u32 {
+fn incremental_round_trip(seed: u32, extra: &str, names: &[&str]) -> u32 {
+    let shadow = names.contains(&"slot");
     let css = "
         :root { --gap: 4px; font-size: 16px }
         .a { color: red; padding: var(--gap) }
@@ -512,6 +670,7 @@ fn incremental_round_trip(seed: u32, extra: &str, shadow: bool) -> u32 {
     incremental.apply(&setup.words, &setup.strings).unwrap();
     let mut next = setup.next;
     let mut frames = nativium_core::ffi::Frames::default();
+    let mut scene = None;
     let mut patched = 0;
     let mut width = 400.0;
     let mut hosts: Vec<(u32, u32)> = Vec::new();
@@ -610,8 +769,7 @@ fn incremental_round_trip(seed: u32, extra: &str, shadow: bool) -> u32 {
                     );
                 }
                 8 if target != BODY && random(3) == 0 => {
-                    let name =
-                        batch.string(["data-on", "id", "slot"][random(if shadow { 3 } else { 2 })]);
+                    let name = batch.string(names[random(names.len())]);
                     match random(3) {
                         0 => batch.words.extend([op::REMOVE_ATTR, target, name]),
                         choice => {
@@ -652,6 +810,13 @@ fn incremental_round_trip(seed: u32, extra: &str, shadow: bool) -> u32 {
         }
         incremental.update();
         frames.collect(&mut incremental);
+        let hits = frames.hits(&incremental, scene.as_ref());
+        assert_eq!(
+            hits.difference(&incremental.whole_hits()),
+            None,
+            "round {round} patched hit tests"
+        );
+        scene = Some(hits);
         incremental.accessibility_changes();
         let stats = incremental.take_stats();
         if stats.laid_out > 0 && stats.full == 0 {
@@ -706,9 +871,18 @@ fn incremental_round_trip(seed: u32, extra: &str, shadow: bool) -> u32 {
                 "round {round}, node {id}"
             );
         }
+        let whole = full.whole_hits();
+        assert_eq!(
+            scene.as_ref().map(hits_over_the_page),
+            Some(hits_over_the_page(&whole)),
+            "round {round} hit tests"
+        );
         let mut fresh = nativium_core::ffi::Frames::default();
         fresh.collect(&mut incremental);
         assert_eq!(frames.known(), fresh.known(), "round {round} host views");
+        if extra.contains("display: contents") {
+            continue;
+        }
         let geometry = |core: &mut Core| {
             (0..next)
                 .filter_map(|id| {

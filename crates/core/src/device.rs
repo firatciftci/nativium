@@ -17,6 +17,13 @@ pub fn set_env(env: &crate::style::Env) {
     crate::apple::set_env(env);
 }
 
+pub fn with_scale<T>(scale: f32, body: impl FnOnce() -> T) -> T {
+    let before = SCALE.replace(scale);
+    let value = body();
+    SCALE.set(before);
+    value
+}
+
 pub fn whole_lines() -> bool {
     WHOLE_LINES.get()
 }

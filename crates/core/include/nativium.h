@@ -13,6 +13,8 @@ typedef struct SnCommit SnCommit;
 
 typedef struct SnCore SnCore;
 
+typedef struct SnHits SnHits;
+
 typedef struct SnImageSink SnImageSink;
 
 typedef struct SnNodeData SnNodeData;
@@ -559,6 +561,21 @@ typedef struct {
 } SnMask;
 
 typedef struct {
+  uint32_t target;
+  uint32_t resizer;
+  uint8_t touch_action;
+} SnHit;
+
+typedef struct {
+  const uint32_t *scrollers;
+  const float *offsets;
+  size_t scroller_count;
+  const uint32_t *played;
+  const float *transforms;
+  size_t played_count;
+} SnShown;
+
+typedef struct {
   void *context;
   void (*stop)(void*);
   void (*release)(void*);
@@ -706,6 +723,8 @@ int32_t sn_core_matches(SnCore *core, uint32_t id, SnStr selector, uint32_t scop
 uint32_t sn_core_resizer_at(SnCore *core, uint32_t surface, float x, float y);
 
 uint32_t sn_core_resize_begin(SnCore *core, uint32_t surface, float x, float y);
+
+bool sn_core_resize_from(SnCore *core, uint32_t id, float x, float y);
 
 bool sn_core_resize_move(SnCore *core, float x, float y, float *out);
 
@@ -992,6 +1011,14 @@ SnMask sn_node_data_mask(const SnNodeData *data);
 SnFloats sn_node_data_pieces(const SnNodeData *data);
 
 SnStr sn_node_data_attribute(const SnNodeData *data, SnStr name);
+
+void sn_core_want_hits(SnCore *core);
+
+SnHits *sn_commit_hits(const SnCommit *commit);
+
+void sn_hits_free(SnHits *hits);
+
+SnHit sn_hits_at(const SnHits *hits, uint32_t surface, float x, float y, SnShown shown);
 
 uint32_t sn_canvas_capture(double frame_rate);
 

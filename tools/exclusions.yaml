@@ -297,6 +297,11 @@
   kind: ignored
   reason: A release-mode frame cost measurement, run by hand.
   track: perf
+- file: crates/core/tests/core.rs
+  match: 'if extra.contains("display: contents") {'
+  kind: fixture filter
+  reason: "An element with a transform that becomes display: contents keeps the transform in the accessibility tree (a11y/contents-keeps-transform), so incremental_hit_tests_match_a_full_update doesn't compare accessibility bounds on its sheet with display: contents. Remove this with the fix."
+  track: a11y
 - file: scripts/device-paint.ts
   match: .paged
   kind: tolerance

@@ -1,7 +1,10 @@
 use nativium_core::ffi::{
-    committed_data, sn_commit_changes, sn_commit_free, sn_commit_node_data,
-    sn_commit_stale_captures, sn_core_commit, sn_node_data_attribute, sn_node_data_clip,
-    sn_node_data_mask, sn_node_data_paint, sn_node_data_release, sn_node_data_svg,
+    SnHit, SnHits, SnShown, SnTrack, committed_data, sn_commit_changes, sn_commit_free,
+    sn_commit_hits, sn_commit_node_data, sn_commit_stale_captures, sn_commit_tracks,
+    sn_core_commit, sn_core_observe, sn_core_resize_from, sn_core_resize_move, sn_core_resizer_at,
+    sn_core_touch_action, sn_core_want_hits, sn_hits_at, sn_hits_free, sn_node_data_attribute,
+    sn_node_data_clip, sn_node_data_mask, sn_node_data_paint, sn_node_data_release,
+    sn_node_data_svg,
 };
 use std::ffi::c_void;
 
@@ -1757,5 +1760,305 @@ fn a_commit_keeps_the_theme_color_it_was_made_with() {
         sn_commit_free(bare);
         sn_commit_free(first);
         sn_commit_free(second);
+    }
+}
+
+const AT_REST: SnShown = SnShown {
+    scrollers: std::ptr::null(),
+    offsets: std::ptr::null(),
+    scroller_count: 0,
+    played: std::ptr::null(),
+    transforms: std::ptr::null(),
+    played_count: 0,
+};
+
+struct Playing {
+    node: u32,
+    scroller: u32,
+    begin: f64,
+    period: f64,
+    times: Vec<f32>,
+    values: Vec<f32>,
+}
+
+impl Playing {
+    fn of(track: &SnTrack) -> Self {
+        let count = track.count as usize;
+        assert_eq!(track.property, 0);
+        Self {
+            node: track.node,
+            scroller: track.scroller,
+            begin: track.begin,
+            period: track.period,
+            times: unsafe { std::slice::from_raw_parts(track.times, count) }.to_vec(),
+            values: unsafe { std::slice::from_raw_parts(track.values, count * 9) }.to_vec(),
+        }
+    }
+
+    fn at(&self, position: f64) -> [f32; 9] {
+        let phase = ((position - self.begin) / self.period) as f32;
+        let index = self
+            .times
+            .windows(2)
+            .position(|pair| pair[0] <= phase && phase <= pair[1])
+            .expect("inside the period");
+        let share = (phase - self.times[index]) / (self.times[index + 1] - self.times[index]);
+        std::array::from_fn(|component| {
+            let from = self.values[index * 9 + component];
+            from + (self.values[(index + 1) * 9 + component] - from) * share
+        })
+    }
+}
+
+#[test]
+fn a_commit_answers_hit_tests_where_its_tracks_have_moved_the_boxes() {
+    let strings = [
+        "div",
+        "class",
+        "@keyframes go { from { transform: translateX(0) } to { transform: translateX(200px) scale(1.5) } } @keyframes sink { to { transform: translateY(900px) } } div { position: absolute; left: 0; width: 50px; height: 50px } .timed { top: 0; animation: go 10s linear infinite } .inner { left: 60px; top: 0 } .scroller { top: 200px; width: 100px; height: 400px; overflow: scroll } .long { height: 1000px } .driven { top: 0; animation: sink linear both; animation-timeline: scroll() }",
+        "timed",
+        "inner",
+        "scroller",
+        "long",
+        "driven",
+        "[{\"op\":\"events\"}]",
+    ];
+    let mut words = vec![op::ADD_SHEET, 1, 2];
+    for (id, class, parent) in [(2, 3, 1), (3, 4, 2), (4, 5, 1), (5, 6, 4), (6, 7, 4)] {
+        words.extend([op::CREATE_ELEMENT, id, 0]);
+        words.extend([op::SET_ATTR, id, 1, class]);
+        words.extend([op::INSERT, parent, id, op::NONE]);
+    }
+    let mut calls = 0u32;
+    unsafe {
+        let core = sn_core_new((&raw mut calls).cast(), measure, None);
+        sn_core_set_env(
+            core,
+            SnEnv {
+                width: 400.0,
+                height: 700.0,
+                font_scale: 1.0,
+                dark: false,
+                hover: false,
+                coarse_pointer: true,
+                any_hover: false,
+                any_fine_pointer: false,
+                reduced_motion: false,
+                more_contrast: false,
+                reduced_transparency: false,
+                inverted_colors: false,
+                high_dynamic_range: false,
+                safe_area: [0.0; 4],
+                scale: 2.625,
+            },
+        );
+        assert!(apply(core, &words, &strings));
+        sn_core_want_hits(core);
+        sn_core_tick(core, 1000.0);
+        let commit = sn_core_commit(core, true, true);
+        let hits = sn_commit_hits(commit);
+        assert!(!hits.is_null());
+        let list = sn_commit_tracks(commit);
+        let tracks: Vec<Playing> = std::slice::from_raw_parts(list.tracks, list.count)
+            .iter()
+            .map(Playing::of)
+            .collect();
+        assert_eq!(
+            tracks.iter().map(|track| track.node).collect::<Vec<_>>(),
+            [2, 6]
+        );
+        sn_commit_free(commit);
+        sn_core_animations(core, str_of(strings[8]));
+        let timed = |now: f64| ((now - 1000.0) / 50.0) as f32 + 25.0;
+        let mut now = 1000.0;
+        for scroll in [0.0f32, 120.0, 500.0] {
+            now += 3000.0;
+            let played: Vec<u32> = tracks.iter().map(|track| track.node).collect();
+            let transforms: Vec<f32> = tracks
+                .iter()
+                .flat_map(|track| {
+                    track.at(if track.scroller == 4 {
+                        f64::from(scroll)
+                    } else {
+                        now
+                    })
+                })
+                .collect();
+            let shown = SnShown {
+                scrollers: [4].as_ptr(),
+                offsets: [0.0, scroll].as_ptr(),
+                scroller_count: 1,
+                played: played.as_ptr(),
+                transforms: transforms.as_ptr(),
+                played_count: played.len(),
+            };
+            sn_core_set_scroll(core, 4, 0.0, scroll);
+            sn_core_tick(core, now);
+            sn_core_observe(core, now);
+            let mut found = Vec::new();
+            for (x, y) in (0..40)
+                .flat_map(|column| (0..70).map(move |row| (column, row)))
+                .map(|(column, row)| (column as f32 * 10.0 + 4.7, row as f32 * 10.0 + 4.7))
+            {
+                let target = sn_hits_at(hits, u32::MAX, x, y, shown).target;
+                assert_eq!(
+                    target,
+                    sn_core_hit_test(core, x, y),
+                    "{x}, {y} at {now}, scrolled by {scroll}"
+                );
+                found.push(target);
+            }
+            assert!([2, 3, 5, 6].iter().all(|id| found.contains(id)));
+            assert_eq!(
+                sn_hits_at(hits, u32::MAX, timed(now), 25.0, shown).target,
+                2
+            );
+            assert_eq!(sn_hits_at(hits, u32::MAX, 5.0, 25.0, shown).target, 0);
+        }
+        sn_hits_free(hits);
+        sn_core_free(core);
+    }
+}
+
+#[test]
+fn a_resize_drag_keeps_the_element_it_began_on() {
+    let strings = [
+        "div",
+        "class",
+        "div { position: absolute; left: 0; width: 100px; height: 100px; overflow: hidden; resize: both } .first { top: 0 } .second { top: 200px; height: 60px } .far { top: 400px } .near { top: 40px; height: 60px }",
+        "first",
+        "second",
+        "far",
+        "near",
+    ];
+    let mut words = vec![op::ADD_SHEET, 1, 2];
+    for (id, class) in [(2, 3), (3, 4)] {
+        words.extend([op::CREATE_ELEMENT, id, 0]);
+        words.extend([op::SET_ATTR, id, 1, class]);
+        words.extend([op::INSERT, 1, id, op::NONE]);
+    }
+    let mut calls = 0u32;
+    unsafe {
+        let core = sn_core_new((&raw mut calls).cast(), measure, None);
+        assert!(apply(core, &words, &strings));
+        sn_core_want_hits(core);
+        let commit = sn_core_commit(core, true, false);
+        let hits = sn_commit_hits(commit);
+        sn_commit_free(commit);
+        let found = sn_hits_at(hits, u32::MAX, 95.0, 95.0, AT_REST).resizer;
+        assert_eq!(found, 2);
+        assert!(apply(
+            core,
+            &[op::SET_ATTR, 2, 1, 5, op::SET_ATTR, 3, 1, 6],
+            &strings
+        ));
+        assert_eq!(sn_core_resizer_at(core, u32::MAX, 95.0, 95.0), 3);
+        assert!(sn_core_resize_from(core, found, 95.0, 95.0));
+        let mut size = [0.0; 2];
+        assert!(sn_core_resize_move(core, 115.0, 105.0, size.as_mut_ptr()));
+        assert_eq!(size, [120.0, 110.0]);
+        assert!(apply(core, &[op::REMOVE, 2], &strings));
+        assert!(!sn_core_resize_from(core, found, 95.0, 95.0));
+        assert!(!sn_core_resize_move(core, 115.0, 105.0, size.as_mut_ptr()));
+        sn_hits_free(hits);
+        sn_core_free(core);
+    }
+}
+
+#[test]
+fn a_commit_answers_hit_tests_without_the_core() {
+    let strings = [
+        "div",
+        "class",
+        "div { position: absolute; left: 0; width: 100px; height: 100px } .scroller { top: 0; overflow: scroll; touch-action: pan-y } .first { top: 0 } .second { top: 100px } .resizable { top: 200px; overflow: hidden; resize: both; touch-action: none }",
+        "scroller",
+        "first",
+        "second",
+        "resizable",
+        "hidden",
+        "",
+    ];
+    let mut words = vec![op::ADD_SHEET, 1, 2];
+    for (id, class, parent) in [(2, 3, 1), (3, 4, 2), (4, 5, 2), (5, 6, 1)] {
+        words.extend([op::CREATE_ELEMENT, id, 0]);
+        words.extend([op::SET_ATTR, id, 1, class]);
+        words.extend([op::INSERT, parent, id, op::NONE]);
+    }
+    let mut calls = 0u32;
+    unsafe {
+        let core = sn_core_new((&raw mut calls).cast(), measure, None);
+        sn_core_set_env(
+            core,
+            SnEnv {
+                width: 300.0,
+                height: 600.0,
+                font_scale: 1.0,
+                dark: false,
+                hover: false,
+                coarse_pointer: true,
+                any_hover: false,
+                any_fine_pointer: false,
+                reduced_motion: false,
+                more_contrast: false,
+                reduced_transparency: false,
+                inverted_colors: false,
+                high_dynamic_range: false,
+                safe_area: [0.0; 4],
+                scale: 2.625,
+            },
+        );
+        assert!(apply(core, &words, &strings));
+        let commit = sn_core_commit(core, true, false);
+        assert!(sn_commit_hits(commit).is_null());
+        sn_commit_free(commit);
+
+        sn_core_want_hits(core);
+        let taken = |core: *mut SnCore| {
+            let commit = sn_core_commit(core, true, false);
+            let hits = sn_commit_hits(commit);
+            sn_commit_free(commit);
+            hits
+        };
+        let at = |hits: *const SnHits, x: f32, y: f32, scroll: f32| {
+            sn_hits_at(
+                hits,
+                u32::MAX,
+                x,
+                y,
+                SnShown {
+                    scrollers: [2].as_ptr(),
+                    offsets: [0.0, scroll].as_ptr(),
+                    scroller_count: 1,
+                    ..AT_REST
+                },
+            )
+        };
+        let before = taken(core);
+        assert!(!before.is_null());
+        assert!(taken(core).is_null());
+        let hit = |target, resizer, touch_action| SnHit {
+            target,
+            resizer,
+            touch_action,
+        };
+        let [pan_y, none] = [2, 5].map(|id| sn_core_touch_action(core, id));
+        assert_ne!(pan_y, none);
+        assert_eq!(at(before, 10.0, 90.0, 0.0), hit(3, u32::MAX, pan_y));
+        assert_eq!(at(before, 10.0, 90.0, 50.0), hit(4, u32::MAX, pan_y));
+        assert_eq!(at(before, 10.0, 210.0, 0.0), hit(5, u32::MAX, none));
+        assert_eq!(at(before, 95.0, 295.0, 0.0), hit(5, 5, none));
+        assert_eq!(sn_core_resizer_at(core, u32::MAX, 95.0, 295.0), 5);
+        assert_eq!(at(before, 1000.0, 10.0, 0.0).target, u32::MAX);
+        assert_eq!(sn_hits_at(before, 4, 10.0, 10.0, AT_REST).target, u32::MAX);
+
+        assert!(apply(core, &[op::SET_ATTR, 5, 7, 8], &strings));
+        let after = taken(core);
+        assert_eq!(at(after, 10.0, 210.0, 0.0).target, 0);
+        assert_eq!(at(before, 10.0, 210.0, 0.0).target, 5);
+        sn_core_free(core);
+        assert_eq!(at(before, 10.0, 90.0, 50.0).target, 4);
+        sn_hits_free(before);
+        sn_hits_free(after);
+        sn_hits_free(std::ptr::null_mut());
     }
 }
