@@ -310,6 +310,7 @@ Describes the release app. [Building for release](building-for-release#the-app-o
 export type AppOptions = {
   name?: string;
   id?: string;
+  buildNumber?: number;
   origin?: string;
   icon?: string;
   splash?: { image?: string; background?: string };

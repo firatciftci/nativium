@@ -5,10 +5,10 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, expect, it } from "vitest";
+import { afterAll, expect, it, vi } from "vitest";
 import type { App } from "nativium/internal/build";
 import {
   androidProject,
@@ -77,9 +77,37 @@ it("signs an Android release with the app's own key, and with the debug key only
   ])
     expect(release).toContain(`key.getValue("${name}")`);
   expect(release).not.toContain('"debug"');
+  expect(release).toContain(
+    String.raw`-keystore \"${homedir().replaceAll("\\", "/")}/upload.jks\"`,
+  );
+  vi.stubEnv("GRADLE_USER_HOME", "/gradle");
+  expect(androidBuild(false)).toContain("/gradle/gradle.properties:");
+  vi.unstubAllEnvs();
   const debug = androidBuild(true);
   expect(signedWith(debug)).toEqual(['signingConfigs.getByName("debug")']);
   expect(debug).not.toContain("nativiumKeystore");
+});
+
+it("gives the app and its extensions the build number, and iOS a version without the suffix", () => {
+  const android = { ...HOST, directory: "/hosts/android" };
+  for (const [version, build] of [
+    ["1.4.0-beta.1", 410],
+    ["1.4.0-beta.2", 411],
+    ["1.4.0", 412],
+  ] as const) {
+    const upload = { ...app, version, build };
+    const { plists } = iosProject(upload, HOST, "/project");
+    expect(Object.keys(plists)).toContain("NativiumShare");
+    for (const [target, { info }] of Object.entries(plists))
+      expect(info, `${target} ${version}`).toMatchObject({
+        CFBundleShortVersionString: "1.4.0",
+        CFBundleVersion: String(build),
+      });
+    const project = androidProject(upload);
+    const gradle = appBuild(upload, android, project, false);
+    expect(gradle).toContain(`versionCode = ${build}`);
+    expect(gradle).toContain(`versionName = "${version}"`);
+  }
 });
 
 it("writes the manifest's settings into the iOS project", () => {

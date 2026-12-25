@@ -19,8 +19,9 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
-import process from "node:process";
+import process, { env } from "node:process";
 import { pathToFileURL } from "node:url";
 import type { App, Shell } from "./build.ts";
 import type { Host } from "./hosts.ts";
@@ -184,11 +185,12 @@ function mavenLicenses(project: string): Array<License> {
 
 const ENGINE_ASSETS = "src/engine";
 
+function kotlinString(text: string): string {
+  return JSON.stringify(text).replaceAll("$", String.raw`\$`);
+}
+
 function kotlinPath(file: string): string {
-  return JSON.stringify(file.replaceAll("\\", "/")).replaceAll(
-    "$",
-    String.raw`\$`,
-  );
+  return kotlinString(file.replaceAll("\\", "/"));
 }
 
 const APP_NAMESPACE = "dev.nativium.app";
@@ -458,27 +460,32 @@ function packageBuild(
   });
 }
 
-const NO_KEY = [
-  "An app signed with another key can't update this one later, so the build stops instead of choosing a key. Set all four in ~/.gradle/gradle.properties:",
-  "",
-  "nativiumKeystore=/path/to/upload.jks",
-  "nativiumKeystorePassword=...",
-  "nativiumKeyAlias=upload",
-  "nativiumKeyPassword=...",
-  "",
-  "To make a key, run mkdir -p ~/keys && keytool -genkeypair -keystore ~/keys/upload.jks -alias upload -keyalg RSA -keysize 2048 -validity 10000",
-  "Keep it out of the project, so it's never committed.",
-  "To try the release app without one, run nativium build android --debug-key",
-].join("\n");
+function noKey(): string {
+  const keystore = `${homedir().replaceAll("\\", "/")}/upload.jks`;
+  const gradle = env.GRADLE_USER_HOME ?? path.join(homedir(), ".gradle");
+  return [
+    `An app signed with another key can't update this one later, so the build stops instead of choosing a key. Set all four in ${path.join(gradle, "gradle.properties")}:`,
+    "",
+    `nativiumKeystore=${keystore}`,
+    "nativiumKeystorePassword=...",
+    "nativiumKeyAlias=upload",
+    "nativiumKeyPassword=...",
+    "",
+    `To make a key, run keytool -genkeypair -keystore "${keystore}" -alias upload -keyalg RSA -keysize 2048 -validity 10000`,
+    "Keep it out of the project, so it's never committed.",
+    "To try the release app without one, run nativium build android --debug-key",
+  ].join("\n");
+}
 
-const RELEASE_KEY = `
+function releaseKey(): string {
+  return `
   signingConfigs {
     create("release") {
       val key = listOf("nativiumKeystore", "nativiumKeystorePassword", "nativiumKeyAlias", "nativiumKeyPassword")
         .associateWith { providers.gradleProperty(it).orNull.orEmpty() }
       val missing = key.filterValues { it.isBlank() }.keys
       if (missing.isNotEmpty())
-        throw GradleException("No signing key: " + missing.joinToString() + (if (missing.size == 1) " has" else " have") + " no value. " + ${JSON.stringify(NO_KEY)})
+        throw GradleException("No signing key: " + missing.joinToString() + (if (missing.size == 1) " has" else " have") + " no value. " + ${kotlinString(noKey())})
       storeFile = file(key.getValue("nativiumKeystore"))
       storePassword = key.getValue("nativiumKeystorePassword")
       keyAlias = key.getValue("nativiumKeyAlias")
@@ -486,6 +493,7 @@ const RELEASE_KEY = `
     }
   }
 `;
+}
 
 export function appBuild(
   shell: Shell,
@@ -522,7 +530,7 @@ export function appBuild(
     .join("");
   const release = isDev
     ? `\n  androidResources {\n    noCompress += "hbc"\n  }\n`
-    : `${hasDebugKey ? "" : RELEASE_KEY}\n  buildTypes {\n    release {\n      isMinifyEnabled = true\n      isShrinkResources = true\n      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt")${proguard})\n      signingConfig = signingConfigs.getByName("${hasDebugKey ? "debug" : "release"}")\n    }\n  }\n\n  androidResources {\n    val assets = file("src/main/assets")\n    noCompress += fileTree(assets).matching { include("**/main.hbc") }.map { it.relativeTo(assets).invariantSeparatorsPath }\n    ignoreAssetsPatterns += listOf("!.svn", "!.git", "!.ds_store", "!*.scc", ".*", "!CVS", "!thumbs.db", "!picasa.ini", "!*~")\n  }\n`;
+    : `${hasDebugKey ? "" : releaseKey()}\n  buildTypes {\n    release {\n      isMinifyEnabled = true\n      isShrinkResources = true\n      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt")${proguard})\n      signingConfig = signingConfigs.getByName("${hasDebugKey ? "debug" : "release"}")\n    }\n  }\n\n  androidResources {\n    val assets = file("src/main/assets")\n    noCompress += fileTree(assets).matching { include("**/main.hbc") }.map { it.relativeTo(assets).invariantSeparatorsPath }\n    ignoreAssetsPatterns += listOf("!.svn", "!.git", "!.ds_store", "!*.scc", ".*", "!CVS", "!thumbs.db", "!picasa.ini", "!*~")\n  }\n`;
   return `plugins {\n  id("com.android.application")${pluginLines(project.gradle.plugins)}\n}\n\nandroid {\n  namespace = ${JSON.stringify(isDev ? DEV_APP : APP_NAMESPACE)}\n  compileSdk = ${COMPILE_SDK}\n  ndkVersion = "${NDK_VERSION}"\n\n  defaultConfig {\n    applicationId = ${JSON.stringify(shell.id)}\n    minSdk = 28\n    targetSdk = 37\n    versionCode = ${shell.build}\n    versionName = ${JSON.stringify(shell.stamp ?? shell.version)}\n    ndk {\n      abiFilters += ${ABIS}\n    }\n  }\n${sources}${release}\n  packaging {\n    jniLibs {\n      pickFirsts += "**/libc++_shared.so"\n    }\n  }\n\n${JAVA}\n}\n\ndependencies {${dependencies}\n}\n${isDev ? "" : MAVEN_LICENSES}`;
 }
 

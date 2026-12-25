@@ -28,11 +28,37 @@ nativium({
 
 - `name` goes under the icon. If you leave it out, the app uses the `name` in `package.json`.
 - `id` identifies the app in the stores. You can't change it after the first release.
+- `buildNumber` replaces the [build number](#build-numbers) that the build derives from the version.
 - `icon` is a square PNG (1024 by 1024 pixels).
 - `splash` sets the launch screen, which shows an image centered on a solid background color.
 - `origin` is the [origin of the page](#the-page-origin).
 
-Increase the version in `package.json` for each upload. The build derives the build number from the version, and the stores reject build numbers they've already seen. For example, version `1.2.3` gets the build number `1002003`. The minor and patch versions go up to 999, so version `1.1.0` follows `1.0.999`.
+## Build numbers
+
+The stores tell uploads apart by the build number (`versionCode` on Android and `CFBundleVersion` on iOS). Google Play takes each number once, and App Store Connect takes it once per version. The build derives it from the version in `package.json`, so increase the version for each upload. For example, version `1.2.3` gets the build number `1002003`. The minor and patch versions go up to 999, so version `1.1.0` follows `1.0.999`.
+
+Set the build number yourself in these cases:
+
+- You upload more than one build of a version. Test versions such as `1.0.0-beta.1` and `1.0.0-beta.2` get the same number as `1.0.0`, so a store that has one of them rejects the others.
+- You move an app that's already in a store to Nativium, and its last build number is higher than the one from the version.
+
+```sh
+pnpm nativium build android --build-number 412
+```
+
+Google Play only takes a number higher than the last one you uploaded, up to 2100000000. If the numbers you set are higher than the ones from your versions, keep setting them.
+
+In CI, use a number that goes up with each run, and add an offset so that the first one is higher than your last upload. For example, after version `1.0.0` (build number `1000000`), a GitHub Actions workflow can add its run number to 1000000:
+
+```yaml
+- run: pnpm nativium build android --build-number $((1000000 + ${{ github.run_number }}))
+```
+
+This line works in Bash and PowerShell. Rerunning a workflow keeps its run number, so start a new run for each upload.
+
+To keep the number in your project instead, set `app.buildNumber`. The flag overrides it.
+
+On iOS, app extensions get the same build number as the app. App Store Connect takes only digits and periods in a version, so an iOS build of `1.0.0-beta.1` has the version `1.0.0`. The Android build keeps the full version. Native SDKs, such as crash reporters, see these versions too.
 
 ## The page origin
 
@@ -123,18 +149,17 @@ Your team ID is in your Apple developer account, and Xcode creates the certifica
 
 The build puts an `.apk` and an `.aab` in `dist/android`. Install the `.apk` on a phone with `adb install`, then upload the `.aab` to Google Play.
 
-Sign the app with your own key. Without one, the build stops. If you don't have a key yet, make one outside your project, so you never commit it:
+Sign the app with your own key. Without one, the build stops. If you don't have a key yet, make one outside your project, so you never commit it. On Windows, run the command in PowerShell:
 
 ```sh
-mkdir -p ~/keys
-keytool -genkeypair -keystore ~/keys/upload.jks -alias upload -keyalg RSA -keysize 2048 -validity 10000
+keytool -genkeypair -keystore "$HOME/upload.jks" -alias upload -keyalg RSA -keysize 2048 -validity 10000
 ```
 
-Name the key in your own Gradle settings, because each build regenerates the project:
+Name the key in your own Gradle settings, because each build regenerates the project. On Windows, write the path with forward slashes, such as `C:/Users/you/upload.jks`:
 
 ```properties
 /// file: ~/.gradle/gradle.properties
-nativiumKeystore=/Users/you/keys/upload.jks
+nativiumKeystore=/Users/you/upload.jks
 nativiumKeystorePassword=*****
 nativiumKeyAlias=upload
 nativiumKeyPassword=*****

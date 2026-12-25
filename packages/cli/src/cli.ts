@@ -749,6 +749,7 @@ async function main(): Promise<number> {
         simulator: values.simulator,
         team: values.team,
         debugKey: values["debug-key"],
+        buildNumber: values["build-number"],
         driver: values.driver,
         mode: values.mode,
       });

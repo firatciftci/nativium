@@ -4,10 +4,20 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-25: An app can set its build number
+
+- The number from the version can't tell `1.0.0-beta.1` from `1.0.0`, and an app that was in a store before Nativium may already have a higher one. `app.buildNumber` and `nativium build --build-number` set it. The flag wins over the option, and the option over the version. It becomes `versionCode` on Android, and `CFBundleVersion` on iOS for the app and each extension, because Apple wants one number for all of them.
+- The name is `buildNumber` because Expo's iOS option and Flutter's flag both use it, and it's also Apple's own term.
+- One number covers both platforms: a number above both stores' last ones works in both. An app whose iOS numbers are timestamps, which are above Google Play's limit, passes a different flag to each build.
+- Android takes 1 to 2,100,000,000, which is Google Play's limit. iOS takes a whole number of up to 16 digits, since Apple allows 18 characters and JavaScript counts exactly to 9,007,199,254,740,991. Apple's dotted form (`1.2.3`) isn't offered, because Android has no such thing and a whole number above its first part always follows it.
+- The option is only known once the Vite config has run, and each framework runs its own, so the version is now checked after the JavaScript is bundled and before Hermes, Gradle, or Xcode start. The flag is checked before anything runs.
+- A version with a suffix (`-beta.2` or `+2`) and no number of its own builds with a warning at the end, because it's fine until the second upload. On iOS, `CFBundleShortVersionString` leaves out the suffix, since App Store Connect takes only digits and periods.
+- Prior art checked: Expo has `ios.buildNumber` (a string) and `android.versionCode`, and EAS can count them up on its servers. Flutter reads `1.0.0+1` from `pubspec.yaml` and has `--build-number`. Capacitor has no option and leaves both to the native projects.
+
 ### 2026-12-25: A release build never picks the debug key by itself
 
 - `nativium build android` without a key used to sign with the computer's debug key, as React Native's template does. The build looked fine until Google Play refused it, and an app handed out that way can never be updated by one signed with the real key. It now stops, names the Gradle properties that have no value (an empty one counts, as CI gives for a missing secret), and says how to make a key. `--debug-key` asks for the debug key by name. Each Android build removes `dist/android` first, so a build that stops leaves no earlier one to upload by mistake.
-- The version code stays `major * 1,000,000 + minor * 1,000 + patch`, because year versions such as `2026.12.25` only fit under Google Play's limit of 2,100,000,000 that way. A minor or patch version above 999 would take the number of another version, so the build refuses it before it bundles the app. The limit on the major version (2099) is Google Play's, so only the Android build has it.
+- The version code stays `major * 1,000,000 + minor * 1,000 + patch`, because year versions such as `2026.12.25` only fit under Google Play's limit of 2,100,000,000 that way. A minor or patch version above 999 would take the number of another version, so the build refuses it. The limit on the major version (2099) is Google Play's, so only the Android build has it.
 - Prior art checked: React Native's template signs with the debug key until the app changes it, and Capacitor's `cap build android` stops without a keystore.
 
 ### 2026-12-25: Calls an app doesn't await take effect in the order it made them

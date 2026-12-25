@@ -97,21 +97,67 @@ function versionParts(version: string): {
   return { major, minor, patch };
 }
 
-export function buildNumber(version: string): number {
+const HIGHEST_BUILD: Record<NativePlatform, number> = {
+  ios: Number.MAX_SAFE_INTEGER,
+  android: 2_100_000_000,
+};
+const SET_NUMBER =
+  "or set the build number yourself with `app.buildNumber` or `--build-number`";
+
+export function checkBuildNumber(
+  value: unknown,
+  source: string,
+  platform: NativePlatform,
+): number {
+  const highest = HIGHEST_BUILD[platform];
+  if (
+    typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value >= 1 &&
+    value <= highest
+  )
+    return value;
+  const given =
+    typeof value === "string"
+      ? `the string ${JSON.stringify(value)}`
+      : value == null
+        ? "not a number"
+        : JSON.stringify(value);
+  throw new Error(
+    `${source} is ${given}, but it must be a number: a whole one from 1 to ${highest}${platform === "android" ? ", the highest that Google Play takes" : ""}`,
+  );
+}
+
+function flagNumber(flag: string, platform: NativePlatform): number {
+  if (!/^\d+$/.test(flag))
+    throw new Error(
+      `--build-number takes only digits, such as 412, and not ${JSON.stringify(flag)}`,
+    );
+  return checkBuildNumber(Number(flag), "--build-number", platform);
+}
+
+function versionNumber(version: string): number {
   const { major, minor, patch } = versionParts(version);
   return Math.max(1, major * 1_000_000 + minor * 1000 + patch);
 }
 
-export function checkVersion(version: string, platform: NativePlatform): void {
+export function buildNumber(version: string, platform: NativePlatform): number {
   const { major, minor, patch } = versionParts(version);
   if (minor > 999 || patch > 999)
     throw new Error(
-      `version ${version} in package.json would get another version's build number, which has three digits for the minor version and three for the patch version. Keep both at 999 or below`,
+      `version ${version} in package.json would get another version's build number, which has three digits for the minor version and three for the patch version. Keep both at 999 or below, ${SET_NUMBER}`,
     );
   if (platform === "android" && major > 2099)
     throw new Error(
-      `version ${version} in package.json is too high for Google Play, whose build numbers end at 2100000000. Keep the major version at 2099 or below, such as 2026.12.25 for a date`,
+      `version ${version} in package.json is too high for Google Play, whose build numbers end at ${HIGHEST_BUILD.android}. Keep the major version at 2099 or below, such as 2026.12.25 for a date, ${SET_NUMBER}`,
     );
+  return versionNumber(version);
+}
+
+export function sharedNumber(version: string, build: number): string | null {
+  const plain = version.replace(/[+-].*/, "");
+  if (plain === version || build !== versionNumber(version)) return null;
+  return `version ${version} has the build number ${build}, which ${plain} also gets with any other suffix or none, and a store takes each number once. To upload more than one of them, set the build number yourself with \`app.buildNumber\` or \`--build-number\``;
 }
 
 const FIRST_VERSION = "1.0.0";
@@ -301,6 +347,7 @@ type BundleOptions = {
   origin?: string;
   platform?: NativePlatform;
   mode?: string | undefined;
+  buildNumber?: number | undefined;
 };
 
 export async function bundleApp(
@@ -332,6 +379,7 @@ async function bundle(
     origin: originOverride,
     platform,
     mode,
+    buildNumber: chosen,
   }: BundleOptions,
 ): Promise<App> {
   Reflect.set(globalThis, RELEASE_DRIVER, hasDriver);
@@ -351,6 +399,15 @@ async function bundle(
   } = JSON.parse(
     readFileSync(path.join(bundle, BUILD_MANIFEST), "utf8"),
   ) as BuildManifest;
+  const manifest = appManifest(root);
+  const version = manifest.version ?? FIRST_VERSION;
+  const build =
+    chosen ??
+    (platform == null
+      ? 1
+      : options.buildNumber === undefined
+        ? buildNumber(version, platform)
+        : checkBuildNumber(options.buildNumber, "app.buildNumber", platform));
   const origin = (
     originOverride ??
     options.origin ??
@@ -388,11 +445,9 @@ async function bundle(
   removeUnlinked(bundle, linked.families);
   if (hasBytecode) compile(bundle);
   writeBundleManifest(bundle, runtimeVersion(linked));
-  const manifest = appManifest(root);
   const name =
     options.name ?? web?.label ?? manifest.name ?? path.basename(root);
   const product = slug(name) === "" ? "App" : slug(name);
-  const version = manifest.version ?? FIRST_VERSION;
   const icon =
     options.icon == null
       ? (web?.icon ?? ICON)
@@ -404,7 +459,7 @@ async function bundle(
     id: options.id ?? `com.example.${idSegment(product)}`,
     origin,
     version,
-    build: buildNumber(version),
+    build,
     bundle,
     icon,
     splash: {
@@ -445,6 +500,7 @@ export async function build(
     debugKey: boolean;
     driver: boolean;
     mode: string | undefined;
+    buildNumber: string | undefined;
   },
 ): Promise<Array<string>> {
   if (platform !== "ios" && platform !== "android")
@@ -455,15 +511,20 @@ export async function build(
       recursive: true,
       force: true,
     });
-  checkVersion(appManifest(root).version ?? FIRST_VERSION, platform);
   const app = await bundleApp(root, {
     hasDriver: options.driver,
     platform,
     mode: options.mode,
+    buildNumber:
+      options.buildNumber == null
+        ? undefined
+        : flagNumber(options.buildNumber, platform),
   });
   const outputs =
     platform === "ios"
       ? await buildIos(app, options)
       : buildAndroid(app, options);
+  const warning = sharedNumber(app.version, app.build);
+  if (warning != null) console.warn(warning);
   return [...outputs, writePrivacyDraft(app, platform)];
 }

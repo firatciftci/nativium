@@ -1,0 +1,6 @@
+{
+  "name": "build-number",
+  "version": "1.0.1000",
+  "private": true,
+  "type": "module"
+}

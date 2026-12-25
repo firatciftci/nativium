@@ -466,8 +466,7 @@ function extensionTarget(
     info: overlay(
       {
         CFBundleDisplayName: name,
-        CFBundleShortVersionString: shell.version,
-        CFBundleVersion: String(shell.build),
+        ...versionInfo(shell),
         ...kind.info,
         nativiumAppGroup: group,
       },
@@ -585,8 +584,7 @@ function pushService(
     },
     info: {
       CFBundleDisplayName: PUSH_SERVICE,
-      CFBundleShortVersionString: shell.version,
-      CFBundleVersion: String(shell.build),
+      ...versionInfo(shell),
       ...EXTENSIONS["notification-service"].info,
       nativiumAppGroup: group,
       ...(isLocal && {
@@ -623,8 +621,7 @@ function shareService(
     },
     info: {
       CFBundleDisplayName: shell.name,
-      CFBundleShortVersionString: shell.version,
-      CFBundleVersion: String(shell.build),
+      ...versionInfo(shell),
       NSExtension: {
         NSExtensionPointIdentifier: "com.apple.share-services",
         NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).ShareViewController",
@@ -783,6 +780,13 @@ function xcodeProject(
   };
 }
 
+function versionInfo(shell: Shell): Record<string, string> {
+  return {
+    CFBundleShortVersionString: shell.version.replace(/[+-].*/, ""),
+    CFBundleVersion: String(shell.build),
+  };
+}
+
 function appInfo(
   shell: Shell,
   group: string | null,
@@ -791,8 +795,7 @@ function appInfo(
   const native = shell.linked.ios;
   return {
     CFBundleDisplayName: shell.name,
-    CFBundleShortVersionString: shell.version,
-    CFBundleVersion: String(shell.build),
+    ...versionInfo(shell),
     CADisableMinimumFrameDurationOnPhone: true,
     UILaunchScreen: {
       UIColorName: "LaunchBackground",

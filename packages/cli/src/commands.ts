@@ -10,6 +10,7 @@ export const OPTIONS = {
   driver: { type: "boolean", default: false },
   team: { type: "string" },
   "debug-key": { type: "boolean", default: false },
+  "build-number": { type: "string" },
   lan: { type: "boolean", default: false },
   key: { type: "string" },
   issuer: { type: "string" },
@@ -38,6 +39,11 @@ export const FLAGS: Record<Flag, { value?: string; summary: string }> = {
   "debug-key": {
     summary:
       "Signs the Android build with this computer's debug key, so you can try the release app before you have your own key. Google Play rejects such a build. Without the flag, the build needs the key that the `nativiumKeystore` Gradle property names.",
+  },
+  "build-number": {
+    value: "<number>",
+    summary:
+      "Gives the app this build number (`versionCode` on Android, `CFBundleVersion` on iOS) instead of `app.buildNumber` or the number derived from the version. Use it in CI, where each upload needs a higher number than the last.",
   },
   lan: {
     summary:
@@ -124,7 +130,7 @@ export const COMMANDS: Record<
   },
   build: {
     args: "<ios|android>",
-    flags: ["simulator", "team", "debug-key", "driver", "mode"],
+    flags: ["simulator", "team", "debug-key", "build-number", "driver", "mode"],
     summary:
       "Builds a release app from the app in the current directory, with its code compiled to Hermes bytecode: an `.app` or `.ipa` in `dist/ios`, or an `.apk` and an `.aab` in `dist/android`.",
   },
