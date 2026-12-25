@@ -82,6 +82,7 @@ pub struct Accessibility {
     frames: HashMap<NodeId, Option<(Rect, bool)>>,
     exact: Option<Vec<crate::Exact>>,
     scrolled: HashSet<NodeId>,
+    overflowing: HashSet<NodeId>,
     surfaces: HashSet<NodeId>,
     focus: NodeId,
     sent_focus: Option<NodeId>,
@@ -89,9 +90,9 @@ pub struct Accessibility {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Move {
-    Own,
-    Shift,
-    Subtree,
+    Own = 1,
+    Shift = 2,
+    Subtree = 4,
 }
 
 pub struct Diff {
@@ -1233,6 +1234,13 @@ impl Accessibility {
         (self.built && !self.geometry).then_some(self.nodes.len())
     }
 
+    pub(crate) fn overflow_changed(&self, core: &Core, id: NodeId) -> bool {
+        self.built
+            && id != HTML
+            && scroll_container(core.style(id))
+            && self.overflowing.contains(&id) != overflows(core, id)
+    }
+
     pub fn scrolled(&mut self, id: NodeId) {
         self.scrolled.insert(id);
     }
@@ -1267,6 +1275,7 @@ impl Accessibility {
     }
 
     fn drop_node(&mut self, id: NodeId) {
+        self.overflowing.remove(&id);
         self.sides.remove(&id);
         for key in [id, id | POPUP] {
             self.parents.remove(&key);
@@ -1439,6 +1448,9 @@ impl Accessibility {
             }
             for id in relinked {
                 self.replace(core, id);
+                if self.frame(core, id).is_none() {
+                    self.cascade(core, id);
+                }
             }
             for id in std::mem::take(&mut self.scrolled) {
                 self.replace(core, id);
@@ -1457,11 +1469,20 @@ impl Accessibility {
     fn settle(&mut self, core: &Core) {
         let tree = core.tree();
         let mut stack = std::mem::take(&mut self.moved);
-        let mut visited: HashSet<(NodeId, bool)> = HashSet::default();
+        if !stack.is_empty() {
+            let away = core.layout.away_from_parent();
+            stack.extend(away.map(|id| (id, Move::Shift)));
+        }
+        let mut visited: HashMap<NodeId, u8> = HashMap::default();
         while let Some((id, kind)) = stack.pop() {
-            if tree.get(id).is_none() || !visited.insert((id, kind == Move::Own)) {
+            if tree.get(id).is_none() {
                 continue;
             }
+            let seen = visited.entry(id).or_default();
+            if *seen & (kind as u8 | Move::Subtree as u8) != 0 {
+                continue;
+            }
+            *seen |= kind as u8;
             let found = self.replace(core, id);
             match kind {
                 Move::Own => {
@@ -1469,13 +1490,13 @@ impl Accessibility {
                         self.cascade(core, id);
                     }
                 }
-                Move::Shift => {
-                    if found.is_none() {
-                        stack.extend(tree.children(id).map(|child| (child, Move::Shift)));
-                    } else if !self.frame(core, id).is_none_or(|(_, rigid)| rigid) {
+                Move::Shift => match self.frame(core, id).filter(|_| found.is_some()) {
+                    None => stack.extend(tree.children(id).map(|child| (child, Move::Shift))),
+                    Some((_, false)) => {
                         stack.extend(tree.children(id).map(|child| (child, Move::Subtree)));
                     }
-                }
+                    Some(_) => {}
+                },
                 Move::Subtree => {
                     stack.extend(tree.children(id).map(|child| (child, Move::Subtree)));
                 }
@@ -1852,6 +1873,12 @@ impl Accessibility {
             list_parent: ctx.list_parent,
             table: ctx.table,
         };
+        let overflowing = scroll_container(style) && overflows(core, id);
+        if overflowing {
+            self.overflowing.insert(id);
+        } else {
+            self.overflowing.remove(&id);
+        }
         let conflict = focusable || has_global_aria(element);
         let implicit = if ctx.presentational_parent && matches!(tag, "td" | "th") {
             Some(Role::GenericContainer)
@@ -2050,8 +2077,8 @@ impl Accessibility {
                                 && tag != "canvas"
                         })
                     || !matches!(tag, "span" | "label")
-                        && ((scroller || scroll_container(style) && !space::is_replaced(tag))
-                            && overflows(core, id)
+                        && (overflowing
+                            && (scroller || !space::is_replaced(tag))
                             && tree.children(id).any(|child| match tree.node(child).kind {
                                 Kind::Text(_) => space::has_layout(core, child),
                                 _ => true,

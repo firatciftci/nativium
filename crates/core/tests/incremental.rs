@@ -387,6 +387,7 @@ impl Page {
                 self.flush(None);
                 self.core.update();
                 self.frames.collect(&mut self.core);
+                self.core.accessibility_changes();
                 let stats = self.core.take_stats();
                 self.patched += u32::from(stats.laid_out > 0 && stats.full == 0);
             }
@@ -483,7 +484,35 @@ impl Page {
                 .collect();
             return Some(("host views", format!("\n  of nodes {stale:?}")));
         }
+        let shown = self.bounds();
+        self.core.rebuild_accessibility();
+        let expected = self.bounds();
+        for id in shown.keys().chain(expected.keys()) {
+            let is_text = self.texts.contains(id);
+            let is_missing = !shown.contains_key(id) || !expected.contains_key(id);
+            if shown.get(id) != expected.get(id) && !(is_text && is_missing) {
+                return Some((
+                    "accessibility bounds",
+                    format!(
+                        "\n  node {id}\n  shown {:?}\n  whole {:?}",
+                        shown.get(id),
+                        expected.get(id)
+                    ),
+                ));
+            }
+        }
         None
+    }
+
+    fn bounds(&mut self) -> BTreeMap<u32, String> {
+        let ids: Vec<u32> = self.parents.keys().copied().chain([0, BODY]).collect();
+        let accessibility = self.core.accessibility();
+        ids.into_iter()
+            .filter_map(|id| {
+                let node = accessibility.node(id)?;
+                Some((id, format!("{:?} {:?}", node.bounds(), node.transform())))
+            })
+            .collect()
     }
 }
 
@@ -1135,6 +1164,147 @@ fn removing_a_sibling_restyles_the_element_that_has_it() {
 }
 
 #[test]
+fn accessibility_counts_a_box_whose_spaces_start_to_show() {
+    check(
+        ".keep { white-space: pre-wrap }",
+        r#"
+            add <div> 2 to 1
+            add text " " 3 to 2
+            update
+            set class="keep" on 2
+        "#,
+    );
+}
+
+#[test]
+fn accessibility_follows_a_transform_that_changes_with_the_layout() {
+    check(
+        ".tilt { transform: rotateY(20deg) } .inset { padding-left: 3.3px }",
+        r#"
+            add <div class="tilt"> 2 to 1
+            add <div> 3 to 2
+            add text "x" 4 to 3
+            update
+            set class="inset" on 2
+        "#,
+    );
+}
+
+#[test]
+fn accessibility_counts_a_clip_while_it_overflows() {
+    let sheet = ".clip { overflow: hidden; width: 50px } .wide { width: 120px }";
+    check(
+        sheet,
+        r#"
+            add <div class="clip"> 2 to 1
+            add <li> 3 to 2
+            update
+            set class="wide" on 3
+        "#,
+    );
+    check(
+        sheet,
+        r#"
+            add <div class="clip"> 2 to 1
+            add <li class="wide"> 3 to 2
+            update
+            set class="" on 3
+        "#,
+    );
+    check(
+        ".clip { overflow: hidden; box-sizing: border-box; width: 50px; height: 50px } .edge { border: 5px solid } .full { width: 50px; height: 50px }",
+        r#"
+            add <div class="clip"> 2 to 1
+            add <div class="full"> 3 to 2
+            update
+            set class="clip edge" on 2
+        "#,
+    );
+}
+
+#[test]
+fn accessibility_places_boxes_that_stay_while_the_inline_around_them_moves() {
+    check(
+        ".small { font-size: 10px }",
+        r#"
+            add <span id="i"> 2 to 1
+            add <input> 3 to 2
+            update
+            set class="small" on 2
+        "#,
+    );
+}
+
+#[test]
+fn accessibility_places_a_popover_that_stays_while_the_boxes_around_it_move() {
+    let mut page = Page::new(".tall { height: 100px } #open { position: fixed; top: 200px }");
+    for at in 0..20 {
+        page.step(&step(&format!("add <p> {} to 1", 10 + at)));
+        page.step(&step(&format!("add text \"x\" {} to {}", 40 + at, 10 + at)));
+    }
+    for line in [
+        "add <div> 2 to 1 before 10",
+        "add <div id=\"i\"> 3 to 1 before 10",
+        "add <div id=\"open\"> 4 to 3",
+        "add <input> 5 to 4",
+    ] {
+        page.step(&step(line));
+    }
+    let open = page.batch.string("4");
+    page.batch.words.extend([op::SET_TOP_LAYER, open]);
+    page.step(&Step::Update);
+    page.step(&step("set class=\"tall\" on 2"));
+    page.step(&Step::Update);
+    assert_eq!(page.difference(), None);
+}
+
+#[test]
+fn accessibility_moves_what_is_inside_a_box_without_a_frame() {
+    check(
+        ".inset { padding: 4px } .contents { display: contents }",
+        r#"
+            add <input class="inset"> 2 to 1
+            add <div> 3 to 1
+            add <div class="contents" id="i"> 4 to 3
+            add <div id="y"> 5 to 4
+            update
+            set class="" on 2
+        "#,
+    );
+}
+
+#[test]
+fn accessibility_places_what_is_inside_a_box_without_a_frame_that_gets_a_new_parent() {
+    check(
+        ".gone { display: contents }",
+        r#"
+            add <div> 2 to 1
+            add <div class="gone" id="n"> 3 to 2
+            add <div class="gone"> 4 to 2
+            add <input> 5 to 3
+            update
+            add <div> 6 to 4
+        "#,
+    );
+}
+
+#[test]
+fn accessibility_forgets_the_bounds_of_text_that_lost_its_box() {
+    check(
+        ".wide { width: 30vw }",
+        r#"
+            add <input class="wide"> 2 to 1
+            add text "x" 3 to 1
+            add text " " 4 to 1
+            add text "x" 5 to 1
+            set the width to 320
+            update
+            set class="" on 2
+        "#,
+    );
+}
+
+#[test]
 fn a_drawing_takes_the_views_of_its_shapes_along() {
     let drawing = r#"
         add <svg> 2 to 1
@@ -1156,6 +1326,37 @@ fn a_view_of_shapes_follows_the_style_of_the_first_one() {
             add <foreignObject width="120" height="90"> 4 to 2
             update
             set class="off" on 3
+        "#,
+    );
+}
+
+#[test]
+fn accessibility_follows_a_drawing_that_scales_its_foreign_object() {
+    check(
+        ".small { width: 90px }",
+        r#"
+            add <svg viewBox="0 0 390 260"> 2 to 1
+            add <foreignObject width="120" height="90"> 3 to 2
+            add <div> 4 to 3
+            add text "x" 5 to 4
+            update
+            set class="small" on 2
+        "#,
+    );
+}
+
+#[test]
+fn a_foreign_object_takes_its_ellipsis_along() {
+    check(
+        ".clip { text-overflow: ellipsis; width: 50px }",
+        r#"
+            add <svg> 2 to 1
+            add <foreignObject> 3 to 2
+            add <g> 4 to 2
+            add <foreignObject height="60" class="clip"> 5 to 4
+            add <input> 6 to 5
+            update
+            remove 4
         "#,
     );
 }

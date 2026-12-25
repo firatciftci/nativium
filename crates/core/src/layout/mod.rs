@@ -1090,6 +1090,7 @@ pub struct Laid {
     pub surfaces: Vec<(NodeId, Vec<RenderNode>)>,
     pub moved: Vec<NodeId>,
     pub shifted: Vec<NodeId>,
+    pub resized: Vec<NodeId>,
     pub touched: Vec<NodeId>,
     pub inserted: Vec<NodeId>,
     pub removed: Vec<NodeId>,
@@ -1292,6 +1293,11 @@ impl LayoutState {
                     && tree
                         .element(id)
                         .is_some_and(|element| element.tag == Pseudo::Backdrop.tag()))
+    }
+
+    pub fn away_from_parent(&self) -> impl Iterator<Item = NodeId> + '_ {
+        let hoisted = self.scroll.parent.keys();
+        self.top_layer.iter().chain(hoisted).copied()
     }
 
     pub fn ordered_children(&self, tree: &Tree, id: NodeId) -> Vec<NodeId> {
@@ -4911,6 +4917,8 @@ impl<'a> Layout<'a> {
                             laid.removed.push(old.id);
                         }
                     }
+                    laid.shifted.push(node);
+                    laid.resized.push(node);
                     laid.reparented.extend(parent);
                     ops.push((start, length, list));
                 }
@@ -4924,6 +4932,8 @@ impl<'a> Layout<'a> {
                         laid.inserted.push(fresh.id);
                     }
                     laid.reparented.extend(parent);
+                    laid.shifted.push(node);
+                    laid.resized.push(node);
                     inserted.insert(node, list);
                 }
             }
@@ -4937,6 +4947,7 @@ impl<'a> Layout<'a> {
                 laid.removed.push(old.id);
                 laid.reparented.extend(old.parent);
             }
+            laid.shifted.push(node);
             ops.push((start, length, Vec::new()));
         }
         self.state.next_synthetic = next_synthetic;
@@ -4960,9 +4971,17 @@ impl<'a> Layout<'a> {
         self.state.stats.placed += (updates.len() + laid.inserted.len()) as u32;
         for (at, fresh) in updates {
             laid.moved.push(fresh.id);
-            let old = &render[at].frame;
-            if old.x != fresh.frame.x || old.y != fresh.frame.y {
+            let old = &render[at];
+            let shifts = (old.frame.x, old.frame.y) != (fresh.frame.x, fresh.frame.y);
+            if shifts {
                 laid.shifted.push(fresh.node);
+            }
+            if !shifts
+                || matches!(fresh.paint, Paint::Inline { .. })
+                || (old.frame.width, old.frame.height, old.content)
+                    != (fresh.frame.width, fresh.frame.height, fresh.content)
+            {
+                laid.resized.push(fresh.node);
             }
             render[at] = fresh;
         }

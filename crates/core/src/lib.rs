@@ -2532,6 +2532,16 @@ impl Core {
         }
     }
 
+    fn sync_overflows(&mut self, resized: Option<Vec<NodeId>>) {
+        let ids =
+            resized.unwrap_or_else(|| self.render.iter().map(|node| node.id).collect::<Vec<_>>());
+        for id in ids {
+            if self.a11y.overflow_changed(self, id) {
+                self.a11y.mark(&self.tree, id, false);
+            }
+        }
+    }
+
     fn placed(&mut self, id: NodeId, perspective: bool) {
         if perspective {
             let children: Vec<NodeId> = self.tree.element_children(id).collect();
@@ -2918,6 +2928,9 @@ impl Core {
                             || previous.overflow_x != style.overflow_x
                             || previous.overflow_y != style.overflow_y
                             || previous.position != style.position
+                            || previous.white_space != style.white_space
+                            || style.overflow_x != Overflow::Visible
+                                && (0..4).any(|side| previous.border(side) != style.border(side))
                         {
                             self.a11y.mark(&self.tree, id, true);
                             if let Some(parent) = self.tree.node(id).parent {
@@ -3243,27 +3256,31 @@ impl Core {
                     self.synced.moved = 0;
                 } else {
                     if let Some(limit) = self.a11y.move_limit() {
-                        let shifted: rustc_hash::FxHashSet<NodeId> =
-                            laid.shifted.iter().copied().collect();
-                        for &id in laid.moved.iter().chain(&laid.inserted) {
-                            if self.a11y.moved.len() >= limit {
-                                self.a11y.moved.clear();
-                                self.a11y.geometry = true;
-                                break;
-                            }
-                            if let Some(node) = self.render_node(id) {
-                                let node = node.node;
-                                let kind = if self.style(node).is_some_and(|style| {
+                        let resized = laid.resized.iter().map(|&node| (node, a11y::Move::Own));
+                        let moves: Vec<(NodeId, a11y::Move)> = laid
+                            .shifted
+                            .iter()
+                            .map(|&node| (node, a11y::Move::Shift))
+                            .chain(resized)
+                            .take(limit.saturating_sub(self.a11y.moved.len()) + 1)
+                            .map(|(node, kind)| {
+                                let transforms = self.style(node).is_some_and(|style| {
                                     style.paint.has_transform() || style.paint.perspective.is_some()
-                                }) {
-                                    a11y::Move::Subtree
-                                } else if shifted.contains(&node) {
-                                    a11y::Move::Shift
-                                } else {
-                                    a11y::Move::Own
-                                };
-                                self.a11y.moved.push((node, kind));
-                            }
+                                });
+                                (
+                                    node,
+                                    if transforms {
+                                        a11y::Move::Subtree
+                                    } else {
+                                        kind
+                                    },
+                                )
+                            })
+                            .collect();
+                        self.a11y.moved.extend(moves);
+                        if self.a11y.moved.len() > limit {
+                            self.a11y.moved.clear();
+                            self.a11y.geometry = true;
                         }
                     }
                     if !self.changes.layout {
@@ -3295,7 +3312,13 @@ impl Core {
                         self.synced.moved = 0;
                     }
                 }
+                let resized = if structural {
+                    None
+                } else {
+                    Some(laid.resized.clone())
+                };
                 self.merge(laid, &specs);
+                self.sync_overflows(resized);
                 self.pins_stale = true;
             }
             let containers = self.sync_containers();
@@ -3804,9 +3827,12 @@ impl Core {
                 let _ = list.set(Arc::new(vector::build(&markup, offset, self.env.scale)));
             }
             let tree = &self.tree;
-            self.foreign.retain(|&object, _| {
-                tree.get(object).is_some() && tree.svg_root(object) != Some(id)
-            });
+            let before: rustc_hash::FxHashMap<NodeId, paint::Affine> = self
+                .foreign
+                .extract_if(|&object, _| {
+                    tree.get(object).is_none() || tree.svg_root(object) == Some(id)
+                })
+                .collect();
             for &object in &markup.foreign {
                 let placed = list.get().and_then(|list| {
                     list.foreign
@@ -3814,8 +3840,12 @@ impl Core {
                         .find(|(node, _)| *node == object)
                         .map(|(_, transform)| *transform)
                 });
-                self.foreign.insert(object, placed.unwrap_or([0.0; 6]));
+                let placed = placed.unwrap_or([0.0; 6]);
+                self.foreign.insert(object, placed);
                 self.changes.styles.push(object);
+                if before.get(&object) != Some(&placed) {
+                    self.placed(object, false);
+                }
             }
             let previous = self
                 .drawings
@@ -3891,7 +3921,7 @@ impl Core {
                     .is_none_or(|member| matches!(member.role, Role::Foreign { .. }))
             });
             for node in nodes.iter_mut() {
-                if let Some(member) = members.get(&node.id) {
+                if let Some(member) = members.get(&node.node) {
                     node.parent = Some(member.svg);
                 }
             }
@@ -3965,7 +3995,9 @@ impl Core {
             {
                 inside.insert(node.id);
                 match blocks.last_mut() {
-                    Some((_, block)) if node.parent != Some(svg.id) => block.push(node.clone()),
+                    Some((id, block)) if node.parent != Some(svg.id) || node.node == *id => {
+                        block.push(node.clone());
+                    }
                     _ => blocks.push((node.id, vec![node.clone()])),
                 }
                 index += 1;
@@ -3978,7 +4010,9 @@ impl Core {
                             continue;
                         };
                         let (_, mut block) = blocks.remove(at);
-                        block[0].parent = Some(member.parent);
+                        for node in block.iter_mut().filter(|node| node.node == *id) {
+                            node.parent = Some(member.parent);
+                        }
                         out.extend(block);
                     }
                     Role::Group { .. } | Role::Run { .. } => {
