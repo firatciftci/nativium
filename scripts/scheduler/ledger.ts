@@ -45,7 +45,8 @@ const MEASURED_RUNS = 5;
 const CPU_RUNS = 10;
 const FAST_IDLE = 600;
 const DEFAULT_CORES = 2;
-export const KEEP_AGING = 600;
+export const KEEP_AGING = 300;
+const KEEP_WINDOW = 6 * 3600;
 export const DISK_MARGIN = 10_000;
 export const DISK_FOOTPRINT = 8000;
 const DISK_SHARE = 0.25;
@@ -621,9 +622,9 @@ export class Ledger {
   ): number {
     const latest = this.db
       .prepare(
-        "SELECT * FROM jobs WHERE id IN (SELECT MAX(id) FROM (SELECT id, spec FROM jobs WHERE worker = ? AND state = 'done' AND peak > 0 AND used IS NOT NULL AND json_extract(spec, '$.class') = 'fast' ORDER BY id DESC LIMIT 200) GROUP BY json_extract(spec, '$.label'))",
+        "SELECT * FROM jobs WHERE id IN (SELECT MAX(id) FROM (SELECT id, spec FROM jobs WHERE worker = ? AND state = 'done' AND peak > 0 AND used IS NOT NULL AND json_extract(spec, '$.class') = 'fast' AND ended > ? ORDER BY id DESC LIMIT 200) GROUP BY json_extract(spec, '$.label'))",
       )
-      .all(name)
+      .all(name, Date.now() - seconds(KEEP_WINDOW))
       .map((row) => toJob(row as Row));
     let keep = 0;
     for (const last of latest) {

@@ -599,7 +599,7 @@ describe("the scheduler", () => {
     expect(single).toEqual({ running: 0, early: "" });
   });
 
-  it("keeps a gate job above device jobs aged past ten minutes, so it starts at once on its reserved slot while they wait on the full agent slot, and lets a gate pass a job it can't wait on; the controls that age jobs above the gate and hold a gate behind a skipped job leave it queued", ({
+  it("keeps a gate job above device jobs aged past five minutes, so it starts at once on its reserved slot while they wait on the full agent slot, and lets a gate pass a job it can't wait on; the controls that age jobs above the gate and hold a gate behind a skipped job leave it queued", ({
     expect,
   }) => {
     expect(pickedOnKarger("")).toEqual({ order: [171, 155, 156], picked: 171 });
@@ -677,7 +677,7 @@ describe("the scheduler", () => {
     expect(pickedAmong("", karger)).toBe(800);
     expect(pickedAmong("no-fair-share", karger)).toBe(600);
   });
-  it("starts a fast job submitted behind a device series queued past ten minutes, because aging lifts a job only to just below fast, and the control that ages it to fast starts the series first", ({
+  it("starts a fast job submitted behind a device series queued past five minutes, because aging lifts a job only to just below fast, and the control that ages it to fast starts the series first", ({
     expect,
   }) => {
     const karger = {
@@ -694,7 +694,7 @@ describe("the scheduler", () => {
     expect(pickedAmong("", karger)).toBe(901);
     expect(pickedAmong("aged-to-fast", karger)).toBe(900);
   });
-  it("starts a device job aged past ten minutes before fresh background and device jobs from other agents, so a device job is never passed over by them for longer than the aging bound, and the control without aging starts the background job", ({
+  it("starts a device job aged past five minutes before fresh background and device jobs from other agents, so a device job is never passed over by them for longer than the aging bound, and the control without aging starts the background job", ({
     expect,
   }) => {
     const karger = {
@@ -702,7 +702,7 @@ describe("the scheduler", () => {
       gateSlots: 2,
       running: [] as Array<Queued>,
       queued: [
-        [900, "device", "devx", 11],
+        [900, "device", "devx", 6],
         [904, "background", "speed", 0],
         [905, "device", "validation", 0],
       ] as Array<Queued>,

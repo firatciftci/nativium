@@ -94,7 +94,10 @@ function nextFast(plant: string): {
   ) as { keep: number; floor: number; idle: number; tight: number };
 }
 
-function aged(plant: string): {
+function aged(
+  plant: string,
+  hoursAgo = 0,
+): {
   fresh: string | null;
   aged: string | null;
   note: string | null;
@@ -105,9 +108,10 @@ function aged(plant: string): {
     const ledger = await import(${JSON.stringify(path.join(here, "ledger.ts"))});
     const book = new ledger.Ledger(${JSON.stringify(state)});
     const now = Date.now();
+    const ended = now - ${hoursAgo * 3_600_000};
     const insert = book.db.prepare("INSERT INTO jobs (spec, state, worker, submitted, started, ended, exit, peak, given, used, plan) VALUES (?, 'done', 'muktedir', ?, ?, ?, 0, ?, ?, ?, ?)");
     for (let index = 0; index < 6; index++)
-      insert.run(JSON.stringify({ class: "fast", label: "fast linux", memory: 16000 }), now, now, now + 3600000, 15037, 10, 10, null);
+      insert.run(JSON.stringify({ class: "fast", label: "fast linux", memory: 16000 }), ended - 1000, ended - 1000, ended, 15037, 10, 10, null);
     const fields = { name: "muktedir", capacity: 24392, parts: [], optional: [], floor: 0, devices: { "sn-android": { platform: "android", count: 1 } } };
     const worker = {
       host: "muktedir", remote: "", cpus: 24, dims: { os: "linux" }, toolchain: {}, quarantined: {}, slots: 5, level: 100, seen: now,
@@ -121,7 +125,7 @@ function aged(plant: string): {
     });
     process.stdout.write(JSON.stringify({
       fresh: ledger.blocker(job(now - 60000), worker, [], now),
-      aged: ledger.blocker(job(now - 11 * 60000), worker, [], now),
+      aged: ledger.blocker(job(now - 6 * 60000), worker, [], now),
       note: ledger.keepOutgrown(job(now), [worker]),
       keep: worker.fastKeep,
     }));`;
@@ -264,23 +268,34 @@ describe("the memory kept for a fast job", () => {
     expect(planted.keep).toBeGreaterThan(planted.tight);
   });
 
-  it("stops holding a job on the fast keep once it has been queued 10 min, so 4b's 7983 MB Android chain, which beside muktedir's 16541 MB keep needs more than its 24392 MB even on an empty host, starts after the bound, and status notes at submit that the keep holds it; the controls without aging hold it forever and submit it silently", ({
+  it("stops holding a job on the fast keep once it has been queued 5 min, so 4b's 7983 MB Android chain, which beside muktedir's 16541 MB keep needs more than its 24392 MB even on an empty host, starts after the bound, and status notes at submit that the keep holds it; the controls without aging hold it forever and submit it silently", ({
     expect,
   }) => {
     const kept = aged("");
     expect(kept.keep).toBe(16_541);
     expect(kept.fresh).toBe(
-      "muktedir: 7983 MB beside 0 MB would leave less than the 16541 MB kept for a fast job's floor, of the 24392 MB agents may use there, its 24392 MB with the gate's 0 MB reservation lent, until it has been queued 10 min",
+      "muktedir: 7983 MB beside 0 MB would leave less than the 16541 MB kept for a fast job's floor, of the 24392 MB agents may use there, its 24392 MB with the gate's 0 MB reservation lent, until it has been queued 5 min",
     );
     expect(kept.aged).toBeNull();
     expect(kept.note).toBe(
-      "job 2300 needs 7983 MB on muktedir, which with the 16541 MB kept there for a fast job's floor is more than the 24392 MB agents may use, so the keep holds it until it has been queued 10 min, and then it starts once its own memory is free",
+      "job 2300 needs 7983 MB on muktedir, which with the 16541 MB kept there for a fast job's floor is more than the 24392 MB agents may use, so the keep holds it until it has been queued 5 min, and then it starts once its own memory is free",
     );
     const planted = aged("no-keep-aging,silent-keep");
     expect(planted.aged).toMatch(
       /^muktedir: 7983 MB beside 0 MB would leave less than the 16541 MB kept/,
     );
     expect(planted.note).toBeNull();
+  });
+
+  it("keeps no memory for a fast job on a host whose last one ended more than 6 h ago, so a device job starts there at once, and keeps it while one ended within them", ({
+    expect,
+  }) => {
+    const recent = aged("", 5);
+    expect(recent.keep).toBe(16_541);
+    expect(recent.fresh).toMatch(/kept for a fast job's floor/);
+    const old = aged("", 7);
+    expect(old.keep).toBe(0);
+    expect(old.fresh).toBeNull();
   });
 
   it("starts a deploy canary beside a reservation another job holds, and the control that holds canaries to reservations leaves it queued", ({

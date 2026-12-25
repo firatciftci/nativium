@@ -45,7 +45,7 @@ const WORKERS = {
       "sn-android=android:1,sn-android-2=android:1,sn-android-28=android:1,sn-android-tablet=android:1",
   },
   karger: {
-    baseline: 10_720,
+    baseline: 8122,
     dims: "",
     parts: "fast mac=4000/fast full=8000,hosts=8000",
     floor: 8000,

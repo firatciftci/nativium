@@ -240,8 +240,8 @@
         "fixture": "196ed2259ad79c3e"
       },
       "scheduler-gate.test.ts": {
-        "test": "0ab63fed324c45c9",
-        "fixture": "196ed2259ad79c3e"
+        "test": "b2658f2676860f2a",
+        "fixture": "e63657eb2201eff0"
       },
       "scheduler-held-answers.test.ts": {
         "test": "ef073d6ceb2ee6b3",
@@ -288,8 +288,8 @@
         "fixture": "dcf9b28f887929b3"
       },
       "scheduler-kept.test.ts": {
-        "test": "eb9346bb42020334",
-        "fixture": "96d964deb9c81660"
+        "test": "06502aebb7bb10dd",
+        "fixture": "e63657eb2201eff0"
       },
       "scheduler-kill-verify-adopt.test.ts": {
         "test": "0522e1f94b6dd475",
