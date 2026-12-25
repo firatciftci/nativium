@@ -44,10 +44,10 @@ import { setDeclaredPolicies } from "./dom/csp.ts";
 import { installFonts } from "./dom/fonts.ts";
 import { flushTextSelection, paintedParts } from "./dom/text-selection.ts";
 import {
+  environmentChanged,
   installWindow,
   keyboardChanged,
   resetKeyboard,
-  viewportResized,
 } from "./dom/window.ts";
 import { headlessAudio } from "./headless-audio.ts";
 import { canvasRun } from "./headless-canvas.ts";
@@ -1078,7 +1078,7 @@ class Headless {
       this.resizedByKeyboard = resized;
       this.applyViewport();
       this.settle();
-      viewportResized();
+      environmentChanged(true);
     }
     keyboardChanged(inset);
     this.settle();
@@ -1448,8 +1448,9 @@ class Headless {
       this.applyViewport();
       if (this.viewport.scale !== scale)
         this.internal.web.setScale(this.viewport.scale ?? 3);
-      if (this.viewport.width !== width || this.viewport.height !== height)
-        viewportResized();
+      environmentChanged(
+        this.viewport.width !== width || this.viewport.height !== height,
+      );
     } finally {
       this.isResizing = false;
     }

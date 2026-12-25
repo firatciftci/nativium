@@ -3294,9 +3294,10 @@ JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeSetEnv(JNIEnv*, jo
                                     {top, right, bottom, left}, scale});
 }
 
-JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeResized(JNIEnv*, jobject, jlong handle) {
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeEnvironmentChanged(JNIEnv*, jobject, jlong handle,
+                                                                                  jboolean isResized) {
   Host* host = from(handle);
-  host->enter([&] { host->callBridge("resized"); });
+  host->enter([&] { host->callBridge("environmentChanged", static_cast<bool>(isResized)); });
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSetScreen(JNIEnv*, jobject, jlong handle, jfloat width,

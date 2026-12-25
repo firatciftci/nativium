@@ -898,7 +898,12 @@ idl(Screen);
 const screen = new Screen(INTERNAL);
 const lastScreen = { size: [0, 0] };
 
-export function viewportResized(): void {
+export function environmentChanged(isResized: boolean): void {
+  if (isResized) viewportResized();
+  inNextFrame(refreshMedia);
+}
+
+function viewportResized(): void {
   const size = screenSize();
   if (size.some((value, index) => value !== lastScreen.size[index])) {
     lastScreen.size = size;
@@ -1418,7 +1423,7 @@ export function installWindow(): void {
   reportHistory(host);
   host.allowsLoad = canLoad;
   host.keyboard = keyboardChanged;
-  host.resized = viewportResized;
+  host.environmentChanged = environmentChanged;
   setPermissionControls(host.permissions ?? null);
   if (!isPrerendering()) startVisible();
   host.visibility = (isHidden) => {

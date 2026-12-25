@@ -2537,9 +2537,9 @@ static bool isAgentMethod(NSString *method, NSDictionary *params) {
   _screen[1] = height;
 }
 
-- (void)resized {
+- (void)environmentChanged:(BOOL)isResized {
   [self toJs:^{
-    enter(self, [&](jsi::Runtime &rt) { callHost(rt, "resized"); });
+    enter(self, [&](jsi::Runtime &rt) { callHost(rt, "environmentChanged", static_cast<bool>(isResized)); });
   }];
 }
 

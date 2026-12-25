@@ -152,7 +152,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     scale,
   )
 
-  fun resized() { if (handle != 0L) nativeResized(handle) }
+  fun environmentChanged(isResized: Boolean) { if (handle != 0L) nativeEnvironmentChanged(handle, isResized) }
 
   fun setSystemSheet(css: String) = nativeSetSystemSheet(handle, css)
 
@@ -708,7 +708,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     scale: Float,
   ): Boolean
 
-  private external fun nativeResized(handle: Long)
+  private external fun nativeEnvironmentChanged(handle: Long, isResized: Boolean)
   private external fun nativeRun(handle: Long, assets: AssetManager, path: String, url: String)
   private external fun nativeEvaluate(handle: Long, source: ByteArray, url: String)
   private external fun nativeReceive(handle: Long, text: String)

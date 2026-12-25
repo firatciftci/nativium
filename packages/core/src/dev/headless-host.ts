@@ -522,8 +522,9 @@ export class HeadlessHost {
         const { width, height } = this.env;
         this.env = { ...this.env, ...env };
         core.setViewport(this.env);
-        if (this.env.width !== width || this.env.height !== height)
-          host.resized?.();
+        host.environmentChanged?.(
+          this.env.width !== width || this.env.height !== height,
+        );
       },
       send: (text) => socket?.send(text),
       load: (url) => {

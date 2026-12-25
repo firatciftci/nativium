@@ -1305,6 +1305,20 @@ impl Core {
     pub fn set_env(&mut self, env: Env) {
         let old = std::mem::replace(&mut self.env, env);
         device::set_env(&env);
+        let frames = self
+            .frame_envs
+            .iter()
+            .map(|(&root, &frame)| {
+                let kept = Env {
+                    width: frame.width,
+                    height: frame.height,
+                    mode: frame.mode,
+                    ..env
+                };
+                (root, if frame.print { frame } else { kept })
+            })
+            .collect();
+        self.set_frame_envs(frames);
         self.metas_changed = true;
         if old.scale != env.scale {
             self.drawings.clear();
@@ -1512,6 +1526,10 @@ impl Core {
         if let Some((root, env)) = self.print_scope {
             envs.insert(root, env);
         }
+        self.set_frame_envs(envs)
+    }
+
+    fn set_frame_envs(&mut self, envs: rustc_hash::FxHashMap<NodeId, Env>) -> bool {
         if envs == self.frame_envs {
             return false;
         }

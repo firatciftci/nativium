@@ -161,7 +161,7 @@ export type Host = Backend & {
   baseURL?: string;
   viewport?: () => Array<number>;
   screen?: () => Array<number>;
-  resized?: () => void;
+  environmentChanged?: (isResized: boolean) => void;
   rect?: (id: number) => Array<number> | null;
   scrollSize?: (id: number) => Array<number> | null;
   svgQuery?: (

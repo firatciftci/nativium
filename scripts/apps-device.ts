@@ -834,6 +834,14 @@ const DISPLAY_SETTINGS = [displaySetting("size"), displaySetting("density")];
 
 const INVERTED = "accessibility_force_invert_color_enabled";
 
+const NIGHT: Setting = {
+  read: () =>
+    /: (\w+)/.exec(deviceShell("cmd", "uimode", "night"))?.[1] ?? "no",
+  write: (value) => {
+    deviceShell("cmd", "uimode", "night", value);
+  },
+};
+
 const COLOR_SETTINGS: Array<Setting> = [
   {
     read: () => deviceShell("getprop", "debug.hwui.force_dark").trim(),
@@ -841,22 +849,16 @@ const COLOR_SETTINGS: Array<Setting> = [
       deviceShell("setprop", "debug.hwui.force_dark", `'${value}'`);
     },
   },
-  secureSetting(INVERTED),
-  {
-    read: () =>
-      /: (\w+)/.exec(deviceShell("cmd", "uimode", "night"))?.[1] ?? "no",
-    write: (value) => {
-      deviceShell("cmd", "uimode", "night", value);
-    },
-  },
+  setting("secure", INVERTED),
+  NIGHT,
 ];
 
-function secureSetting(name: string): Setting {
+function setting(namespace: string, name: string): Setting {
   return {
-    read: () => deviceShell("settings", "get", "secure", name).trim(),
+    read: () => deviceShell("settings", "get", namespace, name).trim(),
     write: (value) => {
-      if (value === "null") deviceShell("settings", "delete", "secure", name);
-      else deviceShell("settings", "put", "secure", name, value);
+      if (value === "null") deviceShell("settings", "delete", namespace, name);
+      else deviceShell("settings", "put", namespace, name, value);
     },
   };
 }
@@ -880,6 +882,94 @@ async function isPassingWith(
   }
   return hasPassed;
 }
+
+function appearance(option: string): Setting {
+  return {
+    read: () => simctl(["ui", udid ?? "", option]).trim(),
+    write: (value) => {
+      simctl(["ui", udid ?? "", option, value]);
+    },
+  };
+}
+
+const HEARD: Array<[query: string, setting: Setting, off: string, on: string]> =
+  platform === "ios"
+    ? [
+        [
+          "(prefers-color-scheme: dark)",
+          appearance("appearance"),
+          "light",
+          "dark",
+        ],
+        [
+          "(max-width: 20em)",
+          appearance("content_size"),
+          "large",
+          "accessibility-extra-extra-large",
+        ],
+        [
+          "(prefers-contrast: more)",
+          appearance("increase_contrast"),
+          "disabled",
+          "enabled",
+        ],
+      ]
+    : [
+        ["(prefers-color-scheme: dark)", NIGHT, "no", "yes"],
+        ["(max-width: 20em)", setting("system", "font_scale"), "1.0", "2.0"],
+        [
+          "(prefers-contrast: more)",
+          setting("secure", "high_text_contrast_enabled"),
+          "0",
+          "1",
+        ],
+        [
+          "(prefers-reduced-motion: reduce)",
+          setting("global", "animator_duration_scale"),
+          "1.0",
+          "0",
+        ],
+      ];
+
+const hearsSettings: Step = {
+  name: "an idle page hears each change of the system's settings once and repaints",
+  check: async (target) =>
+    isPassingWith(
+      HEARD.map(([, changed]) => changed),
+      async () => {
+        for (const [, changed, off] of HEARD) changed.write(off);
+        await delay(2000);
+        await target.read(`(() => {
+          globalThis.heardSettings = [];
+          const style = document.createElement("style");
+          style.className = "settings-check";
+          const rules = ${JSON.stringify(HEARD.map(([query]) => query))};
+          style.textContent = ":root { --on: 0 }" + rules.map((rule) => "@media " + rule + " { :root { --on: 1 } }").join("");
+          document.head.append(style);
+          for (const rule of rules)
+            matchMedia(rule).addEventListener("change", ({ matches }) => {
+              heardSettings.push([rule, matches, getComputedStyle(document.documentElement).getPropertyValue("--on").trim()].join(" "));
+            });
+        })(), 1`);
+        await delay(1000);
+        const expected: Array<string> = [];
+        for (const [query, changed, off, on] of HEARD) {
+          changed.write(on);
+          await delay(3000);
+          changed.write(off);
+          await delay(3000);
+          expected.push(`${query} true 1`, `${query} false 0`);
+        }
+        const heard = await target.read('heardSettings.join(", ")');
+        await target.read(
+          'document.querySelector(".settings-check").remove(), 1',
+        );
+        if (heard === expected.join(", ")) return true;
+        say(`  wanted ${expected.join(", ")}, heard ${heard}`);
+        return false;
+      },
+    ),
+};
 
 const DENSITIES = [
   ["a density change", "1080x2400", 560],
@@ -991,7 +1081,7 @@ const keepsEditor = survives(
   "an editor keeps its text, caret, and keyboard through a density change",
   async (target) =>
     isPassingWith(
-      [...DISPLAY_SETTINGS, secureSetting("show_ime_with_hard_keyboard")],
+      [...DISPLAY_SETTINGS, setting("secure", "show_ime_with_hard_keyboard")],
       async () => {
         deviceShell("wm", "density", "420");
         deviceShell("settings put secure show_ime_with_hard_keyboard 1");
@@ -1291,6 +1381,7 @@ const APPS: Record<string, App> = {
     shows(text(".count"), "0"),
     acts(["tap", ".actions button:last-child"], text(".count"), "1"),
     ...(platform === "ios" ? [locksOrientation] : []),
+    ...(isPhone ? [{ ...hearsSettings, recover: async () => true }] : []),
     ...(platform === "android"
       ? [
           { ...keepsColors, recover: async () => true },

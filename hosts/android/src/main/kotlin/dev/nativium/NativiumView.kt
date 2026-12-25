@@ -1637,7 +1637,7 @@ public class NativiumView @JvmOverloads public constructor(
       selection.rescale()
       if (keyboardOverlap > 0) host.keyboard(keyboardOverlap / density)
     }
-    if (isResized) host.resized()
+    host.environmentChanged(isResized)
     frameObservers()
   }
 

@@ -475,7 +475,7 @@ final class Answer<Value>: @unchecked Sendable {
     engine?.setViewport(width: Double(next.width), height: Double(next.height))
     guard isEvaluated else { return }
     render()
-    if isResize { engine?.resized() }
+    engine?.environmentChanged(isResize)
   }
 
   private static func scale(of category: UIContentSizeCategory) -> Float {
