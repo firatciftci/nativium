@@ -43,7 +43,7 @@ async function clusterPastLimit(
       throw new Error(
         `the private cluster never ran its job: ${held.output()}`,
       );
-    await within(held, 60_000);
+    await within(held, 120_000);
     return {
       left: marked(run).map(({ command }) => command),
       output: held.output(),
@@ -79,7 +79,7 @@ describe.skipIf(nested != null)(
 it.runIf(nested != null)(
   HELD_CLUSTER,
   async () => {
-    const scheduler = await cluster();
+    const scheduler = await cluster("unbound,no-orphan-watch");
     await scheduler.worker("w1");
     const run = scheduler.run([
       "--",

@@ -422,8 +422,8 @@
         "fixture": "dcf9b28f887929b3"
       },
       "scheduler-escaped.test.ts": {
-        "test": "d5ded2520a04a175",
-        "fixture": "dcf9b28f887929b3"
+        "test": "dddb02fa358f0bfa",
+        "fixture": "7c54c33dcc15fbb4"
       },
       "scheduler-held-mac.test.ts": {
         "test": "e06a90b5d7a17faf",
