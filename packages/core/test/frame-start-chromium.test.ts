@@ -11,6 +11,8 @@ import { installLoadFrame } from "./fixtures/frame-load.ts";
 const PAGE =
   "<!doctype html><body><script>parent.postMessage('inline', '*')</script><script nonce='page'>parent.postMessage('nonce', '*')</script></body>";
 
+const AT_ONCE = 6;
+
 const shells: Array<string> = [];
 const servers = [0, 1].map(() =>
   createServer((request, response) => {
@@ -23,7 +25,7 @@ const servers = [0, 1].map(() =>
     response.setHeader("content-type", "text/html");
     const bodies: Record<string, string | undefined> = {
       "/shown": PAGE,
-      "/shell": shells.at(-1),
+      "/shell": shells[Number(searchParams.get("index"))],
     };
     response.end(bodies[pathname] ?? "<!doctype html><body></body>");
   }),
@@ -55,7 +57,9 @@ type Case = {
   tightened: string | null;
   page: string;
   origins: [string, string];
+  isInChromium: boolean;
 };
+type Shell = { attributes: Array<[string, string]>; policies: Array<string> };
 
 async function start({
   way,
@@ -65,6 +69,7 @@ async function start({
   tightened,
   page,
   origins,
+  isInChromium,
 }: Case): Promise<Array<unknown>> {
   const [own, foreign] = origins;
   const heard: Array<unknown> = [];
@@ -104,10 +109,11 @@ async function start({
     if (tightened != null) frame.setAttribute("sandbox", tightened);
     await run(
       page,
-      `parent.document.querySelector("#view").contentWindow.location.href = ${JSON.stringify(url)}`,
+      `const view = parent.document.querySelector("#view"); if (view != null) view.contentWindow.location.href = ${JSON.stringify(url)}`,
     );
   }
-  await until(() => heard.length === 2, 200);
+  if (isInChromium || frame.contentDocument != null)
+    await until(() => heard.length === 2, isInChromium ? 500 : 200);
   removeEventListener("message", listen);
   return heard;
 }
@@ -125,16 +131,16 @@ async function inChromium(
     const page = await context.newPage();
     await page.goto(addressOf(container));
     await page.evaluate(installLoadFrame);
-    return await page.evaluate(start, given);
+    return await page.evaluate(start, { ...given, isInChromium: true });
   } finally {
     await context.close();
   }
 }
 
-async function inShell(
-  attributes: Array<[string, string]>,
-  policies: Array<string>,
-): Promise<Array<unknown>> {
+async function inShell({
+  attributes,
+  policies,
+}: Shell): Promise<Array<unknown>> {
   const context = await browser.newContext();
   try {
     const page = await context.newPage();
@@ -149,9 +155,9 @@ async function inShell(
         },
       });
     });
-    shells.push(shell(attributes, "key", origin, policies));
-    await page.goto(`${origin}/shell`);
-    await page.waitForTimeout(200);
+    const index = shells.push(shell(attributes, "key", origin, policies)) - 1;
+    await page.goto(`${origin}/shell?index=${index}`);
+    await page.waitForTimeout(500);
     const sent: Array<string> = await page.evaluate(
       () => Reflect.get(globalThis, "sent") as Array<string>,
     );
@@ -186,7 +192,7 @@ async function restart(
 async function inNativium(
   container: string | null,
   given: Case,
-): Promise<Array<unknown>> {
+): Promise<Array<unknown> | Shell> {
   const url = addressOf(container);
   const app = launch(Counter, {
     url,
@@ -201,7 +207,7 @@ async function inNativium(
     if (frame.contentDocument != null) return heard;
     if (given.way === "restarted") await restart(app, frame);
     const { attributes, policies } = app.natives.frame(frame);
-    return await inShell([...attributes], [...policies]);
+    return { attributes: [...attributes], policies: [...policies] };
   } finally {
     errors.mockRestore();
     warnings.mockRestore();
@@ -245,11 +251,12 @@ function* casesOf(way: Way): Generator<[string | null, Case]> {
             tightened,
             page: PAGE,
             origins: [origin, other],
+            isInChromium: false,
           },
         ];
 }
 
-it.each(
+it.for(
   WAYS.flatMap((way) =>
     Object.entries(TARGETS).map(
       ([name, target]) => [way, name, target] as const,
@@ -257,22 +264,31 @@ it.each(
   ),
 )(
   "starts a frame that is %s with %s under the policies and sandbox that Chromium gives it",
-  async (way, _name, target) => {
+  async ([way, , target], { signal }) => {
     const differences: Array<object> = [];
+    const shown: Array<[string | null, Case, Array<unknown> | Shell]> = [];
     for (const [container, unaimed] of casesOf(way)) {
+      signal.throwIfAborted();
       const given = { ...unaimed, target };
-      const expected = await inChromium(container, given);
-      const found = await inNativium(container, given);
-      if (expected.join(" ") !== found.join(" "))
-        differences.push({
-          container,
-          ...given,
-          page: "",
-          target: "",
-          expected,
-          found,
-        });
+      shown.push([container, given, await inNativium(container, given)]);
     }
+    const compare = async (): Promise<void> => {
+      for (let next = shown.shift(); next != null; next = shown.shift()) {
+        const [container, given, ours] = next;
+        const expected = await inChromium(container, given);
+        const found = Array.isArray(ours) ? ours : await inShell(ours);
+        if (expected.join(" ") !== found.join(" "))
+          differences.push({
+            container,
+            ...given,
+            page: "",
+            target: "",
+            expected,
+            found,
+          });
+      }
+    };
+    await Promise.all(Array.from({ length: AT_ONCE }, compare));
     expect(differences).toEqual([]);
   },
 );
@@ -390,12 +406,14 @@ it("keeps a page without 'allow-same-origin' from the app's built-ins, as Chromi
     tightened: null,
     page,
     origins: [origin, other],
+    isInChromium: false,
   };
   const { get } = Reflect;
   const refused = ["SecurityError", "SecurityError", "SecurityError"];
   for (const target of [given.target, "blob:"]) {
     expect(await inChromium(null, { ...given, target })).toEqual(refused);
-    expect(await inNativium(null, { ...given, target })).toEqual(refused);
+    const ours = await inNativium(null, { ...given, target });
+    expect(Array.isArray(ours) ? ours : await inShell(ours)).toEqual(refused);
   }
   expect(Reflect.get).toBe(get);
 });

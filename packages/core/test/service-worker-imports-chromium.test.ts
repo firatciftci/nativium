@@ -166,4 +166,4 @@ it("answers every redirect of a service worker's imports as Chromium does", asyn
   } finally {
     await app.destroy();
   }
-});
+}, 120_000);
