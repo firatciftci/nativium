@@ -2501,7 +2501,7 @@ async function isPrepared(
               cliOf(app),
               "build",
               platform,
-              ...(platform === "ios" ? ["--simulator"] : []),
+              platform === "ios" ? "--simulator" : "--debug-key",
               "--driver",
             ],
             cwd,
