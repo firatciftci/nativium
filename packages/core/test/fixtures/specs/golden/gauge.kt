@@ -144,7 +144,7 @@ abstract class GaugeInstanceSpec : NativeObject() {
       nativeFailed(error)
       return
     }
-    nativeEmit(5, w)
+    nativePost(5, w)
   }
 
   /** Asks the app whether a level is allowed. */
@@ -160,7 +160,7 @@ abstract class GaugeInstanceSpec : NativeObject() {
   }
 
   fun emitTapped() {
-    nativeEmit(7, null)
+    nativePost(7, null)
   }
 
   fun emitResize(detail: GaugeSize) {
@@ -171,7 +171,7 @@ abstract class GaugeInstanceSpec : NativeObject() {
       nativeFailed(error)
       return
     }
-    nativeEmit(8, w)
+    nativePost(8, w)
   }
 }
 

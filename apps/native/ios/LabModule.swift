@@ -32,6 +32,15 @@ final class LabModule: LabSpec {
       label: label, answer: answer, total: values.reduce(0, +), before: before, after: Self.sum(data))
   }
 
+  func refuse(reason: String) throws {
+    throw DOMException.notAllowed(reason)
+  }
+
+  func overtake() {
+    for label in ["1", "2", "3"] { emitNoted(label) }
+    _ = emitAsked("4")
+  }
+
   func interrupt() {
     DispatchQueue.main.async { _ = self.emitInterrupted() }
   }

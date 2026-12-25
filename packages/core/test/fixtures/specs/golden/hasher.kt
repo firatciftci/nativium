@@ -65,7 +65,7 @@ abstract class HasherSpec : NativeModule("Hasher", "26199e748be5e1f8", workers =
       nativeFailed(error)
       return
     }
-    nativeEmit(3, w)
+    nativePost(3, w)
   }
 
   final override val nativeSignatures: Array<String> = arrayOf("()Ljava/lang/String;", "()D", "(D)V", "")

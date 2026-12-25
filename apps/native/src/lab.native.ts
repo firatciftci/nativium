@@ -23,6 +23,10 @@ export interface Lab {
   trickle(label: string, ms: number): ReadableStream<string>;
   /** Raises `asked`, and sums `data` before and after the listener answers. */
   ask(label: string, values: Array<number>, data: Uint8Array): Asked;
+  /** Throws a NotAllowedError that says `reason`. */
+  refuse(reason: string): void;
+  /** Raises `noted` with "1" and "2", then "3" and `asked` with "4". On Android, "1" and "3" come from another thread. */
+  overtake(): void;
   /** Raises `interrupted` from outside every call, as soon as the main thread is free. */
   interrupt(): void;
   /** From outside every call, raises `noted`, `measured` three times, `noted` again, and `interrupted`, as soon as the main thread is free. */

@@ -46,6 +46,14 @@ export default {
     for (const ask of emitters.asked) answer = String(ask(label));
     return { label, answer, total: sum(values), before, after: sum(data) };
   },
+  refuse: (reason) => {
+    throw new DOMException(reason, "NotAllowedError");
+  },
+  overtake: () => {
+    for (const label of ["1", "2", "3"])
+      for (const note of emitters.noted) note(label);
+    for (const ask of emitters.asked) ask("4");
+  },
   interrupt: () => {
     setTimeout(() => {
       for (const interrupt of emitters.interrupted) interrupt();

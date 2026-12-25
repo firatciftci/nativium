@@ -34,6 +34,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
@@ -496,11 +497,20 @@ jmethodID nativeObserve = nullptr;
 
 class NativeLink {
  public:
-  NativeLink(JNIEnv* e, jobject owner, jmethodID observe) : owner_(e->NewGlobalRef(owner)), observe_(observe) {
+  enum class Home { Page, Worker };
+
+#ifdef NATIVIUM_CDP
+  bool isApart = false;
+#endif
+
+  NativeLink(JNIEnv* e, jobject owner, jmethodID observe, Home home)
+      : isWorker_(home == Home::Worker), owner_(e->NewGlobalRef(owner)), observe_(observe) {
+    e->GetJavaVM(&vm_);
     jclass type = e->GetObjectClass(owner);
     bind_ = e->GetMethodID(type, "nativeBind", "(Ljava/lang/String;Ljava/lang/String;)I");
     moduleOf_ = e->GetMethodID(type, "nativeModuleOf", "(Ljava/lang/String;)Ldev/nativium/NativeModule;");
     signaturesOf_ = e->GetMethodID(type, "nativeSignaturesOf", "(Ljava/lang/String;)[Ljava/lang/String;");
+    if (!isWorker_) runsAnywhere_ = e->GetMethodID(type, "nativeRunsAnywhere", "(Ljava/lang/String;)Z");
     scratch_ = e->GetMethodID(type, "nativeScratch", "(Ljava/nio/ByteBuffer;)V");
     errorName_ = e->GetMethodID(type, "nativeErrorName", "(Ljava/lang/Throwable;)Ljava/lang/String;");
     errorMessage_ = e->GetMethodID(type, "nativeErrorMessage", "(Ljava/lang/Throwable;)Ljava/lang/String;");
@@ -522,44 +532,191 @@ class NativeLink {
 
   jobject owner() const { return owner_; }
 
-  void scratch(jsi::Runtime& rt, JNIEnv* e, uint8_t* data, size_t size) {
+  void scratch(jsi::Runtime& rt, uint8_t* data, size_t size) {
     scratchData_ = data;
     scratchSize_ = size;
-    jobject buffer = e->NewDirectByteBuffer(data, static_cast<jlong>(size));
-    threads::withUi([&] { e->CallVoidMethod(owner_, scratch_, buffer); });
-    e->DeleteLocalRef(buffer);
-    check(rt, e);
+    raise(rt, run(isWorker_, [&](JNIEnv* e) {
+      jobject buffer = e->NewDirectByteBuffer(data, static_cast<jlong>(size));
+      e->CallVoidMethod(owner_, scratch_, buffer);
+      e->DeleteLocalRef(buffer);
+      return failure(e);
+    }));
   }
 
-  void observe(jsi::Runtime& rt, JNIEnv* e, size_t id, bool active, double object) {
+  void observe(jsi::Runtime& rt, size_t id, bool active, double object) {
     if (closed_ || id >= slots_.size()) return;
-    threads::withUi([&] {
-      e->CallVoidMethod(slots_[id].module, observe_, static_cast<jint>(slots_[id].local), active ? JNI_TRUE : JNI_FALSE,
+    const Slot slot = slots_[id];
+    raise(rt, run(slot.runsAnywhere, [&](JNIEnv* e) {
+      e->CallVoidMethod(slot.module, observe_, static_cast<jint>(slot.local), active ? JNI_TRUE : JNI_FALSE,
                         static_cast<jdouble>(object));
-    });
-    if (e->ExceptionCheck()) raise(rt, e);
+      return failure(e);
+    }));
   }
 
-  double control(jsi::Runtime& rt, JNIEnv* e, double target, int op) {
-    jdouble result = threads::withUi([&] {
-      return e->CallDoubleMethod(owner_, control_, static_cast<jdouble>(target), static_cast<jint>(op));
-    });
-    if (e->ExceptionCheck()) raise(rt, e);
+  double control(jsi::Runtime& rt, double target, int op) {
+    double result = 0;
+    raise(rt, run(isWorker_, [&](JNIEnv* e) {
+      result = e->CallDoubleMethod(owner_, control_, static_cast<jdouble>(target), static_cast<jint>(op));
+      return failure(e);
+    }));
     return result;
   }
 
-  [[noreturn]] void raise(jsi::Runtime& rt, JNIEnv* e) {
+  jsi::Value bind(jsi::Runtime& rt, const jsi::Value* args) {
+    std::u16string name = args[0].asString(rt).utf16(rt);
+    std::u16string hash = args[1].asString(rt).utf16(rt);
+    jint base = -1;
+    size_t known = slots_.size();
+    std::vector<Slot> slots;
+    if (!closed_) raise(rt, run(isWorker_, [&](JNIEnv* e) {
+      jstring nameText = javaString(e, name);
+      jstring hashText = javaString(e, hash);
+      base = e->CallIntMethod(owner_, bind_, nameText, hashText);
+      if (!e->ExceptionCheck() && base >= 0 && static_cast<size_t>(base) >= known) slots = load(e, nameText);
+      e->DeleteLocalRef(hashText);
+      e->DeleteLocalRef(nameText);
+      return failure(e);
+    }));
+    if (base < 0)
+      nativium::detail::moduleError(rt, jsi::String::createFromUtf16(rt, name.data(), name.size()).utf8(rt), base);
+    if (!slots.empty()) {
+      slots_.resize(static_cast<size_t>(base));
+      slots_.insert(slots_.end(), slots.begin(), slots.end());
+    }
+    return jsi::Value(static_cast<double>(base));
+  }
+
+  jsi::Value call(jsi::Runtime& rt, const jsi::Value* args, size_t count) {
+    auto id = static_cast<size_t>(args[0].asNumber());
+    if (closed_ || id >= slots_.size() || slots_[id].method == nullptr)
+      throw jsi::JSError(rt, nativium::detail::callHost(rt, "nativeError", jsi::String::createFromAscii(rt, "NotFoundError"),
+                                        jsi::String::createFromUtf8(rt, "no native slot " + std::to_string(id))));
+    const Slot slot = slots_[id];
+    nativium::detail::HeldBuffers buffers(rt);
+    std::array<Argument, 16> values;
+    size_t size = std::min(slot.args.size(), values.size());
+    const jsi::Value none;
+    for (size_t i = 0; i < size; ++i) {
+      const jsi::Value& arg = i + 1 < count ? args[i + 1] : none;
+      Argument& value = values[i];
+      switch (slot.args[i]) {
+        case 'D':
+          value.number = arg.isNumber() ? arg.getNumber() : 0;
+          break;
+        case 'I':
+          value.number = arg.isNumber() ? arg.getNumber() : NAN;
+          if (!(value.number >= INT32_MIN && value.number <= INT32_MAX) || value.number != std::trunc(value.number))
+            throw jsi::JSError(rt, nativium::detail::callHost(rt, "nativeError", jsi::String::createFromAscii(rt, "DataError"),
+                                              jsi::String::createFromUtf8(rt, "argument " + std::to_string(i) + " is not a 32-bit integer")));
+          break;
+        case 'Z':
+          value.number = arg.isBool() && arg.getBool() ? 1 : 0;
+          break;
+        case 'S':
+          if (arg.isString()) value.text = arg.getString(rt).utf16(rt);
+          break;
+        case 'B':
+        case 'N':
+          if (arg.isObject()) value.bytes = buffers.hold(arg.getObject(rt)).value_or(nativium::detail::HeldBuffers::Bytes{});
+          break;
+        default:
+          break;
+      }
+    }
+    Result result;
+    raise(rt, run(slot.runsAnywhere, [&](JNIEnv* e) {
+      result = invoke(e, slot, values, size);
+      return failure(e);
+    }));
+    switch (slot.result) {
+      case 'D':
+      case 'I':
+        return jsi::Value(result.number);
+      case 'Z':
+        return jsi::Value(result.number != 0);
+      case 'S':
+        if (!result.text) return jsi::Value::undefined();
+        return jsi::String::createFromUtf16(rt, result.text->data(), result.text->size());
+      case 'B':
+        if (result.written) return jsi::Value(static_cast<double>(*result.written));
+        if (!result.bytes) return jsi::Value::undefined();
+        return jsi::Value(rt, jsi::ArrayBuffer(rt, std::make_shared<Chunk>(std::move(*result.bytes))));
+      default:
+        return jsi::Value::undefined();
+    }
+  }
+
+ private:
+  struct Slot {
+    jobject module = nullptr;
+    jmethodID method = nullptr;
+    std::string args;
+    char result = 'V';
+    int32_t local = 0;
+    bool runsAnywhere = false;
+  };
+
+  struct Argument {
+    double number = 0;
+    std::u16string text;
+    nativium::detail::HeldBuffers::Bytes bytes;
+  };
+
+  struct Result {
+    double number = 0;
+    std::optional<std::u16string> text;
+    std::optional<size_t> written;
+    std::optional<std::vector<uint8_t>> bytes;
+  };
+
+  struct Failure {
+    std::u16string name;
+    std::u16string message;
+  };
+
+  template <typename Body>
+  std::optional<Failure> run(bool isAnywhere, Body&& body) {
+    if (isAnywhere) return body(env());
+#ifdef NATIVIUM_CDP
+    if (isApart) {
+      std::optional<Failure> found;
+      std::thread([&] {
+        JNIEnv* e = nullptr;
+        vm_->AttachCurrentThread(&e, nullptr);
+        found = threads::withUi([&] { return body(e); });
+        vm_->DetachCurrentThread();
+      }).join();
+      return found;
+    }
+#endif
+    return threads::withUi([&] { return body(env()); });
+  }
+
+  JNIEnv* env() const {
+    JNIEnv* e = nullptr;
+    vm_->GetEnv(reinterpret_cast<void**>(&e), JNI_VERSION_1_6);
+    return e;
+  }
+
+  std::optional<Failure> failure(JNIEnv* e) {
     jthrowable error = e->ExceptionOccurred();
+    if (error == nullptr) return std::nullopt;
     e->ExceptionClear();
     auto name = static_cast<jstring>(e->CallObjectMethod(owner_, errorName_, error));
     auto message = static_cast<jstring>(e->CallObjectMethod(owner_, errorMessage_, error));
     e->DeleteLocalRef(error);
-    std::u16string nameText = name == nullptr ? u"OperationError" : nativeString(e, name);
-    std::u16string messageText = message == nullptr ? std::u16string() : nativeString(e, message);
+    Failure found{name == nullptr ? u"OperationError" : nativeString(e, name),
+                  message == nullptr ? std::u16string() : nativeString(e, message)};
     if (name != nullptr) e->DeleteLocalRef(name);
     if (message != nullptr) e->DeleteLocalRef(message);
-    jsi::Value value = nativium::detail::callHost(rt, "nativeError", jsi::String::createFromUtf16(rt, nameText.data(), nameText.size()),
-                                  jsi::String::createFromUtf16(rt, messageText.data(), messageText.size()));
+    return found;
+  }
+
+  static void raise(jsi::Runtime& rt, const std::optional<Failure>& failure) {
+    if (!failure) return;
+    const auto& [name, message] = *failure;
+    jsi::Value value = nativium::detail::callHost(rt, "nativeError", jsi::String::createFromUtf16(rt, name.data(), name.size()),
+                                  jsi::String::createFromUtf16(rt, message.data(), message.size()));
     throw jsi::JSError(rt, std::move(value));
   }
 
@@ -587,35 +744,18 @@ class NativeLink {
     return {args, result};
   }
 
-  jsi::Value bind(jsi::Runtime& rt, JNIEnv* e, const jsi::Value* args) {
-    std::u16string nameText = args[0].asString(rt).utf16(rt);
-    jstring name = javaString(e, nameText);
-    jstring hash = javaString(e, args[1].asString(rt).utf16(rt));
-    jint base = closed_ ? -1 : threads::withUi([&] { return e->CallIntMethod(owner_, bind_, name, hash); });
-    e->DeleteLocalRef(hash);
-    if (e->ExceptionCheck()) {
-      e->DeleteLocalRef(name);
-      raise(rt, e);
-    }
-    if (base < 0) {
-      e->DeleteLocalRef(name);
-      nativium::detail::moduleError(rt, jsi::String::createFromUtf16(rt, nameText.data(), nameText.size()).utf8(rt), base);
-    }
-    if (static_cast<size_t>(base) < slots_.size()) {
-      e->DeleteLocalRef(name);
-      return jsi::Value(static_cast<double>(base));
-    }
-    jobject local = threads::withUi([&] { return e->CallObjectMethod(owner_, moduleOf_, name); });
-    auto signatures = static_cast<jobjectArray>(threads::withUi([&] { return e->CallObjectMethod(owner_, signaturesOf_, name); }));
-    e->DeleteLocalRef(name);
-    check(rt, e);
+  std::vector<Slot> load(JNIEnv* e, jstring name) {
+    std::vector<Slot> slots;
+    jobject local = e->CallObjectMethod(owner_, moduleOf_, name);
+    auto signatures = static_cast<jobjectArray>(e->CallObjectMethod(owner_, signaturesOf_, name));
+    bool runsAnywhere = isWorker_ || e->CallBooleanMethod(owner_, runsAnywhere_, name) == JNI_TRUE;
+    if (e->ExceptionCheck()) return slots;
     jobject module = e->NewGlobalRef(local);
     e->DeleteLocalRef(local);
     modules_.push_back(module);
     jclass type = e->GetObjectClass(module);
     jsize count = e->GetArrayLength(signatures);
-    slots_.resize(static_cast<size_t>(base));
-    for (jsize index = 0; index < count; ++index) {
+    for (jsize index = 0; index < count && !e->ExceptionCheck(); ++index) {
       auto item = static_cast<jstring>(e->GetObjectArrayElement(signatures, index));
       const char* chars = e->GetStringUTFChars(item, nullptr);
       std::string signature(chars);
@@ -624,145 +764,99 @@ class NativeLink {
       Slot slot;
       slot.module = module;
       slot.local = index;
+      slot.runsAnywhere = runsAnywhere;
       if (!signature.empty()) {
         std::string method = "__sn" + std::to_string(index);
         slot.method = e->GetMethodID(type, method.c_str(), signature.c_str());
-        check(rt, e);
-        auto [kinds, result] = parseSignature(signature);
-        slot.args = kinds;
-        slot.result = result;
+        std::tie(slot.args, slot.result) = parseSignature(signature);
       }
-      slots_.push_back(slot);
+      slots.push_back(slot);
     }
     e->DeleteLocalRef(type);
     e->DeleteLocalRef(signatures);
-    return jsi::Value(static_cast<double>(base));
+    return slots;
   }
 
-  jsi::Value call(jsi::Runtime& rt, JNIEnv* e, const jsi::Value* args, size_t count) {
-    auto id = static_cast<size_t>(args[0].asNumber());
-    if (closed_ || id >= slots_.size() || slots_[id].method == nullptr)
-      throw jsi::JSError(rt, nativium::detail::callHost(rt, "nativeError", jsi::String::createFromAscii(rt, "NotFoundError"),
-                                        jsi::String::createFromUtf8(rt, "no native slot " + std::to_string(id))));
-    const Slot slot = slots_[id];
-    nativium::detail::HeldBuffers buffers(rt);
-    jvalue values[16];
-    jobject locals[16];
-    size_t localCount = 0;
-    size_t size = std::min(slot.args.size(), static_cast<size_t>(16));
-    const jsi::Value none;
+  Result invoke(JNIEnv* e, const Slot& slot, const std::array<Argument, 16>& arguments, size_t size) {
+    static uint8_t empty = 0;
+    std::array<jvalue, 16> values{};
+    std::array<jobject, 16> locals{};
     for (size_t i = 0; i < size; ++i) {
-      const jsi::Value& arg = i + 1 < count ? args[i + 1] : none;
+      const auto& [number, text, bytes] = arguments[i];
       switch (slot.args[i]) {
         case 'D':
-          values[i].d = arg.isNumber() ? arg.getNumber() : 0;
-          break;
-        case 'I': {
-          double number = arg.isNumber() ? arg.getNumber() : NAN;
-          if (!(number >= INT32_MIN && number <= INT32_MAX) || number != std::trunc(number)) {
-            for (size_t each = 0; each < localCount; ++each) e->DeleteLocalRef(locals[each]);
-            throw jsi::JSError(rt, nativium::detail::callHost(rt, "nativeError", jsi::String::createFromAscii(rt, "DataError"),
-                                              jsi::String::createFromUtf8(rt, "argument " + std::to_string(i) + " is not a 32-bit integer")));
-          }
-          values[i].i = static_cast<jint>(number);
-          break;
-        }
-        case 'Z':
-          values[i].z = arg.isBool() && arg.getBool() ? JNI_TRUE : JNI_FALSE;
-          break;
-        case 'S': {
-          jstring text = javaString(e, arg.isString() ? arg.getString(rt).utf16(rt) : std::u16string());
-          values[i].l = text;
-          locals[localCount++] = text;
-          break;
-        }
-        case 'B':
-        case 'N': {
-          auto [data, length] = arg.isObject() ? buffers.hold(arg.getObject(rt)).value_or(nativium::detail::HeldBuffers::Bytes{})
-                                               : nativium::detail::HeldBuffers::Bytes{};
-          if (slot.args[i] == 'N') {
-            jobject view = e->NewDirectByteBuffer(length > 0 ? data : reinterpret_cast<uint8_t*>(&values[i]),
-                                                  static_cast<jlong>(length));
-            values[i].l = view;
-            locals[localCount++] = view;
-            break;
-          }
-          jbyteArray bytes = e->NewByteArray(static_cast<jsize>(length));
-          if (length > 0) e->SetByteArrayRegion(bytes, 0, static_cast<jsize>(length), reinterpret_cast<const jbyte*>(data));
-          values[i].l = bytes;
-          locals[localCount++] = bytes;
-          break;
-        }
-        default:
-          values[i].j = 0;
-      }
-    }
-    jsi::Value out = jsi::Value::undefined();
-    jobject object = nullptr;
-    threads::withUi([&] {
-      switch (slot.result) {
-        case 'D':
-          out = jsi::Value(e->CallDoubleMethodA(slot.module, slot.method, values));
+          values[i].d = number;
           break;
         case 'I':
-          out = jsi::Value(static_cast<double>(e->CallIntMethodA(slot.module, slot.method, values)));
+          values[i].i = static_cast<jint>(number);
           break;
         case 'Z':
-          out = jsi::Value(e->CallBooleanMethodA(slot.module, slot.method, values) == JNI_TRUE);
+          values[i].z = number != 0 ? JNI_TRUE : JNI_FALSE;
           break;
         case 'S':
-        case 'B':
-          object = e->CallObjectMethodA(slot.module, slot.method, values);
+          values[i].l = locals[i] = javaString(e, text);
           break;
+        case 'N':
+          values[i].l = locals[i] =
+              e->NewDirectByteBuffer(bytes.length > 0 ? bytes.data : &empty, static_cast<jlong>(bytes.length));
+          break;
+        case 'B': {
+          jbyteArray copy = e->NewByteArray(static_cast<jsize>(bytes.length));
+          if (bytes.length > 0)
+            e->SetByteArrayRegion(copy, 0, static_cast<jsize>(bytes.length), reinterpret_cast<const jbyte*>(bytes.data));
+          values[i].l = locals[i] = copy;
+          break;
+        }
         default:
-          e->CallVoidMethodA(slot.module, slot.method, values);
+          break;
       }
-    });
-    for (size_t i = 0; i < localCount; ++i) e->DeleteLocalRef(locals[i]);
-    if (e->ExceptionCheck()) {
-      if (object != nullptr) e->DeleteLocalRef(object);
-      raise(rt, e);
     }
-    if (object == nullptr) return out;
-    if (slot.result == 'S') {
-      std::u16string text = nativeString(e, static_cast<jstring>(object));
-      e->DeleteLocalRef(object);
-      return jsi::String::createFromUtf16(rt, text.data(), text.size());
+    Result result;
+    jobject object = nullptr;
+    switch (slot.result) {
+      case 'D':
+        result.number = e->CallDoubleMethodA(slot.module, slot.method, values.data());
+        break;
+      case 'I':
+        result.number = e->CallIntMethodA(slot.module, slot.method, values.data());
+        break;
+      case 'Z':
+        result.number = e->CallBooleanMethodA(slot.module, slot.method, values.data()) == JNI_TRUE ? 1 : 0;
+        break;
+      case 'S':
+      case 'B':
+        object = e->CallObjectMethodA(slot.module, slot.method, values.data());
+        break;
+      default:
+        e->CallVoidMethodA(slot.module, slot.method, values.data());
     }
-    auto bytes = static_cast<jbyteArray>(object);
-    auto length = static_cast<size_t>(e->GetArrayLength(bytes));
-    if (scratchData_ != nullptr && length <= scratchSize_) {
-      e->GetByteArrayRegion(bytes, 0, static_cast<jsize>(length), reinterpret_cast<jbyte*>(scratchData_));
-      e->DeleteLocalRef(object);
-      return jsi::Value(static_cast<double>(length));
+    for (jobject local : locals)
+      if (local != nullptr) e->DeleteLocalRef(local);
+    if (object == nullptr) return result;
+    if (!e->ExceptionCheck()) {
+      if (slot.result == 'S') {
+        result.text = nativeString(e, static_cast<jstring>(object));
+      } else {
+        auto bytes = static_cast<jbyteArray>(object);
+        auto length = static_cast<size_t>(e->GetArrayLength(bytes));
+        bool fits = scratchData_ != nullptr && length <= scratchSize_;
+        uint8_t* target = fits ? scratchData_ : result.bytes.emplace(length).data();
+        e->GetByteArrayRegion(bytes, 0, static_cast<jsize>(length), reinterpret_cast<jbyte*>(target));
+        if (fits) result.written = length;
+      }
     }
-    std::vector<uint8_t> copy(length);
-    e->GetByteArrayRegion(bytes, 0, static_cast<jsize>(length), reinterpret_cast<jbyte*>(copy.data()));
     e->DeleteLocalRef(object);
-    return jsi::Value(rt, jsi::ArrayBuffer(rt, std::make_shared<Chunk>(std::move(copy))));
+    return result;
   }
 
- private:
-  struct Slot {
-    jobject module = nullptr;
-    jmethodID method = nullptr;
-    std::string args;
-    char result = 'V';
-    int32_t local = 0;
-  };
-
-  static void check(jsi::Runtime& rt, JNIEnv* e) {
-    if (!e->ExceptionCheck()) return;
-    e->ExceptionDescribe();
-    e->ExceptionClear();
-    throw jsi::JSError(rt, "the Android host threw");
-  }
-
+  JavaVM* vm_ = nullptr;
+  bool isWorker_;
   jobject owner_;
   jmethodID observe_;
   jmethodID bind_;
   jmethodID moduleOf_;
   jmethodID signaturesOf_;
+  jmethodID runsAnywhere_ = nullptr;
   jmethodID scratch_;
   jmethodID errorName_;
   jmethodID errorMessage_;
@@ -806,22 +900,22 @@ class AndroidWorkerNative final : public nativium::WorkerNative {
     if (e->ExceptionCheck()) e->ExceptionClear();
   }
 
-  void open(JNIEnv* e, jobject natives) { link_ = std::make_unique<NativeLink>(e, natives, nativeObserve); }
+  void open(JNIEnv* e, jobject natives) { link_ = std::make_unique<NativeLink>(e, natives, nativeObserve, NativeLink::Home::Worker); }
 
-  jsi::Value bind(jsi::Runtime& rt, const jsi::Value* args) override { return link_->bind(rt, env(), args); }
+  jsi::Value bind(jsi::Runtime& rt, const jsi::Value* args) override { return link_->bind(rt, args); }
 
   jsi::Value call(jsi::Runtime& rt, const jsi::Value* args, size_t count) override {
-    return link_->call(rt, env(), args, count);
+    return link_->call(rt, args, count);
   }
 
   void observe(jsi::Runtime& rt, uint32_t slot, bool active, double object) override {
-    link_->observe(rt, env(), slot, active, object);
+    link_->observe(rt, slot, active, object);
   }
 
-  double control(jsi::Runtime& rt, double target, int op) override { return link_->control(rt, env(), target, op); }
+  double control(jsi::Runtime& rt, double target, int op) override { return link_->control(rt, target, op); }
 
   void scratch(jsi::Runtime& rt, const std::shared_ptr<nativium::detail::Scratch>& scratch) override {
-    link_->scratch(rt, env(), scratch->data(), scratch->size());
+    link_->scratch(rt, scratch->data(), scratch->size());
   }
 
  private:
@@ -2543,26 +2637,26 @@ struct Host {
       return jsi::Value(rt, jsi::String::createFromUtf16(rt, out.data(), out.size()));
     }));
     bridge.setProperty(rt, "nativeCall", hostFunction("nativeCall", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      return link->call(rt, env(), args, count);
+      return link->call(rt, args, count);
     }));
     bridge.setProperty(rt, "nativeCallDirect", hostFunction("nativeCallDirect", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      return link->call(rt, env(), args, count);
+      return link->call(rt, args, count);
     }));
     bridge.setProperty(rt, "nativeModule", hostFunction("nativeModule", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t) {
-      return link->bind(rt, env(), args);
+      return link->bind(rt, args);
     }));
     bridge.setProperty(rt, "nativeScratch", hostFunction("nativeScratch", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t) {
       scratch = std::make_shared<Chunk>(std::vector<uint8_t>(static_cast<size_t>(args[0].asNumber())));
-      link->scratch(rt, env(), scratch->data(), scratch->size());
+      link->scratch(rt, scratch->data(), scratch->size());
       return jsi::Value(rt, jsi::ArrayBuffer(rt, scratch));
     }));
     for (const char* name : {"nativeObserve", "nativeObserveDirect"})
       bridge.setProperty(rt, name, hostFunction(name, 3, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t) {
-        link->observe(rt, env(), static_cast<size_t>(args[0].asNumber()), args[1].getBool(), args[2].asNumber());
+        link->observe(rt, static_cast<size_t>(args[0].asNumber()), args[1].getBool(), args[2].asNumber());
         return jsi::Value::undefined();
       }));
     bridge.setProperty(rt, "nativeControl", hostFunction("nativeControl", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t) {
-      return jsi::Value(link->control(rt, env(), args[0].asNumber(), static_cast<int>(args[1].asNumber())));
+      return jsi::Value(link->control(rt, args[0].asNumber(), static_cast<int>(args[1].asNumber())));
     }));
     bridge.setProperty(rt, "nativeMemory", hostFunction("nativeMemory", 2, [](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t) {
       args[0].asObject(rt).setExternalMemoryPressure(rt, static_cast<size_t>(args[1].asNumber()));
@@ -3418,7 +3512,7 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
   jclass moduleType = env->FindClass("dev/nativium/NativeModule");
   nativeObserve = env->GetMethodID(moduleType, "nativeObserve", "(IZD)V");
   env->DeleteLocalRef(moduleType);
-  host->link = std::make_unique<NativeLink>(env, owner, nativeObserve);
+  host->link = std::make_unique<NativeLink>(env, owner, nativeObserve, NativeLink::Home::Page);
   host->ownedCore = sn_core_new(host, measureText, caretsText);
   sn_core_set_view_measure(host->core(), host, measureNativeView);
   host->looper = ALooper_forThread();
@@ -3543,6 +3637,12 @@ JNIEXPORT jstring JNICALL Java_dev_nativium_NativeHost_nativeBreakHalves(JNIEnv*
     });
   });
   return javaString(env, reinterpret_cast<const uint8_t*>(found.data()), found.size());
+}
+
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeCallApart(JNIEnv*, jobject, jlong handle, jboolean isApart) {
+#ifdef NATIVIUM_CDP
+  from(handle)->link->isApart = isApart == JNI_TRUE;
+#endif
 }
 
 JNIEXPORT jfloat JNICALL Java_dev_nativium_NativeHost_nativeScrollDuringDraw(JNIEnv*, jobject, jlong handle) {
@@ -4253,7 +4353,9 @@ JNIEXPORT jbyteArray JNICALL Java_dev_nativium_WorkerNatives_nativeEmit(JNIEnv* 
 
 JNIEXPORT jbyteArray JNICALL Java_dev_nativium_NativeHost_nativeInvokeSpec(JNIEnv* env, jobject, jlong handle,
                                                                                jdouble id, jbyteArray data) {
-  return javaBytes(env, threads::withJs([&] { return from(handle)->invokeNative(id, byteVector(env, data)); }));
+  return javaBytes(env, threads::withJs([host = from(handle), id, bytes = byteVector(env, data)]() mutable {
+    return host->invokeNative(id, std::move(bytes));
+  }));
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeReleaseSpec(JNIEnv*, jobject, jlong handle, jdouble id) {
@@ -4263,7 +4365,16 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeReleaseSpec(JNIEnv*, j
 
 JNIEXPORT jbyteArray JNICALL Java_dev_nativium_NativeHost_nativeEmitSpec(JNIEnv* env, jobject, jlong handle, jint id,
                                                                              jbyteArray data, jdouble object) {
-  return javaBytes(env, threads::withJs([&] { return from(handle)->emitNative(id, byteVector(env, data), object); }));
+  return javaBytes(env, threads::withJs([host = from(handle), id, bytes = byteVector(env, data), object]() mutable {
+    return host->emitNative(id, std::move(bytes), object);
+  }));
+}
+
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativePostSpec(JNIEnv* env, jobject, jlong handle, jint id,
+                                                                       jbyteArray data, jdouble object) {
+  threads::toJs([host = from(handle), id, bytes = byteVector(env, data), object]() mutable {
+    host->emitNative(id, std::move(bytes), object);
+  });
 }
 
 JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativeTapHighlight(JNIEnv* env, jobject, jlong handle,

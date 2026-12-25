@@ -3,7 +3,9 @@ package dev.nativium.example
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import dev.nativium.DOMException
 import java.nio.ByteBuffer
+import kotlin.concurrent.thread
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -34,6 +36,15 @@ class LabModule : LabSpec() {
     val before = sum(data)
     val answer = emitAsked(label) ?: "nobody"
     return Asked(label, answer, values.sum(), before, sum(data))
+  }
+
+  override fun refuse(reason: String): Unit = throw DOMException.notAllowed(reason)
+
+  override fun overtake() {
+    thread { emitNoted("1") }.join()
+    emitNoted("2")
+    thread { emitNoted("3") }.join()
+    emitAsked("4")
   }
 
   override fun interrupt() {

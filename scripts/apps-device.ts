@@ -70,6 +70,7 @@ type App = {
   routes: boolean;
   release: Release;
   steps?: Array<Step>;
+  devSteps?: Array<Step>;
   hasNativeCode?: boolean;
   isPacked?: boolean;
 };
@@ -1644,6 +1645,14 @@ const APPS: Record<string, App> = {
             acts(
               [
                 "eval",
+                '[...document.querySelectorAll("button")].find((button) => button.textContent === "Order").click()',
+              ],
+              text(".ordered"),
+              "Ordered 1 2 3 4 returned",
+            ),
+            acts(
+              [
+                "eval",
                 '[...document.querySelectorAll("button")].find((button) => button.textContent === "Hash").click()',
               ],
               text(".hashed"),
@@ -1666,6 +1675,21 @@ const APPS: Record<string, App> = {
           ]
         : []),
     ],
+    devSteps:
+      platform === "android"
+        ? [
+            acts(
+              [
+                "eval",
+                `__nativium.keys([${JSON.stringify(
+                  'apart-probe:[...document.querySelectorAll("button")].find((button) => button.textContent === "Apart").click()',
+                )}], 0)`,
+              ],
+              text(".apart"),
+              "Apart 5 nobody 199990000 1024 1024 | 199990000 | main | NotAllowedError no | heard 0 then asked",
+            ),
+          ]
+        : [],
   },
   kit: { ...ladder("kit", "Items"), release: "preview" },
   packed: {
@@ -2317,7 +2341,9 @@ async function runApp(name: string, app: App): Promise<Array<boolean>> {
         'window.addEventListener("click", (event) => { if (event.target.closest(".actions")) event.stopImmediatePropagation(); }, true)',
       ]);
     const isDevWorking = await isWorking(
-      app,
+      app.devSteps == null
+        ? app
+        : { ...app, steps: [...(app.steps ?? []), ...app.devSteps] },
       driven(dev.drive),
       `${name} dev`,
       driverLogs(dev.drive),

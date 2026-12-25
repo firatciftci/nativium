@@ -61,7 +61,7 @@ abstract class DeviceSpec : NativeModule("Device", "402cc1d24cd78180") {
       nativeFailed(error)
       return
     }
-    nativeEmit(3, w)
+    nativePost(3, w)
   }
 
   final override val nativeSignatures: Array<String> = arrayOf("(I)V", "()Ljava/lang/String;", "(D)V", "")

@@ -49,6 +49,10 @@ internal class WorkerNatives(view: NativiumView, private val link: Long) : Nativ
   override fun emitSpec(id: Int, data: ByteArray?, target: Double): ByteArray? =
     synchronized(this) { if (isClosed) null else nativeEmit(link, id, data) }
 
+  override fun postSpec(id: Int, data: ByteArray?, target: Double) {
+    emitSpec(id, data, target)
+  }
+
   override fun invokeSpec(id: Double, data: ByteArray?): ByteArray? = null
 
   override fun releaseSpec(id: Double) = Unit

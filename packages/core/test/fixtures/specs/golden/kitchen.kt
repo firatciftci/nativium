@@ -157,7 +157,7 @@ abstract class KitchenSpec : NativeModule("Kitchen", "f08fff355e868ef2") {
   open fun observe(member: KitchenObservable, active: Boolean) {}
 
   fun levelDidChange() {
-    nativeEmit(24, null)
+    nativePost(24, null)
   }
 
   fun emitMoved(detail: Point) {
@@ -168,11 +168,11 @@ abstract class KitchenSpec : NativeModule("Kitchen", "f08fff355e868ef2") {
       nativeFailed(error)
       return
     }
-    nativeEmit(25, w)
+    nativePost(25, w)
   }
 
   fun emitReady() {
-    nativeEmit(26, null)
+    nativePost(26, null)
   }
 
   fun emitCut(detail: Take) {
@@ -183,7 +183,7 @@ abstract class KitchenSpec : NativeModule("Kitchen", "f08fff355e868ef2") {
       nativeFailed(error)
       return
     }
-    nativeEmit(27, w)
+    nativePost(27, w)
   }
 
   final override val nativeSignatures: Array<String> = arrayOf("(DD)D", "()I", "()I", "(IZ)V", "()D", "()[B", "()[B", "(Ljava/nio/ByteBuffer;)[B", "()[B", "(DLjava/lang/String;)V", "(DD)V", "(DD)V", "(D)V", "(D)I", "(DD)V", "()[B", "(Ljava/lang/String;)D", "(DD)I", "(D)V", "(D)V", "()Ljava/lang/String;", "()D", "(D)V", "()D", "", "", "", "", "(Ljava/lang/String;)D", "(D)Ljava/lang/String;", "(D)D", "(DD)V", "(D)I", "", "", "(DD)V", "(DD)V", "(D)D", "(D)[B", "(D)V")
@@ -448,7 +448,7 @@ abstract class SessionSpec : NativeObject() {
   open fun observe(member: SessionObservable, active: Boolean) {}
 
   fun stateDidChange() {
-    nativeEmit(33, null)
+    nativePost(33, null)
   }
 
   fun emitLevel(detail: Double) {
@@ -459,6 +459,6 @@ abstract class SessionSpec : NativeObject() {
       nativeFailed(error)
       return
     }
-    nativeEmit(34, w)
+    nativePost(34, w)
   }
 }

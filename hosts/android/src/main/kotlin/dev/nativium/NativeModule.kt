@@ -12,6 +12,7 @@ import dev.nativium.specs.SnMediaViewModule
 import dev.nativium.specs.SnMenuViewModule
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineDispatcher
@@ -409,7 +410,11 @@ public abstract class NativeObject {
   public open fun onRelease() {}
 
   protected fun nativeEmit(slot: Int, writer: NativeWriter?): ByteArray? =
-    nativeOwner?.emit(nativeBase + slot, writer?.bytes(), nativeHandle)
+    nativeOwner?.emit(nativeBase, slot, writer?.bytes(), nativeHandle)
+
+  protected fun nativePost(slot: Int, writer: NativeWriter?) {
+    nativeOwner?.post(nativeBase, slot, writer?.bytes(), nativeHandle)
+  }
 
   protected fun nativeWriter(): NativeWriter = NativeWriter(nativeOwner)
 
@@ -531,7 +536,11 @@ public abstract class NativeModule(
 
   protected fun nativeWriter(): NativeWriter = NativeWriter(modules)
 
-  protected fun nativeEmit(slot: Int, writer: NativeWriter?): ByteArray? = modules?.emit(base + slot, writer?.bytes(), 0.0)
+  protected fun nativeEmit(slot: Int, writer: NativeWriter?): ByteArray? = modules?.emit(base, slot, writer?.bytes(), 0.0)
+
+  protected fun nativePost(slot: Int, writer: NativeWriter?) {
+    modules?.post(base, slot, writer?.bytes(), 0.0)
+  }
 
   protected fun <T> nativeAnswer(data: ByteArray?, read: (NativeReader) -> T): T? = modules?.answer(data, read)
 
@@ -559,6 +568,8 @@ internal interface NativeSink {
   fun streamSpec(stream: Double, state: Int, result: NativeResult?, name: String, message: String)
 
   fun emitSpec(id: Int, data: ByteArray?, target: Double): ByteArray?
+
+  fun postSpec(id: Int, data: ByteArray?, target: Double)
 
   fun invokeSpec(id: Double, data: ByteArray?): ByteArray?
 
@@ -641,11 +652,44 @@ internal class NativeModules(
 
   fun moduleOf(name: String): NativeModule? = modules[name]
 
+  fun runsAnywhere(name: String): Boolean = modules[name]?.workers == true
+
   fun release() {
     for (module in synchronized(modules) { modules.values.toList() }) module.release()
   }
 
-  fun emit(id: Int, data: ByteArray?, target: Double): ByteArray? = host.emitSpec(id, data, target)
+  private class Raised(val base: Int, val slot: Int, val data: ByteArray?, val target: Double, val generation: Int)
+
+  private val raised = ArrayList<Raised>()
+
+  fun emit(base: Int, slot: Int, data: ByteArray?, target: Double): ByteArray? {
+    if (!isAtHome) {
+      post(base, slot, data, target)
+      return null
+    }
+    runRaised { it.base == base && it.target == target }
+    return host.emitSpec(base + slot, data, target)
+  }
+
+  fun post(base: Int, slot: Int, data: ByteArray?, target: Double) {
+    if (isAtHome) {
+      runRaised { it.base == base && it.target == target }
+      return host.postSpec(base + slot, data, target)
+    }
+    val event = Raised(base, slot, data, target, generation)
+    synchronized(raised) { raised += event }
+    home.dispatch(EmptyCoroutineContext) { runRaised { it === event } }
+  }
+
+  private fun runRaised(isDue: (Raised) -> Boolean) {
+    for (event in synchronized(raised) { raised.filter(isDue) }) {
+      val isWaiting = synchronized(raised) { raised.remove(event) }
+      if (isWaiting && event.generation == generation) host.postSpec(event.base + event.slot, event.data, event.target)
+    }
+  }
+
+  private val isAtHome: Boolean
+    get() = isWorker || Looper.myLooper() == Looper.getMainLooper()
 
   fun <T> answer(data: ByteArray?, read: (NativeReader) -> T): T? {
     if (data == null) return null
@@ -766,6 +810,7 @@ internal class NativeModules(
     for (value in released) (value as? NativeViewInstance)?.close()
     for (value in released) value.onRelease()
     generation += 1
+    synchronized(raised) { raised.clear() }
     next = 0
     scratch = null
   }

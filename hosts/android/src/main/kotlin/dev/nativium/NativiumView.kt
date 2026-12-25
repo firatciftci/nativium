@@ -1217,6 +1217,7 @@ public class NativiumView @JvmOverloads public constructor(
     if (kind == "text-probe") return probeText(value)
     if (kind == "halves-probe") return host.evaluate("globalThis.__halvesProbe = ${JSONObject.quote(host.breakHalves())}", "halves-probe.js")
     if (kind == "scroll-probe") return host.evaluate("globalThis.__scrollProbe = ${host.scrollDuringDraw()}", "scroll-probe.js")
+    if (kind == "apart-probe") return host.callApart(value)
     val target = rootView.findFocus() ?: return
     val connection = target.onCreateInputConnection(EditorInfo()) ?: return
     fun stroke(code: Int, modifiers: Int = 0) {

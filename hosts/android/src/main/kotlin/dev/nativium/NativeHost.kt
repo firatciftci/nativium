@@ -90,6 +90,8 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
 
   fun nativeSignaturesOf(name: String): Array<String> = modules.moduleOf(name)?.nativeSignatures ?: emptyArray()
 
+  fun nativeRunsAnywhere(name: String): Boolean = modules.runsAnywhere(name)
+
   fun nativeScratch(buffer: java.nio.ByteBuffer) {
     modules.scratch = buffer
   }
@@ -119,6 +121,10 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
 
   override fun emitSpec(id: Int, data: ByteArray?, target: Double): ByteArray? =
     if (handle == 0L || isClosing) null else nativeEmitSpec(handle, id, data, target)
+
+  override fun postSpec(id: Int, data: ByteArray?, target: Double) {
+    if (handle != 0L && !isClosing) nativePostSpec(handle, id, data, target)
+  }
 
   override fun invokeSpec(id: Double, data: ByteArray?): ByteArray? = if (handle == 0L) null else nativeInvokeSpec(handle, id, data)
 
@@ -684,6 +690,12 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
 
   fun scrollDuringDraw(): Float = nativeScrollDuringDraw(handle)
 
+  fun callApart(source: String) {
+    nativeCallApart(handle, true)
+    evaluate(source, "apart-probe.js")
+    nativeCallApart(handle, false)
+  }
+
   fun playTracks(data: DoubleArray) { if (!isClosing) view.tracks.update(data) }
 
   fun wakeAt(delay: Long) = view.wakeAt(delay)
@@ -805,6 +817,7 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
     data: ByteArray?,
   )
   private external fun nativeEmitSpec(handle: Long, id: Int, data: ByteArray?, target: Double): ByteArray?
+  private external fun nativePostSpec(handle: Long, id: Int, data: ByteArray?, target: Double)
   private external fun nativeInvokeSpec(handle: Long, id: Double, data: ByteArray?): ByteArray?
   private external fun nativeReleaseSpec(handle: Long, id: Double)
   private external fun nativePress(handle: Long, id: Int)
@@ -870,6 +883,7 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
 
   private external fun nativeBreakHalves(handle: Long): String
   private external fun nativeScrollDuringDraw(handle: Long): Float
+  private external fun nativeCallApart(handle: Long, isApart: Boolean)
 
   private external fun nativeInspect(handle: Long, session: Int, message: ByteArray)
 

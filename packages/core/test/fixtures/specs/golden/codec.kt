@@ -72,7 +72,7 @@ abstract class CodecSpec : NativeModule("Codec", "f3a3adef4ab1f16b") {
       nativeFailed(error)
       return
     }
-    nativeEmit(2, w)
+    nativePost(2, w)
   }
 
   final override val nativeSignatures: Array<String> = arrayOf("()[B", "(DDLjava/lang/String;)V", "")

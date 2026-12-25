@@ -604,7 +604,7 @@ function types(spec: Spec): Array<string> {
 }
 
 function changer(property: PropertyMember, index: number): string {
-  return `${comment(property.doc, "  ")}  fun ${property.name}DidChange() {\n    nativeEmit(${index}, null)\n  }`;
+  return `${comment(property.doc, "  ")}  fun ${property.name}DidChange() {\n    nativePost(${index}, null)\n  }`;
 }
 
 function nullable(type: string): string {
@@ -618,7 +618,7 @@ function emitter(slot: OwnedSlot["slot"], index: number): string {
   const method = `emit${pascal(member.name)}`;
   const isAnswered = member.result.kind !== "void";
   const returns = isAnswered ? `: ${nullable(kotlinType(member.result))}` : "";
-  const emit = `nativeEmit(${index}, ${member.detail.kind === "void" ? "null" : "w"})`;
+  const emit = `${isAnswered ? "nativeEmit" : "nativePost"}(${index}, ${member.detail.kind === "void" ? "null" : "w"})`;
   const send = isAnswered
     ? `return nativeAnswer(${emit}) { r -> ${read(member.result, "r")} }`
     : emit;

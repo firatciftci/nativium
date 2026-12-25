@@ -118,7 +118,9 @@ If the native code throws an error, your code receives a `DOMException`.
 
 ## Threads
 
-Synchronous methods and events run on the main thread, so keep them quick. On iOS, JavaScript waits on its own thread while a synchronous method runs. On Android, JavaScript runs on the main thread.
+Synchronous methods and events run on the main thread, so keep them quick. On iOS, JavaScript waits on its own thread while a synchronous method runs. On Android, JavaScript runs on the main thread. There, the Kotlin code of a synchronous method runs on the main thread too, unless the module has `workers: true`: its methods run on the thread that calls them.
+
+In Kotlin, you can raise an event from any thread. If you raise it outside the main thread, it reaches your listeners later on the main thread, and an event with a result returns `null`. In a [worker](workers), the same goes for the worker's thread: an event that a synchronous method raises there runs at once and returns its result, and an event from any other thread reaches the worker's listeners later.
 
 If a synchronous method raises an event, the event's listeners run before the method returns. Events without a result that the same module or native object raised earlier run first if they're still waiting, but an earlier event with a result can run after this one. Any other event waits until the current JavaScript task ends. On iOS, an event with a result makes the main thread wait for that task too, so give an event a result only if native code needs the answer.
 
