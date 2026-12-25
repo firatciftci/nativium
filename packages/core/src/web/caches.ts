@@ -70,25 +70,28 @@ class Loaded<T> {
 const NAMES = 0x10;
 const ITEMS = 0x11;
 const BODIES = 0x12;
+const DELETED = 0x13;
 const NULL_BODY_STATUS = new Set([101, 103, 204, 205, 304]);
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-function namesPrefix(): Uint8Array<ArrayBuffer> {
-  return Uint8Array.of(NAMES);
-}
-
-function nameKey(name: string): Uint8Array<ArrayBuffer> {
-  return new KeyBuilder().byte(NAMES).string(name).build();
-}
-
-function itemKey(kind: number, name: string, seq?: number): Uint8Array {
+function itemKey(
+  kind: number,
+  name: string,
+  seq?: number,
+): Uint8Array<ArrayBuffer> {
   const builder = new KeyBuilder().byte(kind).string(name);
   return seq == null ? builder.build() : builder.u32(seq).build();
 }
 
 function prefixRange(prefix: Uint8Array): StoreOp {
   return { type: "range", lower: prefix, upper: successor(prefix) };
+}
+
+function nameOf(key: Uint8Array): string {
+  const reader = new KeyReader(key);
+  reader.byte();
+  return reader.string();
 }
 
 function toRequest(input: RequestInfo): Request {
@@ -432,17 +435,28 @@ class CacheStorageCore {
   }
 
   private async directory(): Promise<Names> {
-    const prefix = namesPrefix();
-    const entries = await this.store.read(prefix, successor(prefix));
+    const [listed = [], deleted = []] = await this.store.readRanges([
+      [Uint8Array.of(NAMES), Uint8Array.of(NAMES + 1)],
+      [Uint8Array.of(DELETED), Uint8Array.of(DELETED + 1)],
+    ]);
     const names: Names = new Map();
-    for (const [key, value] of entries) {
-      const reader = new KeyReader(key);
-      reader.byte();
-      names.set(reader.string(), {
+    for (const [key, value] of listed)
+      names.set(nameOf(key), {
         order: Number(decoder.decode(value)),
         created: Promise.resolve(),
       });
-    }
+    const ops = deleted.flatMap(([key]): Array<StoreOp> => {
+      const name = nameOf(key);
+      const mark: StoreOp = { type: "delete", key };
+      return names.has(name)
+        ? [mark]
+        : [
+            mark,
+            prefixRange(itemKey(ITEMS, name)),
+            prefixRange(itemKey(BODIES, name)),
+          ];
+    });
+    if (ops.length > 0) void Promise.allSettled([this.store.write(ops)]);
     return names;
   }
 
@@ -483,7 +497,7 @@ class CacheStorageCore {
       await this.store.write([
         {
           type: "put",
-          key: nameKey(name),
+          key: itemKey(NAMES, name),
           value: encoder.encode(String(entry.order)),
         },
       ]);
@@ -518,9 +532,12 @@ class CacheStorageCore {
     bodies: Promise<Array<StoreOp> | null>,
   ): Promise<void> {
     const listed = await bodies;
-    if (listed == null ? names.has(name) : listed.length === 0) return;
+    if (listed == null && names.has(name)) return;
     const ops = listed ?? [prefixRange(itemKey(BODIES, name))];
-    await Promise.allSettled([this.store.write(ops)]);
+    const mark = itemKey(DELETED, name);
+    await Promise.allSettled([
+      this.store.write([...ops, { type: "delete", key: mark }]),
+    ]);
   }
 
   async open(name: string): Promise<Cache> {
@@ -567,9 +584,15 @@ class CacheStorageCore {
       names.delete(name);
       this.states.delete(name);
       const removed = this.store.write([
-        { type: "delete", key: nameKey(name) },
+        { type: "delete", key: itemKey(NAMES, name) },
         prefixRange(itemKey(ITEMS, name)),
-        ...(isLoading ? [] : [prefixRange(itemKey(BODIES, name))]),
+        isLoading
+          ? {
+              type: "put",
+              key: itemKey(DELETED, name),
+              value: new Uint8Array(0),
+            }
+          : prefixRange(itemKey(BODIES, name)),
       ]);
       const deletion = (async () => {
         try {

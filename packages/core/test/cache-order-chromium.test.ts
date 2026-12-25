@@ -191,21 +191,78 @@ it("deletes a cache whose list can't be read, and reads the list again after a f
   expect(await damaged.keys()).toEqual([]);
 });
 
-it("leaves no body on the disk when a cache is deleted while its list is read", async () => {
+it("leaves nothing on the disk when a cache is deleted while its list is read, also when the page goes in between", async () => {
   const data = new HeadlessData();
-  const url = `${base}/item`;
-  const cache = await stubCaches(openStore(data)).open("order");
-  await cache.put(url, new Response("older"));
   const store = openStore(data);
-  const caches = stubCaches(answeringInReverse(store));
-  const [found] = await Promise.all([
-    caches.match(url),
-    caches.delete("order"),
-  ]);
-  expect(await found?.text()).toBe("older");
-  expect(await store.read(Uint8Array.of(0x10), Uint8Array.of(0x13))).toEqual(
-    [],
-  );
+  const url = `${base}/item`;
+  const kinds = async (): Promise<Array<number | undefined>> => {
+    const entries = await store.read(Uint8Array.of(0x10), Uint8Array.of(0x20));
+    return entries.map(([key]) => key[0]);
+  };
+  const deleteWhileLoading = async (from: DataStore): Promise<void> => {
+    const cache = await stubCaches(store).open("order");
+    await cache.put(url, new Response("older"));
+    const caches = stubCaches(from);
+    const found = caches.match(url);
+    const deleted = caches.delete("order");
+    const response = await found;
+    expect(await response?.text()).toBe("older");
+    await Promise.race([deleted, pause(50)]);
+  };
+  await deleteWhileLoading(answeringInReverse(store));
+  expect(await kinds()).toEqual([]);
+
+  const leave = async (): Promise<void> => {
+    let writes = 0;
+    await deleteWhileLoading({
+      ...store,
+      write: async (...args) => {
+        writes += 1;
+        if (writes > 1) return new Promise(() => {});
+        await store.write(...args);
+      },
+    });
+    expect(await kinds()).toEqual([0x12, 0x13]);
+  };
+  await leave();
+  expect(await stubCaches(store).keys()).toEqual([]);
+  expect(await kinds()).toEqual([]);
+
+  await leave();
+  const reopened = await stubCaches(store).open("order");
+  await reopened.put(url, new Response("newer"));
+  expect(await kinds()).toEqual([0x10, 0x11, 0x12]);
+
+  let reads = 0;
+  const readOnly: DataStore = {
+    ...store,
+    readRanges: async (...args) => {
+      reads += 1;
+      return store.readRanges(...args);
+    },
+    read: async () => {
+      throw new Error("a second read");
+    },
+    write: async () => {
+      throw new Error("a write");
+    },
+  };
+  expect(await stubCaches(readOnly).keys()).toEqual(["order"]);
+  expect(reads).toBe(1);
+});
+
+it("keeps what another engine stored in a cache that this one opens later", async () => {
+  const store = openStore(new HeadlessData());
+  const url = `${base}/item`;
+  const first = stubCaches(store);
+  expect(await first.keys()).toEqual([]);
+  const filled = await stubCaches(store).open("v2");
+  await filled.put(url, new Response("stored"));
+  const opened = await first.open("v2");
+  for (const cache of [opened, await stubCaches(store).open("v2")]) {
+    const found = await cache.match(url);
+    expect(await found?.text()).toBe("stored");
+  }
 });
 
 it("keeps what later calls stored when a write before them fails", async () => {
