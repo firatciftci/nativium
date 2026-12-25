@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-25: One command checks our dependencies for published advisories
+
+- `pnpm run advisories` runs OSV-Scanner over the Rust, npm, Swift, and Gradle dependencies, and fails on every advisory that `tools/advisories.toml` doesn't list. The daily check and each release run it. An entry there says why the advisory can't reach us, and it expires, so somebody looks again.
+- OSV-Scanner skips a crate that has no registry in `Cargo.lock`, which is every crate in `vendor/`. It found nothing in a lockfile with Wasmtime 51.0.1, which has three advisories. `scripts/advisories.ts` therefore hands those crates to it by name and version, and a test compares that list with `Cargo.lock`.
+- For Gradle it reads `verification-metadata.xml`, which also names what the Android Gradle plugin uses while it builds. Of the packages with an advisory, only Guava was in the host itself: Media3 asks for 33.3.1, so the decoders now ask for 33.8.0. The others only run during a build, and `tools/advisories.toml` says so.
+- It doesn't cover the C and C++ libraries we build ourselves (Hermes, ANGLE, Dawn, libwebrtc, and the codecs), because no lockfile names them.
+- Prior art checked: OSV-Scanner 2.8.1 (Google, Apache-2.0) reads all four kinds of lockfile. `cargo-deny` covers only Rust, and `pnpm audit` covers only npm.
+
 ### 2026-12-25: An app can set its build number
 
 - The number from the version can't tell `1.0.0-beta.1` from `1.0.0`, and an app that was in a store before Nativium may already have a higher one. `app.buildNumber` and `nativium build --build-number` set it. The flag wins over the option, and the option over the version. It becomes `versionCode` on Android, and `CFBundleVersion` on iOS for the app and each extension, because Apple wants one number for all of them.

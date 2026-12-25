@@ -85,6 +85,11 @@ dependencies {
   implementation("androidx.media3:media3-exoplayer-hls:1.11.1")
   implementation("androidx.media3:media3-ui:1.11.1")
   compileOnly("androidx.annotation:annotation:1.11.0")
+  constraints {
+    implementation("com.google.guava:guava:33.8.0-android") {
+      because("Media3 asks for 33.3.1, which GHSA-xxph-c9ww-hj94 affects")
+    }
+  }
 }
 
 val buildDecoders = tasks.register<Exec>("buildNativiumDecoders") {

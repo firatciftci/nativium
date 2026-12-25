@@ -12,6 +12,7 @@
     "build:node": "node scripts/build-node.ts",
     "pack": "node scripts/pack.ts",
     "starters": "node scripts/starters.ts",
+    "advisories": "node scripts/advisories.ts",
     "dev-app:ios": "node scripts/binding.ts && node scripts/build-dev-ios.ts",
     "dev-app:android": "node scripts/binding.ts && node scripts/build-dev-android.ts",
     "compile-hosts": "node scripts/infra-exit.ts --writes \"${CARGO_TARGET_DIR:-target}\" -- node scripts/binding.ts && node scripts/infra-exit.ts --writes .nativium --writes apps/native/.nativium --writes ~/Library/Developer/Xcode/DerivedData --writes ~/.gradle -- node scripts/compile-hosts.ts",
