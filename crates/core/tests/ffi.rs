@@ -1884,9 +1884,10 @@ fn a_commit_answers_hit_tests_where_its_tracks_have_moved_the_boxes() {
                     })
                 })
                 .collect();
+            let offsets = [0.0, scroll];
             let shown = SnShown {
                 scrollers: [4].as_ptr(),
-                offsets: [0.0, scroll].as_ptr(),
+                offsets: offsets.as_ptr(),
                 scroller_count: 1,
                 played: played.as_ptr(),
                 transforms: transforms.as_ptr(),
