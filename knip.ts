@@ -43,6 +43,7 @@ export default {
         "mkfs.ext2",
         "mount",
         "sample",
+        "sqlite3",
         "systemd-run",
         "umount",
       ],
