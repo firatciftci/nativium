@@ -13,11 +13,12 @@ import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import dev.nativium.specs.SnSecureStorageSpec
+import java.security.Key
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.MessageDigest
-import java.security.PrivateKey
+import java.security.PublicKey
 import java.security.spec.MGF1ParameterSpec
 import java.security.spec.X509EncodedKeySpec
 import javax.crypto.Cipher
@@ -31,6 +32,8 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 internal class SecureStorageHost : SnSecureStorageSpec() {
@@ -41,6 +44,7 @@ internal class SecureStorageHost : SnSecureStorageSpec() {
     const val AES = "AES/GCM/NoPadding"
     const val RSA = "RSA/ECB/OAEPWithSHA-256AndMGF1Padding"
     val OAEP = OAEPParameterSpec("SHA-256", "MGF1", MGF1ParameterSpec.SHA1, PSource.PSpecified.DEFAULT)
+    val lock = Mutex()
   }
 
   private val preferences: SharedPreferences by lazy {
@@ -73,60 +77,54 @@ internal class SecureStorageHost : SnSecureStorageSpec() {
     if (isProtected && !canAuthenticate()) {
       throw DOMException.notSupported("This device has no biometrics enrolled")
     }
-    val entry =
-      withContext(Dispatchers.IO) {
-        val data = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
-        val sealed = seal(if (isProtected) data else plainKey(), value)
-        if (!isProtected) return@withContext "p:$sealed"
-        val public =
-          try {
-            publicKey()
-          } catch (error: java.security.GeneralSecurityException) {
-            throw DOMException.notSupported(error.message ?: "This device has no biometrics enrolled")
-          } catch (error: IllegalStateException) {
-            throw DOMException.notSupported(error.message ?: "This device has no biometrics enrolled")
-          }
-        val cipher = Cipher.getInstance(RSA)
-        cipher.init(Cipher.ENCRYPT_MODE, public, OAEP)
-        "a:${encode(cipher.doFinal(data.encoded))}:$sealed"
-      }
-    if (!preferences.edit().putString(key, entry).commit()) throw DOMException.unknown("The value wasn't saved")
+    withContext(Dispatchers.IO) { lock.withLock { save(key, sealed(value, isProtected), "The value wasn't saved") } }
   }
 
-  override suspend fun get(key: String, prompt: String): String? {
-    val entry = preferences.getString(key, null) ?: return null
-    val parts = entry.split(":")
-    return when (parts.firstOrNull()) {
-      "p" -> withContext(Dispatchers.IO) { open(plainKey(), parts[1], parts[2]) }
-      "a" -> {
-        val cipher =
-          try {
-            withContext(Dispatchers.IO) {
-              val private = keyStore.getKey(PROTECTED, null) as? PrivateKey ?: throw KeyPermanentlyInvalidatedException()
-              Cipher.getInstance(RSA).apply { init(Cipher.DECRYPT_MODE, private, OAEP) }
-            }
-          } catch (_: KeyPermanentlyInvalidatedException) {
-            forgetProtected()
-            return null
-          }
-        val unlocked = authenticate(cipher, prompt)
-        withContext(Dispatchers.IO) {
-          open(SecretKeySpec(unlocked.doFinal(decode(parts[1])), "AES"), parts[2], parts[3])
-        }
+  private fun sealed(value: String, isProtected: Boolean): String {
+    val data = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+    val sealed = seal(if (isProtected) data else plainKey(), value)
+    if (!isProtected) return "p:$sealed"
+    val public =
+      try {
+        protectedKey() ?: createProtectedKey()
+      } catch (error: java.security.GeneralSecurityException) {
+        throw DOMException.notSupported(error.message ?: "This device has no biometrics enrolled")
+      } catch (error: IllegalStateException) {
+        throw DOMException.notSupported(error.message ?: "This device has no biometrics enrolled")
       }
-      else -> null
+    val cipher = Cipher.getInstance(RSA)
+    val software = KeyFactory.getInstance(public.algorithm).generatePublic(X509EncodedKeySpec(public.encoded))
+    cipher.init(Cipher.ENCRYPT_MODE, software, OAEP)
+    return "a:${id(public)}:${encode(cipher.doFinal(data.encoded))}:$sealed"
+  }
+
+  private fun save(key: String, entry: String?, failure: String) {
+    val old = preferences.getString(key, null)
+    if (preferences.edit().putString(key, entry).commit()) return
+    preferences.edit().putString(key, old).commit()
+    throw DOMException.unknown(failure)
+  }
+
+  override suspend fun get(key: String, prompt: String): String? =
+    withContext(Dispatchers.IO) {
+      val (parts, cipher) = lock.withLock { find(key) } ?: return@withContext null
+      if (cipher == null) return@withContext open(plainKey(), parts[1], parts[2])
+      val unlocked = authenticate(cipher, prompt)
+      open(SecretKeySpec(unlocked.doFinal(decode(parts[2])), "AES"), parts[3], parts[4])
     }
+
+  private fun find(key: String): Pair<List<String>, Cipher?>? {
+    val parts = preferences.getString(key, null)?.split(":") ?: return null
+    if (parts[0] == "p") return parts to null
+    if (protectedKey()?.let(::id) != parts[1]) {
+      preferences.edit().remove(key).commit()
+      return null
+    }
+    return parts to decryptor(keyStore.getKey(PROTECTED, null))
   }
 
   override suspend fun delete(key: String) {
-    preferences.edit().remove(key).commit()
-  }
-
-  private fun forgetProtected() {
-    keyStore.deleteEntry(PROTECTED)
-    val editor = preferences.edit()
-    for ((key, value) in preferences.all) if (value is String && value.startsWith("a:")) editor.remove(key)
-    editor.commit()
+    withContext(Dispatchers.IO) { lock.withLock { save(key, null, "The value wasn't deleted") } }
   }
 
   private suspend fun authenticate(cipher: Cipher, prompt: String): Cipher {
@@ -176,35 +174,37 @@ internal class SecureStorageHost : SnSecureStorageSpec() {
     return generator.generateKey()
   }
 
-  private fun isUsable(): Boolean =
+  private fun decryptor(key: Key): Cipher = Cipher.getInstance(RSA).apply { init(Cipher.DECRYPT_MODE, key, OAEP) }
+
+  private fun protectedKey(): PublicKey? =
     try {
-      val private = keyStore.getKey(PROTECTED, null) as? PrivateKey
-      private != null && Cipher.getInstance(RSA).apply { init(Cipher.DECRYPT_MODE, private, OAEP) } != null
+      keyStore.getKey(PROTECTED, null)?.let {
+        decryptor(it)
+        keyStore.getCertificate(PROTECTED).publicKey
+      }
     } catch (_: KeyPermanentlyInvalidatedException) {
-      forgetProtected()
-      false
+      keyStore.deleteEntry(PROTECTED)
+      null
     }
 
-  private fun publicKey(): java.security.PublicKey {
-    val existing = if (isUsable()) keyStore.getCertificate(PROTECTED)?.publicKey else null
-    val key =
-      existing
-        ?: KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_RSA, KEYSTORE)
-          .apply {
-            initialize(
-              KeyGenParameterSpec.Builder(PROTECTED, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                .setKeySize(2048)
-                .setDigests(KeyProperties.DIGEST_SHA256)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_RSA_OAEP)
-                .setUserAuthenticationRequired(true)
-                .setInvalidatedByBiometricEnrollment(true)
-                .build(),
-            )
-          }
-          .generateKeyPair()
-          .public
-    return KeyFactory.getInstance(key.algorithm).generatePublic(X509EncodedKeySpec(key.encoded))
+  private fun createProtectedKey(): PublicKey {
+    KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_RSA, KEYSTORE)
+      .apply {
+        initialize(
+          KeyGenParameterSpec.Builder(PROTECTED, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setKeySize(2048)
+            .setDigests(KeyProperties.DIGEST_SHA256)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_RSA_OAEP)
+            .setUserAuthenticationRequired(true)
+            .setInvalidatedByBiometricEnrollment(true)
+            .build(),
+        )
+      }
+      .generateKeyPair()
+    return keyStore.getCertificate(PROTECTED).publicKey
   }
+
+  private fun id(key: PublicKey): String = encode(MessageDigest.getInstance("SHA-256").digest(key.encoded))
 
   private fun seal(key: SecretKey, value: String): String {
     val cipher = Cipher.getInstance(AES)

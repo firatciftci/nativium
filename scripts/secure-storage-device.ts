@@ -1,0 +1,404 @@
+import { DEV_ACTIVITY } from "nativium/internal/hosts";
+import { execFileSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import path from "node:path";
+import process from "node:process";
+import { setTimeout as delay } from "node:timers/promises";
+import { devShell } from "#cli/build";
+import { withToken } from "#core/dev/token";
+import { adb } from "./adb.ts";
+import { isEventually, startDev, suiteExit, target } from "./device.ts";
+import { simctl } from "./simctl.ts";
+
+const root = path.resolve(import.meta.dirname, "..");
+const { platform, name: device, udid = "", serial = "" } = target();
+const isIos = platform === "ios";
+const PIN = "1111";
+const results: Array<[string, boolean]> = [];
+
+function check(name: string, got: unknown, expected: unknown): void {
+  const isPassing = got === expected;
+  results.push([name, isPassing]);
+  process.stdout.write(
+    `${isPassing ? "ok" : "FAILED"} ${name}${isPassing ? "" : ` (${String(got)}, not ${String(expected)})`}\n`,
+  );
+}
+
+function appFolder(): string {
+  const folder = mkdtempSync(
+    path.join(root, "packages/core/test/fixtures/.dev-secure-"),
+  );
+  const files = {
+    "main.ts":
+      'import { secureStorage } from "@nativium/core/native";\n\nObject.assign(globalThis, { secureStorage });\n',
+    "package.json": JSON.stringify({
+      name: "secure",
+      private: true,
+      type: "module",
+    }),
+    "vite.config.ts":
+      'import { nativium } from "@nativium/vite";\n\nexport default { plugins: [nativium({ entry: "/main.ts" })] };\n',
+  };
+  for (const [name, text] of Object.entries(files))
+    writeFileSync(path.join(folder, name), text);
+  mkdirSync(path.join(folder, "node_modules/@nativium"), { recursive: true });
+  symlinkSync(
+    path.join(root, "packages/core"),
+    path.join(folder, "node_modules/@nativium/core"),
+  );
+  return folder;
+}
+
+const app = appFolder();
+
+function keychain(sql: string): string {
+  const { devices } = JSON.parse(simctl(["list", "devices", "-j"])) as {
+    devices: Record<string, Array<{ udid: string; dataPath: string }>>;
+  };
+  const data = Object.values(devices)
+    .flat()
+    .find((found) => found.udid === udid)?.dataPath;
+  if (data == null) throw new Error(`no data folder for ${udid}`);
+  const file = path.join(data, "Library/Keychains/keychain-2-debug.db");
+  if (!existsSync(file)) throw new Error(`no keychain at ${file}`);
+  return execFileSync("sqlite3", ["-bail", file], {
+    input: `.timeout 5000\n${sql}\n`,
+    encoding: "utf8",
+  });
+}
+
+function notify(...args: Array<string>): void {
+  simctl(["spawn", udid, "notifyutil", ...args]);
+}
+
+try {
+  const dev = await startDev(app, {
+    launch: [platform],
+    on: device,
+    ready: "globalThis.secureStorage != null",
+  });
+  try {
+    const { id } = await devShell(app, platform);
+
+    const evaluate = async (code: string): Promise<unknown> =>
+      dev.drive("eval", [code], device);
+
+    const settled = async (code: string): Promise<unknown> =>
+      evaluate(`${code}.then((value) => value ?? null, (error) => error.name)`);
+
+    const set = async (value: string, isProtected = false): Promise<unknown> =>
+      settled(
+        `secureStorage.set("token", "${value}", { requireAuthentication: ${isProtected} })`,
+      );
+
+    const get = async (): Promise<unknown> =>
+      settled('secureStorage.get("token")');
+
+    const failing = async (
+      write: () => Promise<unknown>,
+      events: Array<"INSERT" | "UPDATE" | "DELETE">,
+      protection = "%",
+    ): Promise<unknown> => {
+      if (isIos)
+        keychain(
+          [
+            "CREATE TABLE planted (id INTEGER PRIMARY KEY AUTOINCREMENT);",
+            "INSERT INTO planted VALUES (9223372036854775807);",
+            ...events.map((event) => {
+              const row = event === "DELETE" ? "OLD" : "NEW";
+              return `CREATE TRIGGER planted_${event} BEFORE ${event} ON genp WHEN ${row}.agrp LIKE '%${id}%' AND ${row}.pdmn LIKE '${protection}' BEGIN INSERT INTO planted VALUES (NULL); END;`;
+            }),
+          ].join("\n"),
+        );
+      else adb(serial, ["shell", "run-as", id, "chmod", "500", "shared_prefs"]);
+      try {
+        return await write();
+      } finally {
+        if (isIos)
+          keychain(
+            [
+              ...events.map((event) => `DROP TRIGGER planted_${event};`),
+              "DROP TABLE planted;",
+            ].join("\n"),
+          );
+        else
+          adb(serial, ["shell", "run-as", id, "chmod", "771", "shared_prefs"]);
+      }
+    };
+
+    const items = (protection: "akpu" | "ck"): number =>
+      Number(
+        keychain(
+          `SELECT count(*) FROM genp WHERE agrp LIKE '%${id}%' AND pdmn = '${protection}';`,
+        ),
+      );
+    const slots = (): number => items("akpu");
+
+    const failed = isIos ? "OperationError" : "UnknownError";
+
+    await settled('secureStorage.delete("token")');
+    check(
+      "a first write that fails rejects",
+      await failing(async () => set("never"), ["INSERT", "UPDATE"]),
+      failed,
+    );
+    check("a first write that failed stores nothing", await get(), null);
+    await set("first");
+    check("a write is read back", await get(), "first");
+    check(
+      "a write over a value rejects when it fails",
+      await failing(async () => set("second"), ["INSERT", "UPDATE"]),
+      failed,
+    );
+    check(
+      "the value before a failed write is still there",
+      await get(),
+      "first",
+    );
+    await set("second");
+    check("a later write replaces the value", await get(), "second");
+
+    check(
+      "a delete that fails rejects",
+      await failing(
+        async () => settled('secureStorage.delete("token")'),
+        ["DELETE"],
+      ),
+      failed,
+    );
+    check("a delete that failed keeps the value", await get(), "second");
+
+    const startRead = async (): Promise<unknown> =>
+      evaluate(
+        'globalThis.read = null; void secureStorage.get("token").then((value) => { globalThis.read = [value]; }, (error) => { globalThis.read = [error.name]; }); true',
+      );
+    const isRead = async (): Promise<boolean> =>
+      (await evaluate("globalThis.read != null")) === true;
+    const endRead = async (): Promise<unknown> => {
+      await isEventually(async () => {
+        await delay(1000);
+        if (await isRead()) return true;
+        if (isIos) notify("-p", "com.apple.BiometricKit_Sim.pearl.match");
+        else adb(serial, ["emu", "finger", "touch", "1"]);
+        return false;
+      }, 30_000);
+      return evaluate("globalThis.read?.[0] ?? null");
+    };
+    const read = async (): Promise<unknown> => {
+      await startRead();
+      return endRead();
+    };
+
+    if (isIos) {
+      const enroll = (isEnrolled: boolean): void =>
+        notify(
+          "-s",
+          "com.apple.BiometricKit.enrollmentChanged",
+          isEnrolled ? "1" : "0",
+          "-p",
+          "com.apple.BiometricKit.enrollmentChanged",
+        );
+      enroll(true);
+      await delay(1000);
+      check(
+        "a protected write over a plain value rejects when the value can't be added",
+        await failing(async () => set("never", true), ["INSERT"], "akpu"),
+        failed,
+      );
+      check(
+        "a protected write over a plain value rejects when the switch fails",
+        await failing(async () => set("never", true), ["UPDATE"], "ck"),
+        failed,
+      );
+      check(
+        "the plain value before the failed writes is still there",
+        await get(),
+        "second",
+      );
+      check("the failed writes leave no protected value", slots(), 0);
+      check(
+        "a protected write replaces a plain value",
+        await set("third", true),
+        null,
+      );
+      check("a protected value is read back", await read(), "third");
+      check(
+        "a protected write over a protected value rejects when the switch fails",
+        await failing(async () => set("never", true), ["UPDATE"], "ck"),
+        failed,
+      );
+      check(
+        "a plain write over a protected value rejects when it fails",
+        await failing(async () => set("never"), ["INSERT", "UPDATE"]),
+        failed,
+      );
+      check(
+        "the protected value before the failed writes is still there",
+        await read(),
+        "third",
+      );
+      check(
+        "a protected write succeeds when only removing the old value fails",
+        await failing(async () => set("fourth", true), ["DELETE"], "akpu"),
+        null,
+      );
+      check("the old protected value is left behind", slots(), 2);
+      check("the new protected value is read back", await read(), "fourth");
+      check("a read removes the old protected value", slots(), 1);
+      check(
+        "a plain write succeeds when only removing the protected value fails",
+        await failing(async () => set("fifth"), ["DELETE"], "akpu"),
+        null,
+      );
+      check("the plain value counts", await get(), "fifth");
+      await set("sixth");
+      check("a later plain write replaces it", await get(), "sixth");
+      check("a plain write leaves no protected value", slots(), 0);
+      await set("seventh", true);
+      await startRead();
+      await delay(2000);
+      check("a protected read waits for the face", await isRead(), false);
+      await set("eighth");
+      check(
+        "a read returns the value set during its prompt",
+        await endRead(),
+        "eighth",
+      );
+      await set("ninth", true);
+      await settled('secureStorage.delete("token")');
+      check("a deleted protected value is gone", await read(), null);
+      check("a delete leaves no protected value", slots(), 0);
+      await set("tenth", true);
+      check(
+        "a delete succeeds when only removing the protected value fails",
+        await failing(
+          async () => settled('secureStorage.delete("token")'),
+          ["DELETE"],
+          "akpu",
+        ),
+        null,
+      );
+      check("the protected value is left behind", slots(), 1);
+      check("a value whose delete left it behind is gone", await get(), null);
+      check("the read removes what the delete left behind", slots(), 0);
+      const others = items("ck");
+      await set("eleventh", true);
+      keychain(`DELETE FROM genp WHERE agrp LIKE '%${id}%' AND pdmn = 'akpu';`);
+      check(
+        "a protected value the keychain dropped is gone",
+        await read(),
+        null,
+      );
+      check("the read removes the item that named it", items("ck"), others);
+      await set("twelfth", true);
+      enroll(false);
+      await delay(1000);
+      check(
+        "a protected value is gone once no face is enrolled",
+        await read(),
+        null,
+      );
+      check("the read removes it from the keychain", slots(), 0);
+    } else {
+      const shell = (...args: Array<string>): string =>
+        adb(serial, ["shell", ...args]);
+      const files = (command: string): string =>
+        shell("run-as", id, "sh", "-c", `'${command}'`);
+      const launch = (): void => {
+        shell(
+          "am",
+          "start",
+          "-n",
+          `${id}/${DEV_ACTIVITY}`,
+          "--es",
+          "nativiumServer",
+          withToken(dev.url),
+          "--es",
+          "nativiumDevice",
+          device,
+        );
+      };
+      const enroll = async (): Promise<void> => {
+        const isEnrolled = (): boolean =>
+          shell("dumpsys", "fingerprint").includes('"count":1');
+        let screen = "";
+        shell("am", "start", "-a", "android.settings.FINGERPRINT_ENROLL");
+        const isDone = await isEventually(async () => {
+          await delay(1000);
+          if (isEnrolled()) return true;
+          screen = adb(serial, ["exec-out", "uiautomator dump /dev/tty"]);
+          const button =
+            /text="(?:Next|I agree|Agree|More|Continue|Start)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/i.exec(
+              screen,
+            );
+          if (screen.includes("password_entry"))
+            shell("input", "text", PIN, "&&", "input", "keyevent", "66");
+          else if (button != null) {
+            const [left = 0, top = 0, right = 0, bottom = 0] = button
+              .slice(1)
+              .map(Number);
+            shell(
+              "input",
+              "tap",
+              String((left + right) / 2),
+              String((top + bottom) / 2),
+            );
+          } else adb(serial, ["emu", "finger", "touch", "1"]);
+          return false;
+        }, 90_000);
+        if (!isDone) throw new Error(`no finger was enrolled:\n${screen}`);
+        shell("input", "keyevent", "KEYCODE_HOME");
+        launch();
+        await delay(2000);
+      };
+      shell("locksettings", "set-pin", PIN);
+      try {
+        await enroll();
+        check(
+          "a protected write replaces a plain value",
+          await set("third", true),
+          null,
+        );
+        check("a protected value is read back", await read(), "third");
+        await evaluate("globalThis.isOld = true");
+        shell("am", "force-stop", id);
+        files('sed -i "s/>a:..../>a:AAAA/" shared_prefs/nativium-secure-*');
+        launch();
+        await isEventually(
+          async () =>
+            (await evaluate(
+              "globalThis.isOld == null && globalThis.secureStorage != null",
+            )) === true,
+        );
+        await startRead();
+        await delay(3000);
+        check(
+          "a protected value sealed under another key is gone, with no prompt",
+          await evaluate("globalThis.read?.[0] === null"),
+          true,
+        );
+        check(
+          "the read removes it",
+          files("cat shared_prefs/nativium-secure-*").includes(">a:"),
+          false,
+        );
+      } finally {
+        shell("locksettings", "clear", "--old", PIN);
+      }
+    }
+    await settled('secureStorage.delete("token")');
+    check("a deleted value is gone", await get(), null);
+  } finally {
+    await dev.close();
+  }
+} finally {
+  rmSync(app, { recursive: true, force: true });
+}
+process.exitCode = suiteExit(results);
