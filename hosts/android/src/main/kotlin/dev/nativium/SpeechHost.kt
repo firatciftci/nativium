@@ -1,8 +1,6 @@
 package dev.nativium
 
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import dev.nativium.specs.SnSpeechSpec
@@ -20,7 +18,6 @@ internal class SpeechHost : SnSpeechSpec() {
     var part = 0
   }
 
-  private val main = Handler(Looper.getMainLooper())
   private var tts: TextToSpeech? = null
   private var isReady = false
   private var locales: List<Pair<SpeechVoice, Locale>> = emptyList()
@@ -30,7 +27,7 @@ internal class SpeechHost : SnSpeechSpec() {
   private fun engine(): TextToSpeech =
     tts
       ?: TextToSpeech(context.applicationContext) { status ->
-        if (status == TextToSpeech.SUCCESS) main.post { initialized() }
+        if (status == TextToSpeech.SUCCESS) nativeMain { initialized() }
       }.also {
         tts = it
         it.setOnUtteranceProgressListener(listener)
@@ -48,8 +45,8 @@ internal class SpeechHost : SnSpeechSpec() {
           if (locale.country.isEmpty()) locale.displayLanguage else "${locale.displayLanguage} ${locale.displayCountry}"
         found += SpeechVoice(name, name, locale.toString(), true, found.isEmpty()) to locale
       }
-      main.post {
-        if (tts !== engine) return@post
+      nativeMain {
+        if (tts !== engine) return@nativeMain
         locales = found
         isReady = true
         emitVoicesChanged()
@@ -132,9 +129,9 @@ internal class SpeechHost : SnSpeechSpec() {
   }
 
   private fun current(id: String?, run: (Spoken) -> Unit) {
-    main.post {
-      val current = spoken ?: return@post
-      if (id != key(current) || current.isPaused) return@post
+    nativeMain {
+      val current = spoken ?: return@nativeMain
+      if (id != key(current) || current.isPaused) return@nativeMain
       run(current)
     }
   }

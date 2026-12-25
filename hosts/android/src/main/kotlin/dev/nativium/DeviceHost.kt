@@ -37,11 +37,11 @@ internal class DeviceHost : SnDeviceSpec() {
   private val networkCallback =
     object : ConnectivityManager.NetworkCallback() {
       override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-        main.post { networkChanged() }
+        nativeMain { networkChanged() }
       }
 
       override fun onLost(network: Network) {
-        main.post { networkChanged() }
+        nativeMain { networkChanged() }
       }
     }
 

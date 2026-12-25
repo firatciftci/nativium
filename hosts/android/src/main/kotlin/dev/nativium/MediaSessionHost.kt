@@ -173,11 +173,11 @@ internal class MediaSessionHost : SnMediasessionSpec() {
     if (source.isEmpty()) return
     loader.execute {
       val bitmap = runCatching { decode(source) }.getOrNull() ?: return@execute
-      main.post {
-        if (artworkSource != source) return@post
+      nativeMain {
+        if (artworkSource != source) return@nativeMain
         artwork = bitmap
-        val current = state ?: return@post
-        if (!current.isActive) return@post
+        val current = state ?: return@nativeMain
+        if (!current.isActive) return@nativeMain
         session?.setMetadata(metadata(current))
         notify(current)
       }

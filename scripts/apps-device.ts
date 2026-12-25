@@ -919,6 +919,25 @@ const recreatesDuringConfirm = survives(
   },
 );
 
+const recreatesWithWorkPosted = survives(
+  "recreate the activity with a network change posted behind it",
+  async (target, id) => {
+    await target.read(
+      "window.isOld = true, setTimeout(() => { const wait = (length) => { const end = performance.now() + length; while (performance.now() < end); }; wait(5000); void navigator.connection; wait(1000); }, 1), 1",
+    );
+    await delay(1000);
+    setLanguage(id, "--locales", "fr-FR");
+    const isRecreated = await isShowing(
+      target,
+      "window.isOld === undefined",
+      "true",
+    );
+    setLanguage(id);
+    await delay(2000);
+    return isRecreated && isShowing(target, `${LATE_BUTTON} != null`, "true");
+  },
+);
+
 const HELD_FILE = `${ANSWER} + ", " + document.documentElement.dataset.heldFile`;
 
 async function hasAnsweredAtStart({ run: ask }: Target): Promise<boolean> {
@@ -1932,6 +1951,7 @@ const APPS: Record<string, App> = {
                   "Shaded and back",
                 )
               : closesMidFrame,
+            ...(platform === "android" ? [recreatesWithWorkPosted] : []),
             holdsSocket,
             keepsResultsApart,
           ]

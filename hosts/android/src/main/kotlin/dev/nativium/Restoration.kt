@@ -21,17 +21,23 @@ internal class WindowState(val id: String) {
   }
 
   fun focus(launch: PendingLaunch) {
-    val current = onFocus
-    if (current == null) synchronized(this) { focused.add(launch) } else Launches.main.post { current(launch) }
+    synchronized(this) { focused.add(launch) }
+    deliver()
   }
 
   fun takeLaunches(): List<PendingLaunch> = synchronized(this) { launches.toList().also { launches.clear() } }
 
   fun listen(next: ((PendingLaunch) -> Unit)?) {
     onFocus = next
-    if (next == null) return
-    val waiting = synchronized(this) { focused.toList().also { focused.clear() } }
-    Launches.main.post { for (launch in waiting) next(launch) }
+    deliver()
+  }
+
+  private fun deliver() {
+    Launches.main.post {
+      val next = onFocus ?: return@post
+      val waiting = synchronized(this) { focused.toList().also { focused.clear() } }
+      for (launch in waiting) next(launch)
+    }
   }
 
   fun snapshot(): JSONObject = JSONObject(sessions.mapValues { (_, items) -> JSONObject(items.toMap()) })

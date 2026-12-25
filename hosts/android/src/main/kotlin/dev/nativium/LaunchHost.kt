@@ -156,6 +156,7 @@ internal class LaunchHost : SnLaunchSpec() {
     Restoration.of(nativeView).listen(
       if (active) {
         { launch ->
+          val context = context
           scope.launch {
             val record = Launches.record(context, launch)
             withContext(Dispatchers.Main) { emitFocused(record) }

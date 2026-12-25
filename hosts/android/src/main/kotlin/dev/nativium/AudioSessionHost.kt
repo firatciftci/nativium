@@ -69,10 +69,10 @@ internal class AudioSessionHost : SnAudiosessionSpec(), AudioManager.OnAudioFocu
   }
 
   override fun onAudioFocusChange(change: Int) {
-    main.post {
-      if (!isWanted) return@post
+    nativeMain {
+      if (!isWanted) return@nativeMain
       val interrupted = change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
-      if (interrupted == isInterrupted || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) return@post
+      if (interrupted == isInterrupted || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) return@nativeMain
       isInterrupted = interrupted
       emitState(AudioSessionChange(if (interrupted) AudioSessionState.Interrupted else AudioSessionState.Active))
     }

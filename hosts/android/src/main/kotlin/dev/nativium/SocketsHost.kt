@@ -1,7 +1,5 @@
 package dev.nativium
 
-import android.os.Handler
-import android.os.Looper
 import dev.nativium.specs.SnSocketsSpec
 import dev.nativium.specs.SocketClosed
 import dev.nativium.specs.SocketMessage
@@ -19,7 +17,6 @@ import okio.ByteString
 import okio.ByteString.Companion.toByteString
 
 internal class SocketsHost : SnSocketsSpec() {
-  private val main = Handler(Looper.getMainLooper())
   private val sockets = HashMap<Double, WebSocket>()
   private val windows = ConcurrentHashMap<Double, Semaphore>()
 
@@ -63,14 +60,14 @@ internal class SocketsHost : SnSocketsSpec() {
   }
 
   private fun sent(id: Double, size: Int) {
-    main.post { emitSent(SocketSent(id, size.toDouble())) }
+    nativeMain { emitSent(SocketSent(id, size.toDouble())) }
   }
 
   private fun listener(id: Double) =
     object : WebSocketListener() {
       private val window = Semaphore(WINDOW).also { windows[id] = it }
 
-      private fun post(action: () -> Unit) = main.post { if (sockets.containsKey(id)) action() }
+      private fun post(action: () -> Unit) = nativeMain { if (sockets.containsKey(id)) action() }
 
       private fun receive(size: Int, message: SocketMessage) {
         val taken = (size + OVERHEAD).coerceAtMost(WINDOW)

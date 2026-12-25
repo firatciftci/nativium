@@ -3,16 +3,13 @@ package dev.nativium
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
-import android.os.Handler
 import android.os.LocaleList
-import android.os.Looper
 import android.webkit.WebView
 import dev.nativium.specs.SnSystemObservable
 import dev.nativium.specs.SnSystemSpec
 import dev.nativium.specs.SystemVersion
 
 internal class SystemHost : SnSystemSpec() {
-  private val main = Handler(Looper.getMainLooper())
   private var online = true
   private var languages = LocaleList.getDefault().toLanguageTags()
   private var isWatching = false
@@ -20,11 +17,11 @@ internal class SystemHost : SnSystemSpec() {
     object : ConnectivityManager.NetworkCallback() {
       override fun onCapabilitiesChanged(network: android.net.Network, capabilities: NetworkCapabilities) {
         val next = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-        main.post { networkChanged(next) }
+        nativeMain { networkChanged(next) }
       }
 
       override fun onLost(network: android.net.Network) {
-        main.post { networkChanged(false) }
+        nativeMain { networkChanged(false) }
       }
     }
 

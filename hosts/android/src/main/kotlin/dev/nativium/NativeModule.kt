@@ -2,6 +2,7 @@ package dev.nativium
 
 import android.app.Activity
 import android.content.Context
+import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.view.View
@@ -491,6 +492,8 @@ public abstract class NativeObject {
   }
 }
 
+private val mainThread = Handler(Looper.getMainLooper())
+
 public abstract class NativeModule(
   public val nativeName: String,
   public val nativeHash: String,
@@ -511,6 +514,10 @@ public abstract class NativeModule(
   internal open fun detach() {}
 
   internal open fun release() {}
+
+  internal fun nativeMain(body: () -> Unit) {
+    mainThread.post { if (modules != null) body() }
+  }
 
   public abstract val nativeSignatures: Array<String>
 
