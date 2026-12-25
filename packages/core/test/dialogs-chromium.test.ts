@@ -92,35 +92,56 @@ it("dismisses dialogs when nothing answers them, as headless Chromium does", asy
   }
 });
 
-it("queues the host's calls while a dialog is open and replays them after it closes", async () => {
+it("queues the host's calls until the task that opened a dialog ends, and leaves the page's calls to the host alone", async () => {
   const app = launch(Counter, { url: URL_ });
   const host = nativeHost();
+  if (host == null) throw new Error("no host");
   const order: Array<string> = [];
-  const hostOf = (): Record<string, (...args: Array<unknown>) => unknown> =>
-    Reflect.get(globalThis, "__nativium") as Record<
-      string,
-      (...args: Array<unknown>) => unknown
-    >;
-  Reflect.set(host ?? {}, "probeEvent", (value: string) => {
+  const { alert } = globalThis as unknown as {
+    alert: (message: string) => void;
+  };
+  Reflect.set(host, "probeEvent", (value: string) => {
     order.push(value);
+    if (value === "first") alert("replayed");
   });
-  dialogAnswers.answer = () => {
-    host?.dialogPause?.();
-    hostOf().probeEvent?.("queued");
-    order.push("dialog");
+  const fromHost = (name: string, ...args: Array<unknown>): unknown => {
+    const target = host.paused ?? host;
+    const handler: unknown = Reflect.get(target, name);
+    return typeof handler === "function"
+      ? Reflect.apply(handler, target, args)
+      : undefined;
+  };
+  vi.stubGlobal("__nativium", host);
+  Reflect.set(host, "load", () => true);
+  dialogAnswers.answer = (_, message) => {
+    fromHost("dialogPause");
+    fromHost("probeEvent", message);
+    order.push(`dialog ${message}`);
     return "";
   };
+  const load = (): unknown =>
+    (Reflect.get(globalThis, "__nativium") as typeof host).load?.("/chunk.js");
   try {
-    (globalThis as unknown as { alert: (message: string) => void }).alert("x");
+    alert("first");
+    expect(load()).toBe(true);
+    alert("second");
+    expect(load()).toBe(true);
     order.push("returned");
-    let hasMore = true;
-    while (hasMore) hasMore = hostOf().dialogResume?.() === true;
-    expect(order).toEqual(["dialog", "returned", "queued"]);
-    expect(hostOf()).toBe(host);
+    while (fromHost("dialogResume") === true);
+    fromHost("probeEvent", "later");
+    expect(order).toEqual([
+      "dialog first",
+      "dialog second",
+      "returned",
+      "first",
+      "dialog replayed",
+      "second",
+      "replayed",
+      "later",
+    ]);
   } finally {
     dialogAnswers.answer = null;
-    Reflect.deleteProperty(host ?? {}, "probeEvent");
-    Reflect.deleteProperty(globalThis, "__nativium");
+    vi.unstubAllGlobals();
     await app.destroy();
   }
 });

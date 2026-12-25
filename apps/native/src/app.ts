@@ -81,6 +81,7 @@ function nested(done: (line: string) => void): void {
     }
     return label;
   });
+  const relayed = Lab.relay("sync", (label) => `${label} relayed`);
   const lines: Array<string> = [];
   const stopInterrupted = Lab.on("interrupted", () => {
     order.push("interrupted");
@@ -90,7 +91,7 @@ function nested(done: (line: string) => void): void {
       stopInterrupted();
       const [outer, grown, late] = lines;
       done(
-        `Nested ${outer} | ${moved} then ${move()} | ${grown} | ${late} | ${order.join(" ")}`,
+        `Nested ${outer} | ${moved} then ${move()} | ${grown} | ${late} | ${order.join(" ")} | ${relayed}`,
       );
     }, 0);
     return 1;

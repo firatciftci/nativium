@@ -2820,6 +2820,9 @@ struct Host {
       dialogOpen = false;
       return stringOr(rt, answer, jsi::Value::null());
     }));
+    bridge.setProperty(rt, "isInPageCall", hostFunction("isInPageCall", 0, [this](jsi::Runtime&, const jsi::Value&, const jsi::Value*, size_t) {
+      return jsi::Value(depth > 1);
+    }));
     bridge.setProperty(rt, "setHistory", hostFunction("setHistory", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       post(setHistory, static_cast<jint>(args[0].asNumber()), static_cast<jint>(args[1].asNumber()));
       return jsi::Value::undefined();
@@ -3063,10 +3066,7 @@ struct Host {
 
   template <typename... Args>
   jsi::Value callBridge(const char* method, Args&&... args) {
-    jsi::Runtime& rt = *runtime();
-    jsi::Value handler = rt.global().getPropertyAsObject(rt, "__nativium").getProperty(rt, method);
-    if (!handler.isObject()) return jsi::Value::undefined();
-    return handler.asObject(rt).asFunction(rt).call(rt, std::forward<Args>(args)...);
+    return nativium::detail::callHost(*runtime(), method, std::forward<Args>(args)...);
   }
 
   bool dispatch(uint32_t id, const std::string& type, float x, float y) {

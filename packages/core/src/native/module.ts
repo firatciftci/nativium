@@ -208,6 +208,11 @@ function sharedOf(host: Host): Shared {
   host.nativeRelease = (id) => {
     state.callbacks.delete(id);
   };
+  host.nativeAnswers = (id) => {
+    const receiver = state.receivers.get(id);
+    const event = receiver?.module.descriptor.slots[receiver.slot];
+    return event?.k === "e" && event.answer != null;
+  };
   host.nativeEmit = (id, data, object = 0) => {
     const receiver = state.receivers.get(id);
     if (receiver == null) return;

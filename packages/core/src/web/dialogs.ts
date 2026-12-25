@@ -1,5 +1,6 @@
 import type { Host } from "#host";
 import { nativeHost } from "#connection";
+import { report } from "./events.ts";
 import { logError } from "./messaging.ts";
 import { isPrerendering } from "./prerender.ts";
 
@@ -11,15 +12,18 @@ export type DialogScope = {
 };
 
 const KINDS: Record<Kind, number> = { alert: 0, confirm: 1, prompt: 2 };
-const HOST = "__nativium";
+
+const DIRECT = new Set<PropertyKey>([
+  "dialogPause",
+  "dialogResume",
+  "nativeError",
+]);
 
 const unloading: Array<string> = [];
 const paused: {
-  host: Host | null;
   queue: Array<[PropertyKey, Array<unknown>]>;
-  replaying: Array<[PropertyKey, Array<unknown>]>;
   isShowing: boolean;
-} = { host: null, queue: [], replaying: [], isShowing: false };
+} = { queue: [], isShowing: false };
 
 export function whileUnloading<T>(type: string, run: () => T): T {
   unloading.push(type);
@@ -54,46 +58,52 @@ function isBlocked(kind: Kind, message: string, scope: DialogScope): boolean {
   return true;
 }
 
-function pause(): void {
-  const host = nativeHost();
-  if (host == null || paused.host != null) return;
-  paused.host = host;
-  Reflect.set(
-    globalThis,
-    HOST,
-    new Proxy(host, {
-      get: (target, name) => {
-        const value: unknown = Reflect.get(target, name);
-        if (name === "dialogResume" || typeof value !== "function")
-          return value;
-        return (...args: Array<unknown>) => {
-          paused.queue.push([name, args]);
-        };
-      },
-    }),
+function isAwaited(
+  host: Host,
+  name: PropertyKey,
+  [id]: Array<unknown>,
+): boolean {
+  if (paused.isShowing || host.isInPageCall?.() !== true) return false;
+  return (
+    name === "nativeInvoke" ||
+    (name === "nativeEmit" && host.nativeAnswers?.(Number(id)) === true)
   );
 }
 
-function hasMoreToReplay(): boolean {
-  const { host } = paused;
-  if (host != null) {
-    Reflect.set(globalThis, HOST, host);
-    paused.host = null;
-    paused.replaying = paused.queue;
-    paused.queue = [];
-  }
-  const next = paused.replaying.shift();
+function pause(host: Host): void {
+  host.paused ??= new Proxy(host, {
+    get: (target, name) => {
+      const value: unknown = Reflect.get(target, name);
+      if (typeof value !== "function" || DIRECT.has(name)) return value;
+      return (...args: Array<unknown>): unknown => {
+        if (isAwaited(target, name, args))
+          return Reflect.apply(value, target, args);
+        paused.queue.push([name, args]);
+        return undefined;
+      };
+    },
+  });
+}
+
+function hasMoreToReplay(host: Host): boolean {
+  delete host.paused;
+  const next = paused.queue.shift();
   if (next == null) return false;
   const [name, args] = next;
-  const target = nativeHost();
-  const handler: unknown = target == null ? null : Reflect.get(target, name);
-  if (typeof handler === "function") Reflect.apply(handler, target, args);
-  return paused.replaying.length > 0;
+  const handler: unknown = Reflect.get(host, name);
+  try {
+    if (typeof handler === "function") Reflect.apply(handler, host, args);
+  } catch (error) {
+    report(error);
+  }
+  return paused.queue.length > 0;
 }
 
 export function installDialogHost(host: Host): void {
-  host.dialogPause = pause;
-  host.dialogResume = hasMoreToReplay;
+  host.dialogPause = () => {
+    pause(host);
+  };
+  host.dialogResume = () => hasMoreToReplay(host);
 }
 
 function show(kind: Kind, message: string, value: string): string | null {

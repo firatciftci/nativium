@@ -166,9 +166,16 @@ it("splits a release bundle into chunks that load when the app imports them", as
   });
   try {
     await host.start();
-    host.evaluate(
-      'splitLoad("first").then((text) => { globalThis.splitFirst = text; })',
-    );
+    host.evaluate(`
+      const native = __nativium;
+      native.dialog = () => {
+        (native.paused ?? native).dialogPause();
+        setTimeout(() => { while ((native.paused ?? __nativium).dialogResume()); }, 0);
+        return "";
+      };
+      alert("Before the import");
+      splitLoad("first").then((text) => { globalThis.splitFirst = text; });
+    `);
     await vi.waitFor(() => {
       expect(host.evaluate("globalThis.splitFirst")).toBe(
         "lazyalpha chunk 101",

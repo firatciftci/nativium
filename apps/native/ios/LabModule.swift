@@ -32,6 +32,10 @@ final class LabModule: LabSpec {
       label: label, answer: answer, total: values.reduce(0, +), before: before, after: Self.sum(data))
   }
 
+  func relay(label: String, reply: JSFunction<String, String>) throws -> String {
+    try reply.callSync(label)
+  }
+
   func refuse(reason: String) throws {
     throw DOMError.notAllowed(reason)
   }

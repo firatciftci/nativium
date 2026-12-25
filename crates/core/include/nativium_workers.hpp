@@ -266,7 +266,8 @@ template <typename... Args>
 jsi::Value callHost(jsi::Runtime &rt, const char *name, Args &&...args) {
   jsi::Value host = rt.global().getProperty(rt, "__nativium");
   if (!host.isObject()) return jsi::Value::undefined();
-  jsi::Value found = host.getObject(rt).getProperty(rt, name);
+  jsi::Value paused = host.getObject(rt).getProperty(rt, "paused");
+  jsi::Value found = (paused.isObject() ? paused : host).getObject(rt).getProperty(rt, name);
   if (!found.isObject() || !found.getObject(rt).isFunction(rt)) return jsi::Value::undefined();
   return found.getObject(rt).getFunction(rt).call(rt, std::forward<Args>(args)...);
 }

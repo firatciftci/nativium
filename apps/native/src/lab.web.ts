@@ -46,6 +46,7 @@ export default {
     for (const ask of emitters.asked) answer = String(ask(label));
     return { label, answer, total: sum(values), before, after: sum(data) };
   },
+  relay: (label, reply) => reply(label),
   refuse: (reason) => {
     throw new DOMException(reason, "NotAllowedError");
   },

@@ -4,6 +4,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import dev.nativium.DOMException
+import dev.nativium.JSFunction
 import java.nio.ByteBuffer
 import kotlin.concurrent.thread
 import kotlinx.coroutines.NonCancellable
@@ -37,6 +38,8 @@ class LabModule : LabSpec() {
     val answer = emitAsked(label) ?: "nobody"
     return Asked(label, answer, values.sum(), before, sum(data))
   }
+
+  override fun relay(label: String, reply: JSFunction<String, String>): String = reply.callSync(label)
 
   override fun refuse(reason: String): Unit = throw DOMException.notAllowed(reason)
 

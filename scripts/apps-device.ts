@@ -487,6 +487,7 @@ function leavesDuring(kind: Dialog): Step {
 }
 
 const SHEET = 'document.querySelector("#snaps")';
+const CARET = 'document.querySelector("#caret")';
 
 function answersAfter(
   kind: Dialog,
@@ -535,6 +536,27 @@ function answersAfter(
     check: hasAnswered,
     recover: async () => true,
   };
+}
+
+function runsAfterAlert(
+  name: string,
+  {
+    ready = "1",
+    run,
+    code,
+    expected,
+  }: { ready?: string; run: string; code: string; expected: string },
+): Step {
+  const hasRun = async (target: Target): Promise<boolean> => {
+    await target.read(ready);
+    await delay(500);
+    await target.read(`setTimeout(() => { alert("Ready?"); ${run} }, 1), 1`);
+    await delay(1500);
+    await target.act(["answer", "accept"]);
+    await delay(1500);
+    return isShowing(target, code, expected);
+  };
+  return { name: `${name} right after alert()`, check: hasRun };
 }
 
 function bringToFront(id: string): void {
@@ -860,6 +882,7 @@ const NESTED = [
   "7 shrunk 4 1024 1024",
   "4 late 199990000 5 5",
   "task interrupted",
+  "sync relayed",
 ].join(" | ");
 
 const opensOverNavigation = survives(
@@ -1761,6 +1784,13 @@ const APPS: Record<string, App> = {
       ...(isPhone
         ? [
             ...dialogSteps,
+            runsAfterAlert("focus() and setSelectionRange()", {
+              ready:
+                'document.body.insertAdjacentHTML("afterbegin", `<input id="caret" value="caret">`), 1',
+              run: `${CARET}.focus(); ${CARET}.setSelectionRange(0, 0);`,
+              code: `[document.activeElement.id, ${CARET}.selectionStart, ${CARET}.selectionEnd].join()`,
+              expected: "caret,0,0",
+            }),
             { name: "alert() as the page starts", check: hasAskedAtStart },
             ...KINDS.map((kind) => leavesDuring(kind)),
           ]
@@ -1874,6 +1904,15 @@ const APPS: Record<string, App> = {
               ],
               text(".ordered"),
               "Ordered 1 2 3 4 returned",
+            ),
+            runsAfterAlert(
+              "events and callbacks that native calls need answers to",
+              {
+                ready: 'document.querySelector(".nested").textContent = "", 1',
+                run: '[...document.querySelectorAll("button")].find((button) => button.textContent === "Nest").click();',
+                code: text(".nested"),
+                expected: NESTED,
+              },
             ),
             acts(
               [

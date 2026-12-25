@@ -75,6 +75,8 @@ export type Host = Backend & {
   ) => string | null;
   dialogPause?: () => void;
   dialogResume?: () => boolean;
+  paused?: Host;
+  isInPageCall?: () => boolean;
   wordBreaks?: (text: string) => Array<number>;
   back?: (isAnimated?: boolean) => boolean;
   setHistory?: (step: number, action: number) => void;
@@ -240,6 +242,7 @@ export type Host = Backend & {
     data: ArrayBuffer | null,
     object?: number,
   ) => unknown;
+  nativeAnswers?: (id: number) => boolean;
   nativeControl?: (id: number, op: number) => number | undefined;
   nativeMemory?: (object: object, bytes: number) => void;
   nativeStream?: (

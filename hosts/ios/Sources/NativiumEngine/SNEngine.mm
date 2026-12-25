@@ -64,6 +64,7 @@ static std::unique_ptr<nativium::WorkerNative> swiftWorkerNative(std::shared_ptr
 namespace {
 
 using Scratch = nativium::detail::Scratch;
+using nativium::detail::callHost;
 
 class DataBuffer final : public jsi::Buffer {
  public:
@@ -313,17 +314,6 @@ std::shared_ptr<nativium::WorkerPlatform> SNMakeWorkerPlatform(NSString *baseURL
     }
   };
   return platform;
-}
-
-namespace {
-
-template <typename... Args>
-jsi::Value callHost(jsi::Runtime &rt, const char *name, Args &&...args) {
-  jsi::Value found = rt.global().getPropertyAsObject(rt, "__nativium").getProperty(rt, name);
-  if (!found.isObject() || !found.getObject(rt).isFunction(rt)) return jsi::Value::undefined();
-  return found.getObject(rt).getFunction(rt).call(rt, std::forward<Args>(args)...);
-}
-
 }
 
 namespace {
@@ -1579,6 +1569,9 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   method(host, "openURL", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     [engine->_delegate engineOpenURL:string(rt, args[0])];
     return jsi::Value::undefined();
+  });
+  method(host, "isInPageCall", 0, [](SNEngine *engine, jsi::Runtime &, const jsi::Value *, size_t) {
+    return jsi::Value(engine->_depth > 1);
   });
   method(host, "setHistory", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     [engine->_delegate engineSetHistory:static_cast<int32_t>(args[0].asNumber())

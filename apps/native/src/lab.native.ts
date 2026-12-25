@@ -23,6 +23,8 @@ export interface Lab {
   trickle(label: string, ms: number): ReadableStream<string>;
   /** Raises `asked`, and sums `data` before and after the listener answers. */
   ask(label: string, values: Array<number>, data: Uint8Array): Asked;
+  /** Calls `reply` with `label` before it returns, and returns the answer. */
+  relay(label: string, reply: (label: string) => string): string;
   /** Throws a NotAllowedError that says `reason`. */
   refuse(reason: string): void;
   /** Raises `noted` with "1" and "2", then "3" and `asked` with "4". On Android, "1" and "3" come from another thread. */
