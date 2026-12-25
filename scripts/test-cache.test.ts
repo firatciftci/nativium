@@ -1213,6 +1213,49 @@ it("waits", { timeout: 60_000 }, async () => {
 );
 
 it(
+  "writes down what every passing file read when another file leaves an unhandled rejection, though it records none of them in the store and the run fails",
+  { timeout: 120_000 },
+  () => {
+    const root = project();
+    const store = mkdtempSync(path.join(os.tmpdir(), "nativium-cache-store-"));
+    writeFileSync(
+      path.join(root, "test/stray.test.ts"),
+      `import process from "node:process";
+import { it } from "vitest";
+it("leaves a rejection", async () => {
+  if (process.env.FIXTURE_FLAG === "stray") void Promise.reject(new Error("a stray error"));
+  await new Promise((resolve) => setTimeout(resolve, 100));
+});
+`,
+    );
+    const both = (flag: string) =>
+      cache(
+        root,
+        store,
+        { FIXTURE_FLAG: flag, NATIVIUM_JOB_ENV: "0123456789abcdef" },
+        named("test/module.test.ts", "test/stray.test.ts"),
+      );
+    const stray = both("stray");
+    expect(stray.output).toContain("a stray error");
+    expect(stray.status, stray.output).toBe(1);
+    const reads = JSON.parse(
+      readFileSync(path.join(root, ".nativium/test-cache/reads.json"), "utf8"),
+    ) as Record<string, Array<string>>;
+    expect(reads["test/module.test.ts"], stray.output).toContain(
+      "src/value.ts",
+    );
+    expect(stray.output).toContain(
+      "test cache: recorded nothing inside a job: vitest reported 1 unhandled errors, so it trusted none of 2 passing files",
+    );
+    const after = both("on");
+    expect(after.status, after.output).toBe(0);
+    expect(after.output).toContain(
+      "reused 0 of 2 files, audited 0, recorded 2",
+    );
+  },
+);
+
+it(
   "reuses a scheduler test the tracer can't see into until the scheduler or a script it uses changes, never picks it to fill idle workers, and still reruns any other such test every time",
   { timeout: 240_000 },
   () => {

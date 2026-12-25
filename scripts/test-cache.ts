@@ -555,7 +555,7 @@ const isOutput = (name: string) =>
 
 const kept: Array<Kept> = [];
 let recordable = 0;
-if (result.unhandledErrors.length === 0 && recorded.global.length > 0) {
+if (recorded.global.length > 0) {
   const global = [...GLOBAL, ...configFiles(), ...recorded.global];
   for (const [file, ms] of passed) {
     const modules = recorded.files.get(file);
@@ -564,8 +564,9 @@ if (result.unhandledErrors.length === 0 && recorded.global.length > 0) {
         ? undefined
         : inputsOf(file, modules, traced.get(file) ?? [], isOutput);
     if (keys == null) continue;
-    recordable++;
     if (!keys.includes(TOOLING)) reads.set(file, readsOf([...global, ...keys]));
+    if (result.unhandledErrors.length > 0) continue;
+    recordable++;
     const entry =
       refusal == null && poolRefusal == null
         ? store.entryOf(file, [...global, ...keys], ms)
