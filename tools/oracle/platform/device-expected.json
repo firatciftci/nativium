@@ -15,7 +15,6 @@
     "ui/android-navigation-bar-twin-a11y",
     "ui/android-picker-confirm-label",
     "ui/hidden-toolbar-a11y",
-    "ui/ios-color-sheet-height",
     "ui/ios-details-summary-a11y",
     "ui/ios-dialog-twin-a11y",
     "ui/ios-file-input-a11y",
@@ -227,11 +226,6 @@
             "- button \"Reset\" [button]",
             "- button \"Done\" [button]"
           ]
-        },
-        "color": {
-          "item": "ui/ios-color-sheet-height",
-          "bug": "the color sheet opens lower than Safari's and cuts off the chosen color and the saved ones",
-          "differences": ["drawn differently: the whole screen"]
         },
         "file": {
           "item": "ui/ios-file-input-a11y",

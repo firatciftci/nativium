@@ -31,17 +31,12 @@ final class ValuePicker: NSObject, UIPopoverPresentationControllerDelegate, UICo
   func present(from presenter: UIViewController, in host: UIView, anchor: CGRect, low: String, high: String, step: String) {
     let controller = type == "color" ? colorController() : dateController(low: low, high: high, step: step)
     self.controller = controller
-    if type != "color" {
-      controller.modalPresentationStyle = .popover
-      if let popover = controller.popoverPresentationController {
-        popover.sourceView = host
-        popover.sourceRect = anchor
-        popover.permittedArrowDirections = [.up, .down]
-        popover.delegate = self
-      }
-    } else {
-      controller.sheetPresentationController?.detents = [.medium(), .large()]
-      controller.presentationController?.delegate = self
+    controller.modalPresentationStyle = .popover
+    if let popover = controller.popoverPresentationController {
+      popover.sourceView = host
+      popover.sourceRect = anchor
+      if type != "color" { popover.permittedArrowDirections = [.up, .down] }
+      popover.delegate = self
     }
     presenter.present(controller, animated: true)
   }
@@ -185,7 +180,7 @@ final class ValuePicker: NSObject, UIPopoverPresentationControllerDelegate, UICo
   func adaptivePresentationStyle(for controller: UIPresentationController, traitCollection: UITraitCollection)
     -> UIModalPresentationStyle
   {
-    .none
+    type == "color" ? .automatic : .none
   }
 
   func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {

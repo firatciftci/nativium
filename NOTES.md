@@ -13,6 +13,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - The option is only known once the Vite config has run, and each framework runs its own, so the version is now checked after the JavaScript is bundled and before Hermes, Gradle, or Xcode start. The flag is checked before anything runs.
 - A version with a suffix (`-beta.2` or `+2`) and no number of its own builds with a warning at the end, because it's fine until the second upload. On iOS, `CFBundleShortVersionString` leaves out the suffix, since App Store Connect takes only digits and periods.
 - Prior art checked: Expo has `ios.buildNumber` (a string) and `android.versionCode`, and EAS can count them up on its servers. Flutter reads `1.0.0+1` from `pubspec.yaml` and has `--build-number`. Capacitor has no option and leaves both to the native projects.
+
 ### 2026-12-25: Everything the release builds from is pinned to exact bytes
 
 - Hermes, media3, depot_tools, and the JSI sources were fetched by tag, branch, or whatever was newest, all of which their owners can move. `scripts/hermes.ts` and the ANGLE, Dawn, and media3 builds now check out exact commits (`checkoutAt` in `scripts/depot-tools.ts` fetches one commit and nothing else). depot_tools no longer updates itself. The libwebrtc build already refused any commit but its own.
@@ -20,6 +21,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - An app's own Gradle project has no such file, because its dependencies are the app's to choose. Gradle's Java toolchain downloads, which our builds don't use, aren't covered either.
 - We check checksums and not signatures: a signature says who published a file, but the checksum already fixes which file it is.
 - Prior art checked: Gradle's dependency verification is built for this, and AndroidX checks its own build with it, signatures included. Dawn pins depot_tools by commit in its `DEPS`.
+
 ### 2026-12-25: On iOS, a menu is closed as soon as it starts to close
 
 - Prior art checked: UIKit calls `contextMenuInteraction(_:willEndFor:animator:)` when a menu starts to close and runs the animator's completions when its animation ends. On the iOS 27.3 simulator the animation takes 1.6 s.
@@ -690,7 +692,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 - Because iOS date and time pickers used UTC, the calendar marked tomorrow as today after 7 p.m. in New York. They now use the device's time zone, as Safari does.
 - A `<select>` whose native picker is open now closes the picker when it leaves the document, as Chromium does. The same goes for a date, time, or color input.
-- Safari's date and time pickers still differ from ours. Safari shows a centered card with a toolbar (Reset and Done) and tints the selection with the accent color, while ours is a popover with an arrow and no toolbar. Safari's color sheet is also taller than our medium detent.
+- Safari's date and time pickers still differ from ours. Safari shows a centered card with a toolbar (Reset and Done) and tints the selection with the accent color, while ours is a popover with an arrow and no toolbar.
 
 ### 2026-12-18: Quiet Xcode builds, every host unit, dev servers that outlive their run, and SwiftPM's manifest cache
 
