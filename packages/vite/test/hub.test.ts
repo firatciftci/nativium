@@ -3,8 +3,11 @@ import type { ClientRequest, IncomingMessage, Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Buffer } from "node:buffer";
 import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { connect } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { env } from "node:process";
 import { createLogger, resolveConfig, createServer as startVite } from "vite";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -29,6 +32,12 @@ type Served = {
   lines: Array<string>;
   warnings: Array<string>;
 };
+
+function emptyRoot(): string {
+  const root = mkdtempSync(path.join(tmpdir(), "hub-"));
+  open.push(() => rmSync(root, { recursive: true, force: true }));
+  return root;
+}
 
 async function serve(allowedHosts: true | Array<string> = []): Promise<Served> {
   const lines: Array<string> = [];
@@ -281,6 +290,7 @@ it.each([true, false])(
       });
     if (isListening) await start();
     const vite = await startVite({
+      root: emptyRoot(),
       configFile: false,
       logLevel: "silent",
       plugins: [devServer({ entry: "" }, () => new Set())],
@@ -310,6 +320,7 @@ it("cuts its connections without waiting for an answer, and takes new ones, when
     http.listen(0, "127.0.0.1", resolve);
   });
   const vite = await startVite({
+    root: emptyRoot(),
     configFile: false,
     logLevel: "silent",
     plugins: [devServer({ entry: "" }, () => new Set())],
