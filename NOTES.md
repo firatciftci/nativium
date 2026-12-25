@@ -38,6 +38,17 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - `scripts/windows-bindings.ts` downloads both bindings from the workflow's run on the checked-out commit, and writes the commit and each file's SHA-256 to `BUILT.json` beside them. A full pack stops, before it builds anything, when that file is missing, names another commit, or doesn't match the bindings.
 - Prior art checked: napi-rs's release template builds every platform in one workflow run and publishes from its artifacts, which ties them to one commit in the same way. We pack on a Mac, because the iOS host needs Xcode and the native libraries that this Mac has.
 
+### 2026-12-25: On a one-slot worker, one agent's job never stops another's
+
+- A reserved job used to stop the background job that held the room it waited for. On serok-build, whose only slot runs the host builds, a device job of about a minute stopped a pack after 1,803 s, and the pack started over. It happened twice in 10 hours and cost 65 minutes of the slot. On a worker with one slot, the reserved job now waits for the running job and starts next. Gate jobs still stop agent jobs there. Workers with more slots keep the old rule.
+- The reserved job's bound counts the running job's run limit, so status names the job it waits for. A job whose own wait ends first still fails with exit 75: 1,800 s for a fast job, 3,600 s for a device job, and 14,400 s for a background job, unless it asked for another.
+- A deploy's canary for a worker whose slots are all held by running jobs is now excused as soon as the deploy sees that, instead of after 300 s. No job starts anywhere until every canary has an answer, so one 30-minute pack on serok-build had idled Karger and muktedir for five minutes.
+- `install.ts` now installs the build worker, `dev.nativium.build-worker`, as it does the gate's. It had been set up by hand, so no deploy restarted it, and it ran the code of 2026-12-23 for two days. A restart keeps its running job, which the new process adopts.
+- A rollback now puts the old bundle back before it restarts the workers. It used to go in reverse, so this Mac's workers, which share the coordinator's bundle, restarted on the new code and kept it under the old stamp.
+- A deploy's last line names every canary that didn't run, so "deployed" isn't read as "checked" there.
+- The gate of 5520999ce reported that a retry overlapped its old attempt. It hadn't: the test asked `kill -0`, which also succeeds for a process that has ended and that nobody has reaped yet. Under a parent that reaps every 5 s, the old probe fails the same way and one that reads the process state passes, so the test now reads the state.
+- Prior art checked: Slurm's `PreemptMode` is set for each partition, so a cluster can turn preemption off for one queue and keep it for the others.
+
 ### 2026-12-25: An app can set its build number
 
 - The number from the version can't tell `1.0.0-beta.1` from `1.0.0`, and an app that was in a store before Nativium may already have a higher one. `app.buildNumber` and `nativium build --build-number` set it. The flag wins over the option, and the option over the version. It becomes `versionCode` on Android, and `CFBundleVersion` on iOS for the app and each extension, because Apple wants one number for all of them.

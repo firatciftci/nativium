@@ -230,6 +230,89 @@ function deployed(plant: string): string {
   return text;
 }
 
+function installedInPrivateHome(plant: string, body: string): unknown {
+  const home = mkdtempSync(path.join(os.tmpdir(), "scheduler-local-"));
+  made.push(home);
+  for (const dir of ["bin", "Library/LaunchAgents", ".cache/nativium"])
+    mkdirSync(path.join(home, dir), { recursive: true });
+  writeFileSync(
+    path.join(home, "bin", "launchctl"),
+    `#!/bin/sh
+loaded="$HOME/\${2##*/}.loaded"
+case "$1" in
+print) [ -f "$loaded" ] ;;
+bootout) rm -f "$loaded" ;;
+bootstrap)
+  loaded="$HOME/$(basename "$3" .plist)"
+  cp "$3" "$loaded.loaded"
+  cp "$HOME/.local/share/nativium/scheduler/scripts/scheduler/worker.ts" "$loaded.code" 2>/dev/null || true ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+  const code = `
+    const { mkdirSync, readFileSync, writeFileSync } = await import("node:fs");
+    const { coordinatorTarget, localTargets, rollBack } = await import(${JSON.stringify(path.join(here, "install.ts"))});
+    const home = process.env.HOME;
+    ${body}`;
+  return JSON.parse(
+    execFileSync(process.execPath, ["--input-type=module", "-e", code], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        HOME: home,
+        PATH: `${path.join(home, "bin")}:${process.env.PATH ?? ""}`,
+        NATIVIUM_SCHEDULER_PLANT: plant,
+      },
+    }),
+  );
+}
+
+function localWorkers(plant: string): unknown {
+  return installedInPrivateHome(
+    plant,
+    `const next = localTargets("next");
+    const workers = localTargets("landed").map((target, index) => {
+      const before = target.read();
+      target.apply();
+      const role = target.name.split("-").at(-1);
+      const label = role === "gate" ? "gate-driver" : "build-worker";
+      return {
+        role,
+        before,
+        isCurrent: target.read() === target.wanted,
+        isStaleNext: next[index].read() !== next[index].wanted,
+        program: readFileSync(home + "/dev.nativium." + label + ".loaded", "utf8"),
+      };
+    });
+    process.stdout.write(JSON.stringify(workers));`,
+  );
+}
+
+function codeAfterRollback(plant: string): unknown {
+  return installedInPrivateHome(
+    plant,
+    `const applied = (digest) => {
+      const dir = home + "/" + digest;
+      mkdirSync(dir + "/scripts/scheduler", { recursive: true });
+      writeFileSync(dir + "/scripts/scheduler/worker.ts", digest);
+      const targets = [coordinatorTarget({ dir, digest }), ...localTargets(digest)];
+      for (const target of targets) target.stage();
+      for (const target of targets) {
+        target.save();
+        target.apply();
+      }
+      return targets;
+    };
+    const running = () => ["scheduler", "gate-driver", "build-worker"].map((name) => readFileSync(home + "/dev.nativium." + name + ".code", "utf8"));
+    const old = applied("old");
+    const switched = applied("new");
+    const during = running();
+    rollBack(switched);
+    process.stdout.write(JSON.stringify({ during, after: running(), isOld: old.every((target) => target.read() === target.wanted) }));`,
+  );
+}
+
 function fullAppend(plant: string): string {
   const code = `
     const { Ledger } = await import(${JSON.stringify(path.join(here, "ledger.ts"))});
@@ -703,6 +786,41 @@ describe("the scheduler", () => {
   }) => {
     expect(deployed("")).toBe("landed\n");
     expect(deployed("deploy-worktree")).toBe("unlanded\n");
+  });
+
+  it("installs and restarts both of this Mac's own workers, the gate's and the one that builds the hosts, and finds each stale once another bundle lands, while the control that leaves the build worker to be restarted by hand installs only the gate's", ({
+    expect,
+  }) => {
+    const program = (role: string): unknown =>
+      expect.stringMatching(
+        new RegExp(
+          String.raw`/scheduler/scripts/scheduler/worker\.ts<.*--dims=os=darwin,host=[^,]+,role=${role}<.*<string>--deployed<`,
+        ),
+      );
+    const state = { before: "", isCurrent: true, isStaleNext: true };
+    expect(localWorkers("")).toMatchObject([
+      { role: "gate", ...state, program: program("gate") },
+      { role: "build", ...state, program: program("build") },
+    ]);
+    expect(localWorkers("build-worker-by-hand")).toMatchObject([
+      { role: "gate", ...state },
+    ]);
+  });
+
+  it("restarts this Mac's workers on the old bundle in a rollback, since the old bundle goes back before they restart, and the control that restores in reverse leaves them on the new one", ({
+    expect,
+  }) => {
+    const during = ["new", "new", "new"];
+    expect(codeAfterRollback("")).toEqual({
+      during,
+      after: ["old", "old", "old"],
+      isOld: true,
+    });
+    expect(codeAfterRollback("restored-in-reverse")).toEqual({
+      during,
+      after: ["old", "new", "new"],
+      isOld: true,
+    });
   });
 
   it("keeps a full ledger's own error when SQLite already rolled its transaction back, and the control masks it with a rollback outside a transaction", ({

@@ -1,6 +1,7 @@
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, it } from "vitest";
+import type { Run } from "./scheduler-fixture.ts";
 import {
   batches,
   cluster,
@@ -139,9 +140,13 @@ async function reservedBehind(
   return { exit, output: reserved.output(), status };
 }
 
+async function started(held: Run): Promise<void> {
+  await reached(() => held.output().includes("started\n"), 60_000, held.output);
+}
+
 async function heldByBackground(
   plant: string,
-  { slots, held }: { slots: number; held: number },
+  { slots, held, isFull }: { slots: number; held: number; isFull: boolean },
 ): Promise<{ exit: number | null; output: string; holder: string }> {
   const scheduler = await cluster(plant);
   await scheduler.worker("w1", { slots, memory: 1000 });
@@ -157,11 +162,18 @@ async function heldByBackground(
     "-c",
     "echo started; sleep 60",
   ]);
-  await reached(
-    () => holder.output().includes("started\n"),
-    10_000,
-    holder.output,
-  );
+  await started(holder);
+  const beside = isFull
+    ? scheduler.run([
+        "--mem",
+        "100",
+        "--",
+        "sh",
+        "-c",
+        "echo started; sleep 60",
+      ])
+    : null;
+  if (beside != null) await started(beside);
   const reserved = scheduler.run([
     "--mem",
     "500",
@@ -173,10 +185,68 @@ async function heldByBackground(
   ]);
   const exit = await within(reserved, 20_000);
   reserved.child.kill("SIGKILL");
+  beside?.child.kill("SIGKILL");
   holder.child.kill("SIGTERM");
   await holder.done;
   scheduler.stop();
   return { exit, output: reserved.output(), holder: holder.output() };
+}
+
+async function reservedOnOneSlot(
+  plant: string,
+): Promise<{ order: Array<string>; exits: Array<number>; holder: string }> {
+  const scheduler = await cluster(plant);
+  await scheduler.worker("w1", { slots: 1 });
+  const release = path.join(scheduler.root, "release");
+  const order = path.join(scheduler.root, "order");
+  const holder = scheduler.run([
+    "--class",
+    "background",
+    "--",
+    "sh",
+    "-c",
+    `echo started; while [ ! -e '${release}' ]; do sleep 0.05; done; echo holder >> '${order}'`,
+  ]);
+  await started(holder);
+  const next = (klass: string, name: string) =>
+    scheduler.run([
+      "--class",
+      klass,
+      "--wait",
+      "400",
+      "--",
+      "sh",
+      "-c",
+      `echo ${name} >> '${order}'`,
+    ]);
+  const reserved = next("background", "reserved");
+  await reached(
+    () =>
+      scheduler.status().includes("reserved; waits for job") ||
+      existsSync(order),
+    60_000,
+    () => scheduler.status(),
+  );
+  const rival = next("fast", "rival");
+  await reached(
+    () => {
+      for (const [, waited] of reserved
+        .output()
+        .matchAll(/scheduler: waiting (\d+) s/g))
+        if (Number(waited) > 240) return true;
+      return existsSync(order);
+    },
+    60_000,
+    () => scheduler.status(),
+  );
+  writeFileSync(release, "");
+  const exits = await Promise.all([holder.done, reserved.done, rival.done]);
+  scheduler.stop();
+  return {
+    order: readFileSync(order, "utf8").trim().split("\n"),
+    exits,
+    holder: holder.output(),
+  };
 }
 
 async function withdrawn(
@@ -279,20 +349,22 @@ describe("the scheduler", () => {
       room: "memory",
       slots: 3,
       held: 800,
+      isFull: false,
       blocked: /500 MB doesn't fit beside 800 of /,
     },
     {
-      room: "only slot, with memory to spare",
-      slots: 1,
+      room: "slot, with memory to spare",
+      slots: 2,
       held: 100,
-      blocked: /all 1 slots are taken by job 1/,
+      isFull: true,
+      blocked: /all 2 slots are taken by job 1/,
     },
   ])(
     "preempts a background job that holds a reserved job's $room once the job has waited half its wait, so the reserved job starts, and the control that leaves the background job running fails the reserved job at its wait naming it",
-    async ({ slots, held, blocked }, { expect }) => {
+    async ({ slots, held, isFull, blocked }, { expect }) => {
       const [kept, planted] = await Promise.all([
-        heldByBackground("", { slots, held }),
-        heldByBackground("no-reserved-preempt", { slots, held }),
+        heldByBackground("", { slots, held, isFull }),
+        heldByBackground("no-reserved-preempt", { slots, held, isFull }),
       ]);
       expect(planted.output).toMatch(blocked);
       expect(kept.exit, kept.output).toBe(0);
@@ -307,15 +379,33 @@ describe("the scheduler", () => {
     },
   );
 
+  it("leaves another agent's job running on a one-slot worker however long a reserved job waits, and starts the reserved job next, ahead of a fast job, once the slot frees; the control with the rule for wider workers stops the running job", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      reservedOnOneSlot(""),
+      reservedOnOneSlot("reserved-stops-one-slot"),
+    ]);
+    expect(kept.exits, kept.holder).toEqual([0, 0, 0]);
+    expect(kept.holder).not.toContain("preempted");
+    expect(kept.order).toEqual(["holder", "reserved", "rival"]);
+    expect(planted.exits, planted.holder).toEqual([0, 0, 0]);
+    expect(planted.holder).toMatch(
+      /preempted on w1-host after \d+ s for job 2/,
+    );
+    expect(planted.order[0]).toBe("reserved");
+  });
+
   it("preempts for a reserved job on a host whose worker reports every slot taken, and the control that asks only a worker with a free slot leaves the background job running until the reserved job's wait ends", async ({
     expect,
   }) => {
     const planted = await heldByBackground("preempt-needs-free-slot", {
-      slots: 1,
+      slots: 2,
       held: 100,
+      isFull: true,
     });
     expect(planted.exit, planted.output).toBe(75);
-    expect(planted.output).toMatch(/all 1 slots are taken by job 1/);
+    expect(planted.output).toMatch(/all 2 slots are taken by job 1/);
     expect(planted.holder).not.toContain("preempted");
   });
 

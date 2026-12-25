@@ -2205,8 +2205,14 @@ function cheapest(
   return best;
 }
 
-function isPreemptable(other: Job, job: Job, now: number): boolean {
+function isPreemptable(
+  other: Job,
+  job: Job,
+  worker: Worker,
+  now: number,
+): boolean {
   return (
+    (worker.slots > 1 || isPlanted("reserved-stops-one-slot")) &&
     other.class === "background" &&
     !isProtected(other, now) &&
     ((other.started ?? now) <= ceilingOf(job) - seconds(job.wait) / 2 ||
@@ -2227,7 +2233,8 @@ function reservedVictims(
     return [];
   const borrowers = running
     .filter(
-      (other) => other.state === "running" && isPreemptable(other, job, now),
+      (other) =>
+        other.state === "running" && isPreemptable(other, job, worker, now),
     )
     .toSorted((left, right) => (right.started ?? 0) - (left.started ?? 0));
   const isEnough = (chosen: Array<Job>): boolean => {
@@ -2972,7 +2979,7 @@ function doesHold(
     other.state === "queued" ||
     other.class === "gate" ||
     other.started == null ||
-    isPreemptable(other, job, now)
+    isPreemptable(other, job, worker, now)
   )
     return false;
   return (
@@ -3083,7 +3090,7 @@ export function doesGateHold(
         canRun(other, worker),
     );
   const kept = running.filter(
-    (other) => other.isHeld === true || !isPreemptable(other, job, now),
+    (other) => other.isHeld === true || !isPreemptable(other, job, worker, now),
   );
   return (
     blocker(job, { ...worker, lends: !isGateQueued }, kept, now) != null &&

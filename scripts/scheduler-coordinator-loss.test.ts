@@ -111,6 +111,10 @@ async function slowRestart(
   }
 }
 
+function markOverlaps(file: string, marks: string): string {
+  return `for p in $(cat ${file} 2>/dev/null); do state=$(ps -o stat= -p $p); kill -0 $p 2>/dev/null || continue; case $state in Z*) ;; *) echo "overlap with $p" >> ${marks} ;; esac; done`;
+}
+
 async function retryBesideLapsed(
   plant: string,
 ): Promise<{ exit: number | null; output: string; overlaps: string }> {
@@ -123,7 +127,7 @@ async function retryBesideLapsed(
     "--",
     "sh",
     "-c",
-    `for p in $(cat ${file} 2>/dev/null); do kill -0 $p 2>/dev/null && echo "overlap with $p" >> ${marks}; done; echo $$ >> ${file}; echo started; trap '' TERM; sleep 12`,
+    `${markOverlaps(file, marks)}; echo $$ >> ${file}; echo started; trap '' TERM; sleep 12`,
   ]);
   await reached(
     () => run.output().includes("started\n") && pids(file).length === 1,
@@ -159,7 +163,7 @@ async function orphanOutlivesFence(
     "--",
     "sh",
     "-c",
-    `for p in $(cat ${file} 2>/dev/null); do kill -0 $p 2>/dev/null && echo "overlap with $p" >> ${marks}; done; echo $$ >> ${file}; echo started; trap '' TERM; sleep 60`,
+    `${markOverlaps(file, marks)}; echo $$ >> ${file}; echo started; trap '' TERM; sleep 60`,
   ]);
   await reached(() => run.output().includes("started\n"), 10_000, run.output);
   await scheduler.worker("w2");

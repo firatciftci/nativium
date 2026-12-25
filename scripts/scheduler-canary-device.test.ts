@@ -78,17 +78,24 @@ describe("the scheduler", () => {
     expect(planted.hosts).toBe("coordinator=old w1=old");
   }, 180_000);
 
-  it("cancels a canary still queued at the deploy's deadline for it, and the control that leaves it queued ends it only when its client's lease lapses", async ({
+  it("cancels a canary still queued at the deploy's deadline for it, and names it in its last line as not run, and the control that leaves it queued ends it only when its client's lease lapses, and leaves it out of that line", async ({
     expect,
   }) => {
     const [kept, planted] = await Promise.all([
       deployed("device-canary-excused", "device"),
-      deployed("device-canary-excused,overdue-canary-queued", "device"),
+      deployed(
+        "device-canary-excused,overdue-canary-queued,excuse-unlisted",
+        "device",
+      ),
     ]);
     expect(kept.exit, kept.said).toBe(0);
+    expect(kept.said.trim().split("\n").at(-1)).toBe(
+      "no canary checked w1-host device on sn-android, so the next job there is the first on the new bundle",
+    );
     expect(kept.canary?.exit, kept.canary?.said).toBe(143);
     expect(planted.exit, planted.said).toBe(0);
     expect(planted.said).toMatch(/didn't start within 300 s/);
+    expect(planted.said).not.toContain("no canary checked");
     expect(planted.canary?.exit, planted.canary?.said).toBe(75);
     expect(planted.canary?.said).toMatch(
       /its client's link to the coordinator was lost for \d+ s, .* so the job was canceled/,
@@ -121,7 +128,7 @@ describe("the scheduler", () => {
     expect(planted).toBeNull();
   });
 
-  it("excuses a canary only when running jobs that aren't canaries hold every slot of its worker", async ({
+  it("excuses a canary only when running jobs that aren't canaries hold every slot of its worker, and the control that excuses no full worker returns none", async ({
     expect,
   }) => {
     const { fullOf } = await import("./scheduler/install.ts");
@@ -140,26 +147,11 @@ describe("the scheduler", () => {
         worker,
       ),
     ).toBeNull();
+    process.env.NATIVIUM_SCHEDULER_PLANT = "busy-slot-not-excused";
+    const planted = fullOf(agents, worker);
+    delete process.env.NATIVIUM_SCHEDULER_PLANT;
+    expect(planted).toBeNull();
   });
-
-  it("keeps a deploy whose one-slot worker an agent's job holds past the canary's wait, naming the job, and the control that doesn't excuse it rolls back", async ({
-    expect,
-  }) => {
-    const [kept, planted] = await Promise.all([
-      deployed("", "busy"),
-      deployed("busy-slot-not-excused", "busy"),
-    ]);
-    expect(kept.exit, kept.said).toBe(0);
-    expect(kept.said).toMatch(
-      /deploy canary: w1-host background \(job \d+\) didn't start within 300 s, waiting on .*; all 1 slots of w1 are held by job \d+ \(a long compile\), so no canary ran there, so it doesn't count against the deploy/,
-    );
-    expect(kept.hosts).toBe("coordinator=new w1=new");
-    expect(planted.exit).not.toBe(0);
-    expect(planted.said).toMatch(
-      /the canary failed: w1-host background \(job \d+\) didn't start within 300 s, waiting on w1-host: all 1 slots are taken by job \d+/,
-    );
-    expect(planted.hosts).toBe("coordinator=old w1=old");
-  }, 180_000);
 
   it("excuses a device canary only for a device its host had down or didn't offer before the switch", async ({
     expect,

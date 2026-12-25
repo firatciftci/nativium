@@ -55,7 +55,6 @@ const WORKERS = {
   },
 };
 const WORKER_LABEL = "dev.nativium.worker";
-const DRIVER_LABEL = "dev.nativium.gate-driver";
 const JOB_KEY = ".ssh/nativium-jobs";
 const EMULATOR_UNIT = "nativium-emu@";
 const JOB_LAUNCHER = ".local/share/nativium/job-launcher.sh";
@@ -448,6 +447,7 @@ function credential(): string {
 }
 
 const CANARY_LIMIT = 60;
+const unchecked: Array<string> = [];
 
 async function canaryState(
   id: number,
@@ -458,6 +458,7 @@ async function canaryState(
   why: string | null;
   started: number | null;
   leased: string | null;
+  full: string | null;
 }> {
   const jobs = (await listed()) as Array<Job & { why?: string | null }>;
   const job = jobs.find((listedJob) => listedJob.id === id);
@@ -465,7 +466,8 @@ async function canaryState(
     state: job?.state ?? "gone",
     why: job?.why ?? null,
     started: job?.started ?? null,
-    leased: leasedBy(jobs, worker.name, device) ?? fullOf(jobs, worker),
+    leased: leasedBy(jobs, worker.name, device),
+    full: fullOf(jobs, worker),
   };
 }
 
@@ -520,6 +522,12 @@ export function downBefore(
     : `${device} was quarantined before the switch: ${reason}`;
 }
 
+function excused(name: string, why: string): null {
+  if (!isPlanted("excuse-unlisted")) unchecked.push(name);
+  console.warn(`deploy canary: ${why}`);
+  return null;
+}
+
 async function stalled(
   name: string,
   id: number,
@@ -530,16 +538,25 @@ async function stalled(
   }: { down: string | null; worker: Worked; device: string | undefined },
   queuedUntil: number,
 ): Promise<string | null | undefined> {
-  const { state, why, started, leased } = await canaryState(id, worker, device);
-  const excuse = down ?? leased;
+  const { state, why, started, leased, full } = await canaryState(
+    id,
+    worker,
+    device,
+  );
+  if (state === "queued" && full != null && !isPlanted("full-worker-awaited"))
+    return excused(
+      name,
+      `${name} (job ${id}) can't start: ${full}, so it doesn't count against the deploy`,
+    );
   const now = Date.now();
+  const excuse = down ?? leased ?? full;
   if (state === "queued" && now > queuedUntil) {
     const waiting = `didn't start within ${CANARY_WAIT / seconds(1)} s, waiting on ${why ?? "an unknown reason"}`;
     if (excuse == null) return `${name} (job ${id}) ${waiting}`;
-    console.warn(
-      `deploy canary: ${name} (job ${id}) ${waiting}; ${excuse}, so it doesn't count against the deploy`,
+    return excused(
+      name,
+      `${name} (job ${id}) ${waiting}; ${excuse}, so it doesn't count against the deploy`,
     );
-    return null;
   }
   if (started != null && now - started > seconds(CANARY_LIMIT) + LIMIT_GRACE)
     return `${name} (job ${id}) started ${Math.round((now - started) / seconds(1))} s ago and didn't end within its ${CANARY_LIMIT} s run limit`;
@@ -577,8 +594,10 @@ async function verdictOf(
   { exit, log }: { exit: string; log: string },
   { worker, device }: { worker: string; device: string | undefined },
 ): Promise<string | null> {
-  if (exit !== "0")
+  if (exit !== "0") {
+    console.warn(`deploy canary: ${name} (job ${id}) logged:\n${log.trim()}`);
     return `${name} (job ${id}) exited ${exit}: ${log.trim().split("\n").at(-1) ?? ""}`;
+  }
   const [held] =
     /^scheduler: .* stays held back until it passes$/m.exec(log) ?? [];
   if (device != null && held != null && !isPlanted("held-canary-passes")) {
@@ -703,10 +722,10 @@ export async function canary(
       worker.slots <= 1 &&
       !isPlanted("canary-own-slot")
     ) {
-      console.warn(
-        `deploy canary: ${worker.host} gate is the deploy's own job ${own}, which holds its one slot and kept running through the switch`,
+      excused(
+        `${worker.host} gate`,
+        `${worker.host} gate is the deploy's own job ${own}, which holds its one slot and kept running through the switch`,
       );
-      runs.push(Promise.resolve(null));
       continue;
     }
     if (worker.dims.role === "gate") {
@@ -725,7 +744,7 @@ export async function canary(
   return results.filter((failed): failed is string => failed != null);
 }
 
-function coordinatorTarget({ dir, digest }: Built): Target {
+export function coordinatorTarget({ dir, digest }: Built): Target {
   const token = JSON.parse(
     existsSync(SETTINGS) ? readFileSync(SETTINGS, "utf8") : "{}",
   ) as { token?: string };
@@ -808,18 +827,20 @@ function serve(): void {
     ]);
 }
 
-function driverTarget(digest: string): Target {
-  const logs = path.join(home, "Library", "Logs", "nativium-gate-driver");
-  mkdirSync(logs, { recursive: true });
-  const file = path.join(
-    home,
-    "Library",
-    "LaunchAgents",
-    `${DRIVER_LABEL}.plist`,
-  );
+function localTarget(
+  digest: string,
+  role: string,
+  folder: string,
+  args: Array<string>,
+  tools: Array<string> = [],
+): Target {
+  const label = `dev.nativium.${folder}`;
+  const logs = path.join(home, "Library", "Logs", `nativium-${folder}`);
+  const file = path.join(home, "Library", "LaunchAgents", `${label}.plist`);
   const PATH = [
     path.dirname(process.execPath),
     path.join(home, ".vite-plus", "bin"),
+    ...tools,
     "/opt/homebrew/bin",
     "/usr/local/bin",
     "/usr/bin",
@@ -829,48 +850,78 @@ function driverTarget(digest: string): Target {
   ].join(":");
   const host = os.hostname().split(".", 1)[0]?.toLowerCase() ?? "serok";
   const text = plist(
-    DRIVER_LABEL,
+    label,
     [
       process.execPath,
       path.join(installed, "scripts", "scheduler", "worker.ts"),
-      `--name=${host}-gate`,
+      `--name=${host}-${role}`,
       `--host=${host}`,
-      `--dims=os=darwin,host=${host},role=gate`,
+      `--dims=os=darwin,host=${host},role=${role}`,
       "--slots=1",
-      `--gate-parts=${BATCH}=300`,
-      `--root=${path.join(home, ".cache", "nativium", "gate-driver")}`,
+      `--root=${path.join(home, ".cache", "nativium", folder)}`,
+      ...args,
       "--deployed",
     ],
     logs,
     `\n  <key>WorkingDirectory</key><string>${installed}</string>\n  <key>EnvironmentVariables</key><dict><key>PATH</key><string>${PATH}</string></dict>`,
   );
-  const stamp = path.join(home, ".cache", "nativium", "gate-driver.installed");
+  const stamp = path.join(home, ".cache", "nativium", `${folder}.installed`);
   const wanted = `${digest} ${createHash("sha256").update(text).digest("hex")}`;
   const saved = { plist: "", stamp: "" };
   return {
-    name: `${host}-gate`,
+    name: `${host}-${role}`,
     wanted,
     read: () =>
-      existsSync(stamp) && isLoaded(DRIVER_LABEL)
-        ? readFileSync(stamp, "utf8")
-        : "",
+      existsSync(stamp) && isLoaded(label) ? readFileSync(stamp, "utf8") : "",
     stage: () => {},
     save: () => {
       saved.plist = existsSync(file) ? readFileSync(file, "utf8") : "";
       saved.stamp = existsSync(stamp) ? readFileSync(stamp, "utf8") : "";
     },
     apply: () => {
+      mkdirSync(logs, { recursive: true });
       writeFileSync(file, text);
-      run("/bin/sh", ["-c", reload(DRIVER_LABEL, file)]);
+      run("/bin/sh", ["-c", reload(label, file)]);
       writeFileSync(stamp, wanted);
     },
     restore: () => {
       if (saved.plist === "") return;
       writeFileSync(file, saved.plist);
-      run("/bin/sh", ["-c", reload(DRIVER_LABEL, file)]);
+      run("/bin/sh", ["-c", reload(label, file)]);
       writeFileSync(stamp, saved.stamp);
     },
   };
+}
+
+export function localTargets(digest: string): Array<Target> {
+  const checkouts = path.join(
+    home,
+    ".cache",
+    "nativium",
+    "build-worker",
+    "checkouts",
+  );
+  const gate = localTarget(digest, "gate", "gate-driver", [
+    `--gate-parts=${BATCH}=300`,
+  ]);
+  if (isPlanted("build-worker-by-hand")) return [gate];
+  return [
+    gate,
+    localTarget(
+      digest,
+      "build",
+      "build-worker",
+      [
+        "--capacity=11000",
+        `--checkouts=${checkouts}`,
+        `--remote=${path.join(home, "nativium", "mirror.git")}`,
+        `--profile=${path.join(home, ".config", "nativium", "build-worker-env.sh")}`,
+        "--port-base=24000",
+        "--hermes",
+      ],
+      [path.join(home, ".cargo", "bin")],
+    ),
+  ];
 }
 
 function ssh(host: string, command: string, input?: string): string {
@@ -1059,6 +1110,13 @@ async function problemOf(
   return failed.length > 0 ? `the canary failed: ${failed.join("; ")}` : null;
 }
 
+export function rollBack(applied: Array<Target>): void {
+  const order = isPlanted("restored-in-reverse")
+    ? applied.toReversed()
+    : applied;
+  for (const target of order) target.restore();
+}
+
 export async function converge(
   targets: Array<Target>,
   digest: string,
@@ -1082,8 +1140,7 @@ export async function converge(
     } catch (error) {
       problem = `applying it failed: ${error instanceof Error ? error.message : String(error)}`;
     }
-    if (problem != null && !isPlanted("no-rollback"))
-      for (const target of applied.toReversed()) target.restore();
+    if (problem != null && !isPlanted("no-rollback")) rollBack(applied);
   } finally {
     await admit(false);
   }
@@ -1096,6 +1153,10 @@ export async function converge(
   console.warn(
     `scheduler deployed ${digest}, verified on ${targets.map((target) => `${target.name} (${target.wanted})`).join(", ")}`,
   );
+  if (unchecked.length > 0)
+    console.warn(
+      `no canary checked ${unchecked.join(", ")}, so the next job there is the first on the new bundle`,
+    );
 }
 
 async function deploy(): Promise<void> {
@@ -1113,7 +1174,7 @@ async function deploy(): Promise<void> {
     await converge(
       [
         coordinatorTarget(built),
-        driverTarget(built.digest),
+        ...localTargets(built.digest),
         ...Object.entries(WORKERS).map(([host, options]) =>
           workerTarget(built, host, options, version),
         ),

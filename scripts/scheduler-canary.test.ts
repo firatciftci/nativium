@@ -7,7 +7,7 @@ describe("the scheduler", () => {
   }) => {
     const [kept, planted, unlogged] = await Promise.all([
       canaryInside(""),
-      canaryInside("canary-own-slot"),
+      canaryInside("canary-own-slot,full-worker-awaited"),
       canaryInside("canary-unlogged"),
     ]);
     expect(kept.result, kept.output).toBe("passed");

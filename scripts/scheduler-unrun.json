@@ -148,16 +148,16 @@
         "fixture": "196ed2259ad79c3e"
       },
       "scheduler-canary-device.test.ts": {
-        "test": "69b31c4d0b5d3c30",
-        "fixture": "7c54c33dcc15fbb4"
+        "test": "d30db4a433dab1a3",
+        "fixture": "33c8618f14ee6bbd"
       },
       "scheduler-canary-ledger.test.ts": {
         "test": "6323c406ca4f37fd",
         "fixture": "7c54c33dcc15fbb4"
       },
       "scheduler-canary.test.ts": {
-        "test": "5b76d0319da00f77",
-        "fixture": "7c54c33dcc15fbb4"
+        "test": "ad2392ee4d8864df",
+        "fixture": "33c8618f14ee6bbd"
       },
       "scheduler-cap-kill.test.ts": {
         "test": "93b873219dc1d9fd",
@@ -172,8 +172,8 @@
         "fixture": "196ed2259ad79c3e"
       },
       "scheduler-coordinator-loss.test.ts": {
-        "test": "1ec2961bb522a106",
-        "fixture": "196ed2259ad79c3e"
+        "test": "efb75205e83e5523",
+        "fixture": "33c8618f14ee6bbd"
       },
       "scheduler-cpu-limit.test.ts": {
         "test": "1e04a766a135093f",
@@ -188,8 +188,8 @@
         "fixture": "196ed2259ad79c3e"
       },
       "scheduler-deploy.test.ts": {
-        "test": "6050dc336f1cb61e",
-        "fixture": "8caaf52881fffd0f"
+        "test": "4ffb84ee87f01261",
+        "fixture": "33c8618f14ee6bbd"
       },
       "scheduler-device-release.test.ts": {
         "test": "55f4bd5bab72e988",
@@ -352,8 +352,8 @@
         "fixture": "196ed2259ad79c3e"
       },
       "scheduler-queue.test.ts": {
-        "test": "5ffc0902d5ea6653",
-        "fixture": "196ed2259ad79c3e"
+        "test": "d4251e4db2a0bf8b",
+        "fixture": "33c8618f14ee6bbd"
       },
       "scheduler-release.test.ts": {
         "test": "a0d9c8eddf4fb958",
