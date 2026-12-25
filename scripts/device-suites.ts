@@ -332,12 +332,13 @@ export const SUITES: Record<string, Suite> = {
     script: "scripts/ui-twins.ts",
     minutes: 40,
     guards:
-      "@nativium/ui controls match hand-written native twins, and form controls the browser, in their accessibility trees; the share of differing pixels is only printed",
+      "@nativium/ui controls match hand-written native twins, and form controls the browser, in their accessibility trees, in the colors each control is drawn in, and in most of the screen's pixels",
     platforms: ["ios", "android"],
     reads: {
       areas: [...ENGINE, "tools/twins", ...appAreas("apps/lab")],
       files: [
         "scripts/side-by-side.ts",
+        "scripts/twin-judge.ts",
         "scripts/ui-twins.ts",
         "scripts/a11y-actions.ts",
         "scripts/a11y-snapshot.ts",

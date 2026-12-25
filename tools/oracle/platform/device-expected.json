@@ -16,9 +16,11 @@
     "ui/android-picker-confirm-label",
     "ui/apps-lab-menu-ios",
     "ui/hidden-toolbar-a11y",
+    "ui/ios-color-sheet-height",
     "ui/ios-details-summary-a11y",
     "ui/ios-dialog-twin-a11y",
     "ui/ios-file-input-a11y",
+    "ui/ios-form-controls-drawn",
     "ui/ios-navigation-bar-main",
     "ui/ios-picker-accessory-toolbar",
     "ui/ios-selection-highlight",
@@ -198,14 +200,16 @@
       "ios": {
         "dialog": {
           "item": "ui/ios-dialog-twin-a11y",
-          "bug": "the Tier 2 dialog exposes a dismiss popup, a web dialog wrapper, and its title as a header value, and its text field reports its placeholder as its value, where the SwiftUI twin exposes a static header and an empty field",
+          "bug": "the Tier 2 dialog exposes a dismiss popup, a web dialog wrapper, and its title as a header value, and its text field reports its placeholder as its value, where the SwiftUI twin exposes a static header and an empty field; the dialog is as tall as its content at the bottom of the screen and draws a plain Save button, where the twin's sheet fills the screen and tints it blue",
           "differences": [
             "+ other \"dismiss popup\"",
             "+ other \"Edit profile, web dialog\"",
             "+ other \"Edit profile\" value=\"2\" [header]",
             "+ textField \"\" value=\"Name\" placeholder=\"Name\" [bit18]",
             "- staticText \"Edit profile\" [staticText header]",
-            "- textField \"\" placeholder=\"Name\" [bit18]"
+            "- textField \"\" placeholder=\"Name\" [bit18]",
+            "drawn differently: the whole screen",
+            "drawn differently: button \"Save\" [button]"
           ]
         },
         "navigation-bar": {
@@ -215,11 +219,13 @@
         },
         "switch": {
           "item": "ui/ios-switch-label-a11y",
-          "bug": "switch labels Wi-Fi and Remember me aren't exposed as static text as Safari does, and the hidden UIToolbar shows up",
+          "bug": "switch labels Wi-Fi and Remember me aren't exposed as static text as Safari does, and the hidden UIToolbar shows up; the switch is drawn as a checkbox where Safari draws a green switch, and Safari's checkbox box includes its label (ui/ios-form-controls-drawn)",
           "differences": [
             "- staticText \"Wi-Fi\" [staticText]",
             "+ toolbar \"Toolbar\"",
-            "- staticText \"Remember me\" [staticText]"
+            "- staticText \"Remember me\" [staticText]",
+            "drawn differently: switch \"Wi-Fi\" value=\"1\" [toggle]",
+            "drawn differently: switch \"Remember me\" value=\"1\" [toggle]"
           ]
         },
         "date": {
@@ -239,6 +245,11 @@
             "- button \"Reset\" [button]",
             "- button \"Done\" [button]"
           ]
+        },
+        "color": {
+          "item": "ui/ios-color-sheet-height",
+          "bug": "the color sheet opens lower than Safari's and cuts off the chosen color and the saved ones",
+          "differences": ["drawn differently: the whole screen"]
         },
         "file": {
           "item": "ui/ios-file-input-a11y",
@@ -264,9 +275,13 @@
           ]
         },
         "progress": {
-          "item": "ui/hidden-toolbar-a11y",
-          "bug": "the hidden UIToolbar is exposed as an extra toolbar",
-          "differences": ["+ toolbar \"Toolbar\""]
+          "item": "ui/ios-form-controls-drawn",
+          "bug": "progress and meter bars are drawn as Chromium draws them, not as Safari does; the hidden UIToolbar is exposed as an extra toolbar (ui/hidden-toolbar-a11y)",
+          "differences": [
+            "+ toolbar \"Toolbar\"",
+            "drawn differently: other \"Waiting\" value=\"0\"",
+            "drawn differently: other \"Storage\" value=\"0.6\""
+          ]
         },
         "select-removed": {
           "item": "ui/hidden-toolbar-a11y",
@@ -284,9 +299,12 @@
           ]
         },
         "html-dialog": {
-          "item": "ui/hidden-toolbar-a11y",
-          "bug": "the hidden UIToolbar is exposed as an extra toolbar",
-          "differences": ["+ toolbar \"Toolbar\""]
+          "item": "ui/ios-form-controls-drawn",
+          "bug": "buttons are drawn as Chromium draws them, not as Safari does; the hidden UIToolbar is exposed as an extra toolbar (ui/hidden-toolbar-a11y)",
+          "differences": [
+            "+ toolbar \"Toolbar\"",
+            "drawn differently: button \"OK\" [button]"
+          ]
         },
         "html-popover": {
           "item": "ui/hidden-toolbar-a11y",
@@ -297,7 +315,7 @@
       "android": {
         "dialog": {
           "item": "ui/android-dialog-twin-a11y",
-          "bug": "the Tier 2 dialog exposes a ScrollView, a hinted EditText, and a Save Button where the Compose twin exposes a labeled EditText and a clickable View with its Save text",
+          "bug": "the Tier 2 dialog exposes a ScrollView, a hinted EditText, and a Save Button where the Compose twin exposes a labeled EditText and a clickable View with its Save text; the page behind the dialog is dimmed less than behind the twin's",
           "differences": [
             "+ ScrollView \"\" [focusable]",
             "+ EditText \"\" hint=\"Name\" [clickable focusable]",
@@ -306,7 +324,8 @@
             "- TextView \"\" text=\"Name\"",
             "- View \"\" [clickable focusable]",
             "- TextView \"\" text=\"Save\"",
-            "- Button \"\""
+            "- Button \"\"",
+            "drawn differently: the whole screen"
           ]
         },
         "menu": {
@@ -385,7 +404,8 @@
             "- TextView \"\" text=\"Chosen color\"",
             "- ScrollView \"\" [focusable]",
             "+ Button \"\" text=\"OK\" [clickable focusable]",
-            "- Button \"\" text=\"Set\" [clickable focusable]"
+            "- Button \"\" text=\"Set\" [clickable focusable]",
+            "drawn differently: the whole screen"
           ]
         },
         "file": {
@@ -400,7 +420,8 @@
             "- TextView \"\" text=\"Allow Chrome to take pictures and record video?\"",
             "- Button \"\" text=\"While using the app\" [clickable focusable]",
             "- Button \"\" text=\"Only this time\" [clickable focusable]",
-            "- Button \"\" text=\"Don’t allow\" [clickable focusable]"
+            "- Button \"\" text=\"Don’t allow\" [clickable focusable]",
+            "drawn differently: the whole screen"
           ]
         }
       }

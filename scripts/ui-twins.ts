@@ -18,15 +18,18 @@ import { auditCases, twinCases as twinOnly } from "#twins/cases";
 import type { Snapshot } from "./a11y-snapshot.ts";
 import type { Dev } from "./device.ts";
 import type { Screen } from "./side-by-side.ts";
+import type { Taken } from "./twin-judge.ts";
 import { jdk } from "./a11y-actions.ts";
 import {
   adb,
   androidEntries,
+  androidListed,
   diff,
   dump,
   emulator,
   findNode,
   iosEntries,
+  iosListed,
   isOwnWindow,
   openSafari,
   root,
@@ -45,6 +48,7 @@ import { expectations } from "./expectations.ts";
 import { InfraError } from "./infra.ts";
 import { sideBySide } from "./side-by-side.ts";
 import { simctl } from "./simctl.ts";
+import { agreed, hasReconnected, pixelDifferences } from "./twin-judge.ts";
 
 type Side = "twin" | "browser" | "ours";
 
@@ -197,21 +201,6 @@ function screen(file: string): Screen {
   };
 }
 
-function differing(twin: Screen, ours: Screen): number {
-  if (twin.width !== ours.width || twin.height !== ours.height) return 1;
-  let count = 0;
-  let total = 0;
-  for (let y = 0; y < twin.height; y += 2)
-    for (let x = 0; x < twin.width; x += 2) {
-      total += 1;
-      const a = twin.pixel(x, y);
-      const b = ours.pixel(x, y);
-      if (a.some((value, index) => Math.abs(value - (b[index] ?? 0)) > 32))
-        count += 1;
-    }
-  return count / total;
-}
-
 function content(side: Side, name: string, top: Snapshot): Snapshot | null {
   if (side === "browser")
     return findNode(
@@ -352,10 +341,7 @@ async function androidTree(
   return top;
 }
 
-async function capture(
-  side: Side,
-  name: string,
-): Promise<{ entries: Array<string>; screen: Screen }> {
+async function capture(side: Side, name: string): Promise<Taken> {
   const { tap, open } = twinCases[name] ?? {};
   const isTaps = tap != null && (side === "twin" || open == null);
   await delay(2500);
@@ -366,14 +352,20 @@ async function capture(
   const found = content(side, name, top) ?? content("ours", name, top) ?? top;
   const isWebArea =
     platform === "ios" && side === "browser" && found.label === name;
+  const shown = screen(path.join(logs, key));
   return {
-    entries: isWebArea
-      ? (found.children ?? []).flatMap((child) => iosEntries(child))
+    listed: isWebArea
+      ? (found.children ?? []).flatMap((child) => iosListed(child))
       : platform === "ios"
-        ? iosEntries(found)
-        : androidEntries(found),
-    screen: screen(path.join(logs, key)),
+        ? iosListed(found)
+        : androidListed(found),
+    screen: shown,
+    scale: platform === "ios" ? shown.width / top.frame[2] : 1,
   };
+}
+
+function entriesOf({ listed }: Taken): Array<string> {
+  return listed.map(({ line }) => line);
 }
 
 function page(name: string): string {
@@ -501,6 +493,60 @@ async function dismissSafariIntro(port: number): Promise<void> {
   });
 }
 
+async function referenceOf(
+  side: Side,
+  name: string,
+  port: number,
+): Promise<Taken> {
+  if (side === "twin") {
+    launchTwin(name);
+    return capture(side, name);
+  }
+  const taken = await agreed(async () => {
+    loaded.delete(name);
+    if (platform === "ios")
+      try {
+        simctl(["terminate", device, SAFARI]);
+      } catch {}
+    openBrowser(name, port);
+    return capture(side, name);
+  });
+  if (taken == null)
+    throw new InfraError(
+      `${name}: the browser listed a different tree on each of its loads`,
+    );
+  return taken;
+}
+
+async function oursOf(
+  name: string,
+  blank: Array<string> | undefined,
+): Promise<{
+  ours: Taken;
+  left: Awaited<ReturnType<typeof leftOpen>>;
+  insets: string;
+}> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await reload();
+    const from = lab?.output().length ?? 0;
+    const hasDropped = (): boolean =>
+      hasReconnected(lab?.output().slice(from) ?? "");
+    try {
+      const left = await leftOpen(name, blank);
+      await drive(show(name));
+      const ours = await capture("ours", name);
+      const insets = await drive(INSETS);
+      if (!hasDropped()) return { ours, left, insets };
+    } catch (error) {
+      if (!hasDropped()) throw error;
+    }
+    say(`${name}: the app's connection dropped during the comparison`);
+  }
+  throw new InfraError(
+    `${name}: the app's connection dropped during the comparison twice`,
+  );
+}
+
 const sides = new Map(
   names.map((name) => [name, twinCases[name]?.reference ?? "twin"] as const),
 );
@@ -512,23 +558,12 @@ const runner = platform === "ios" ? startRunner(device, server) : null;
 let differences = 0;
 const known = expectations("twins", platform);
 try {
-  const references = new Map<
-    string,
-    { entries: Array<string>; screen: Screen }
-  >();
+  const references = new Map<string, Taken>();
   if (platform === "ios" && [...sides.values()].includes("browser"))
     await dismissSafariIntro(pagesPort);
   for (const [name, side] of sides) {
-    if (side === "twin") launchTwin(name);
-    else {
-      if (platform === "ios")
-        try {
-          simctl(["terminate", device, SAFARI]);
-        } catch {}
-      openBrowser(name, pagesPort);
-    }
     try {
-      references.set(name, await capture(side, name));
+      references.set(name, await referenceOf(side, name, pagesPort));
     } catch (error) {
       screen(path.join(logs, `${side}-${name}-failed`));
       keepTrees(name);
@@ -544,30 +579,27 @@ try {
   });
   let blank: Array<string> | undefined;
   for (const [name, side] of sides) {
-    await reload();
-    const left = await leftOpen(name, blank);
-    blank ??= left.entries;
-    await drive(show(name));
     const reference = references.get(name);
     if (reference == null) continue;
-    const ours = await capture("ours", name);
-    const insets = await drive(INSETS);
+    const { ours, left, insets } = await oursOf(name, blank);
+    blank ??= left.entries;
     differences += left.lines.length;
     for (const line of left.lines) say(`${name}: ${line}`);
-    const lines = treeDifferences(reference.entries, ours.entries);
+    const tree = treeDifferences(entriesOf(reference), entriesOf(ours));
+    const pixels = pixelDifferences(reference, ours);
+    const lines = [...tree, ...pixels.lines];
     const counted = known.judge(name, lines);
     differences += counted.length;
     if (counted.length > 0) keepTrees(name);
     const planted = plantIn(counted, "planted fault");
     if (isControl && planted != null)
       say(`control detected: ${name}: ${planted}`);
-    const share = differing(reference.screen, ours.screen);
     writeFileSync(
       path.join(logs, `${name}.png`),
       sideBySide(reference.screen, ours.screen),
     );
     say(
-      `${name} against the ${side}: ${lines.length === 0 ? "accessibility matches" : `${lines.length} accessibility differences`}, ${(share * 100).toFixed(1)}% of pixels differ, safe area ${insets.trim()}\n${[...lines, ...counted.filter((line) => !lines.includes(line))].map((line) => `  ${line}\n`).join("")}`,
+      `${name} against the ${side}: ${tree.length === 0 ? "accessibility matches" : `${tree.length} accessibility differences`}, ${pixels.lines.length === 0 ? "drawn alike" : `${pixels.lines.length} drawn differently`}, ${(pixels.share * 100).toFixed(1)}% of pixels differ, safe area ${insets.trim()}\n${[...lines, ...counted.filter((line) => !lines.includes(line))].map((line) => `  ${line}\n`).join("")}${pixels.notes.map((note) => `    ${note}\n`).join("")}`,
     );
   }
 } finally {
@@ -585,6 +617,6 @@ try {
 }
 for (const line of known.noted) say(line);
 say(
-  `${names.length} cases on ${platform}, ${differences} accessibility differences; the pixel share is only printed, not checked; side-by-side screenshots (reference left) and trees in ${logs}`,
+  `${names.length} cases on ${platform}, ${differences} unexpected differences in accessibility trees and pixels; side-by-side screenshots (reference left) and trees in ${logs}`,
 );
 process.exitCode = differences > 0 ? 1 : 0;

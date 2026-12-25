@@ -601,8 +601,18 @@ function canonical(value: string): string {
   return /^-?\d+(?:\.\d+)?$/.test(value) ? String(Number(value)) : value;
 }
 
+export type Listed = {
+  line: string;
+  frame: Snapshot["frame"];
+  isLeaf: boolean;
+};
+
 export function iosEntries(top: Snapshot): Array<string> {
-  const out: Array<string> = [];
+  return iosListed(top).map(({ line }) => line);
+}
+
+export function iosListed(top: Snapshot): Array<Listed> {
+  const out: Array<Listed> = [];
   const visit = (node: Snapshot, parentLabel: string | null): void => {
     const traits = traitNames(node.traits);
     const value = canonical(node.value ?? "");
@@ -612,9 +622,12 @@ export function iosEntries(top: Snapshot): Array<string> {
     const isShown =
       !isMerged &&
       (!isContainer || node.label !== "" || value !== "" || traits.length > 0);
+    const listed = out.length;
     if (isShown)
-      out.push(
-        entry(node.type, node.label, [
+      out.push({
+        frame: node.frame,
+        isLeaf: true,
+        line: entry(node.type, node.label, [
           value.trim() !== "" &&
             value.trim() !== node.label.trim() &&
             `value=${JSON.stringify(value)}`,
@@ -626,11 +639,13 @@ export function iosEntries(top: Snapshot): Array<string> {
             "disabled",
           node.selected === true && !traits.includes("selected") && "selected",
         ]),
-      );
+      });
     let label = parentLabel;
     if (isShown) label = node.label === "" ? null : node.label;
     const { children = [] } = node;
     for (const child of children) visit(child, label);
+    const own = out[listed];
+    if (isShown && own != null) own.isLeaf = out.length === listed + 1;
   };
   visit(top, null);
   return out;
@@ -656,7 +671,11 @@ const ANDROID_FLAGS = [
 ] as const;
 
 export function androidEntries(top: Snapshot): Array<string> {
-  const out: Array<string> = [];
+  return androidListed(top).map(({ line }) => line);
+}
+
+export function androidListed(top: Snapshot): Array<Listed> {
+  const out: Array<Listed> = [];
   const visit = (node: Snapshot, isRoot: boolean): void => {
     const text = node.value ?? "";
     const flags = ANDROID_FLAGS.filter((flag) => node[flag] === true);
@@ -666,9 +685,12 @@ export function androidEntries(top: Snapshot): Array<string> {
         node.label !== "" ||
         text.trim() !== "" ||
         flags.some((flag) => flag !== "focusable" && flag !== "scrollable"));
+    const listed = out.length;
     if (isShown)
-      out.push(
-        entry(
+      out.push({
+        frame: node.frame,
+        isLeaf: true,
+        line: entry(
           node.type.replace(/^android\.(?:widget|view)\./, ""),
           node.label,
           [
@@ -677,9 +699,11 @@ export function androidEntries(top: Snapshot): Array<string> {
             flags.length > 0 && `[${flags.join(" ")}]`,
           ],
         ),
-      );
+      });
     const { children = [] } = node;
     for (const child of children) visit(child, false);
+    const own = out[listed];
+    if (isShown && own != null) own.isLeaf = out.length === listed + 1;
   };
   visit(top, true);
   return out;
