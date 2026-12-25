@@ -974,7 +974,7 @@ it("builds before boot the dev app of each app that a step's units or reads name
 
 it("submits a phone's job by the phone's own platform, one at a time", () => {
   const step = { suite: "selection", args: [] };
-  expect(jobCommand("sn-pixel-6a", [step], false)).toContain("7300");
+  expect(jobCommand("sn-pixel-6a", [step], false)).toContain("5500");
   expect(jobCommand("sn-iphone-11", [step], false)).toContain("4500");
   expect(jobsOf([["sn-iphone-11", [step, step]]]).map((job) => job[2])).toEqual(
     [0, 0],
@@ -1497,6 +1497,13 @@ it("asks for the most memory any of a device job's suites declares", () => {
   expect(asked("sn-android-2", ["windows", "apps"])).toBe("11700");
   expect(asked("sn-android", ["apps", "wasm"])).toBe("12100");
   expect(asked("sn-ios", ["apps"])).toBe("4500");
+});
+
+it("asks for no emulator's memory when a job runs on the Pixel", () => {
+  expect(asked("sn-pixel-6a", ["apps"])).toBe("5500");
+  expect(asked("sn-pixel-6a", ["apps", "wasm"])).toBe("5500");
+  const command = leasedCommand("sn-pixel-6a", ["true"]);
+  expect(command[command.indexOf("--mem") + 1]).toBe("5500");
 });
 
 it("doesn't count a key as verified when it has both a failure and a pass, in either order, and ignores infrastructure", () => {

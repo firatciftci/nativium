@@ -94,9 +94,12 @@ type Entry = Outcome & {
 const root = path.resolve(import.meta.dirname, "..");
 const results = path.join(os.homedir(), ".cache/nativium/device-results.jsonl");
 const MARK = "device-result ";
-const PHONES: Record<string, { platform: Platform; isPanelOff?: boolean }> = {
+const PHONES: Record<
+  string,
+  { platform: Platform; memory?: number; isPanelOff?: boolean }
+> = {
   "sn-iphone-11": { platform: "ios" },
-  "sn-pixel-6a": { platform: "android", isPanelOff: true },
+  "sn-pixel-6a": { platform: "android", memory: 5500, isPanelOff: true },
 };
 
 export const EXIT: Record<Result, number> = { pass: 0, fail: 1, infra: 75 };
@@ -1136,6 +1139,17 @@ function placeOf(device: string): Array<string> {
     : ["--dim", "role=build"];
 }
 
+function memoryOf(device: string, suites: Array<string>): number {
+  const platform = platformOf(device);
+  return (
+    PHONES[device]?.memory ??
+    Math.max(
+      DEVICE_MEMORY[platform] ?? 0,
+      ...suites.map((suite) => SUITES[suite]?.memory?.[platform] ?? 0),
+    )
+  );
+}
+
 function leasedFlags(device: string): Array<string> {
   return BUILD_SLOT[device] == null
     ? ["--leased"]
@@ -1160,7 +1174,6 @@ export function jobCommand(
     limit?: number;
   } = {},
 ): Array<string> {
-  const platform = platformOf(device);
   const declared = forwardedEnv(steps, env);
   return [
     "run",
@@ -1171,9 +1184,9 @@ export function jobCommand(
     ...(commit == null ? [] : ["--commit", commit]),
     "--mem",
     String(
-      Math.max(
-        DEVICE_MEMORY[platform] ?? 0,
-        ...steps.map(({ suite }) => SUITES[suite]?.memory?.[platform] ?? 0),
+      memoryOf(
+        device,
+        steps.map(({ suite }) => suite),
       ),
     ),
     ...(isPlanted("device-default-limit") ? [] : ["--limit", String(limit)]),
@@ -1236,7 +1249,7 @@ export function leasedCommand(
     ...placeOf(device),
     "--here",
     "--mem",
-    String(DEVICE_MEMORY[platformOf(device)]),
+    String(memoryOf(device, [])),
     "--limit",
     String(RUN_LIMITS.device),
     "--label",
