@@ -36,6 +36,8 @@ export const load: PageServerLoad = async ({ setHeaders }) => {
 
 By default, SvelteKit sends `no-store`, so the app doesn't store any responses. Keep this default for data that someone shouldn't see after signing out.
 
+The app never stores an error, a page where it expects data (such as a sign-in page), or a response that was redirected to another origin.
+
 If you enable caching, the app stores the 50 most recent responses and deletes them when a new version of the app starts.
 
 ## From other servers

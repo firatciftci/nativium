@@ -18,6 +18,8 @@ import type { Validity } from "./validity.ts";
 import type { EventInit } from "./web/events.ts";
 import type { FieldBox } from "./web/forms.native.ts";
 import type { DOMRectList } from "./web/geometry.ts";
+import type { Parent } from "./web/load.ts";
+import type { Fetcher } from "./web/page.ts";
 import type { ResourceRecord } from "./web/performance.ts";
 import { connection, nativeHost } from "./connection.ts";
 import { hostDateLocale } from "./date-locale.ts";
@@ -186,9 +188,10 @@ import {
 } from "./web/form-data.ts";
 import Forms from "./web/forms.native.ts";
 import { DOMRect, rectList } from "./web/geometry.ts";
+import { appOrigin, canSendForm, post } from "./web/load.ts";
 import MenuView from "./web/menu.native.ts";
 import { logError } from "./web/messaging.ts";
-import { isLocalURL, loadPage } from "./web/page.ts";
+import { isLocalURL } from "./web/page.ts";
 import { finishImage, startImage } from "./web/performance.ts";
 import { imageLoaded, userScrolled } from "./web/rendering.ts";
 import Storage from "./web/storage.native.ts";
@@ -490,6 +493,7 @@ export type InPlaceLoad = { done: Promise<void> };
 export type LinkNavigation = {
   source: SNElement;
   formData: FormData | null;
+  form: Parent | null;
   isUser: boolean;
   downloadRequest: string | null;
   instead:
@@ -601,6 +605,7 @@ export const policyHooks = {
   allowsStyle: (_element: SNElement, _text: string): boolean => true,
   allowsURL: (_element: SNElement, _directive: string, _url: string): boolean =>
     true,
+  parentOf: (_element: SNElement): Parent | null => null,
 };
 
 const styleWrites = { isCSSOM: false };
@@ -8795,6 +8800,7 @@ export type FormPost = {
   action: URL;
   enctype: string;
   body: BodyInit;
+  send: (fetcher?: Fetcher) => ReturnType<typeof post>;
 };
 
 const formPosts: { submit: ((post: FormPost) => InPlaceLoad | null) | null } = {
@@ -8847,9 +8853,10 @@ function formSubmitted(form: SNElement, submitter: SNElement | null): void {
   );
   const url = new URL(action);
   if (method === "get") url.search = params.toString();
-  if (!policyHooks.allowsURL(form, "form-action", url.href)) return;
+  const parent = policyHooks.parentOf(form);
+  if (!canSendForm(parent, url)) return;
   if (method === "get") {
-    submitNavigation(submitter ?? form, url.href, null, null);
+    submitNavigation(submitter ?? form, url.href, null, parent, null);
     return;
   }
   if (method !== "post") return;
@@ -8857,16 +8864,18 @@ function formSubmitted(form: SNElement, submitter: SNElement | null): void {
   const enctype =
     override == null ? builtin<string>(form, "enctype") : formEnctype(override);
   const body = (enctype === "multipart/form-data" ? data : params) as BodyInit;
-  submitNavigation(submitter ?? form, action, data, (leave) => {
+  submitNavigation(submitter ?? form, action, data, parent, (leave) => {
+    const send: FormPost["send"] = async (fetcher) =>
+      post(url, body, parent, fetcher);
     const handled = formPosts.submit?.({
       form,
-      action: new URL(action),
+      action: url,
       enctype,
       body,
+      send,
     });
     if (handled != null) return handled;
-    if (ownerOf(form) === document)
-      void postForm(form, new URL(action), body, leave);
+    if (ownerOf(form) === document) void postForm(form, send, leave);
     else leave(action, body);
     return null;
   });
@@ -8874,27 +8883,21 @@ function formSubmitted(form: SNElement, submitter: SNElement | null): void {
 
 async function postForm(
   form: SNElement,
-  action: URL,
-  body: BodyInit,
+  send: FormPost["send"],
   leave: (href: string) => void,
 ): Promise<void> {
-  const { origin } = new URL(documentURL(document));
-  const page = await loadPage(action, body, (next) =>
-    next.origin === action.origin ? null : next,
-  );
-  if (page.kind === "page") leave(page.url.href);
-  else if (page.at.origin === origin) leave(page.at.href);
-  else if (page.isBodyLost)
-    console.warn(
-      `A form wasn't sent to '${page.at.href}', because its data can't be carried to a page outside the app.`,
-    );
-  else navigationHooks.leave?.(page.at.href, form);
+  const sent = await send();
+  if (sent == null) return;
+  const { url, response } = sent;
+  if (response != null || url.origin === appOrigin()) leave(url.href);
+  else navigationHooks.leave?.(url.href, form);
 }
 
 function submitNavigation(
   source: SNElement,
   href: string,
   formData: FormData | null,
+  form: Parent | null,
   instead: LinkNavigation["instead"],
 ): void {
   const isUser = userActivation.isActive;
@@ -8902,6 +8905,7 @@ function submitNavigation(
     navigationHooks.navigate?.(href, {
       source,
       formData,
+      form,
       isUser,
       downloadRequest: null,
       instead,
@@ -8976,6 +8980,7 @@ function followLink(anchor: SNElement, isUser: boolean): void {
   navigationHooks.navigate?.(url.href, {
     source: anchor,
     formData: null,
+    form: null,
     isUser,
     downloadRequest: isDownload
       ? (slots(anchor).attributes.get("download") ?? "")

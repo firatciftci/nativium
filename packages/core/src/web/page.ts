@@ -42,7 +42,7 @@ const TEXT_TYPE =
 const DOWNLOADED_TEXT =
   /^text\/(?:xml|xsl|rtf|(?:x-)?csv|(?:x-)?v?calendar|(?:x-)?vcard|comma-separated-values|tab-separated-values|tsv)$/u;
 
-function essenceOf(header: string): string {
+export function essenceOf(header: string): string {
   let essence = "";
   for (const [value] of header.matchAll(HEADER_VALUES)) {
     const found = MIME_TYPE.exec(value)?.[1]?.toLowerCase();
@@ -104,33 +104,33 @@ async function shownMarkup(url: URL, response: Response): Promise<string> {
   return markup ?? "";
 }
 
-export async function loadPage<Stop>(
+export type Fetcher = (url: string, init: RequestInit) => Promise<Response>;
+
+type Answer = {
+  kind: "answer";
+  url: URL;
+  isRedirected: boolean;
+  response: Response;
+};
+type Stopped<Stop> = { kind: "stopped"; at: Stop };
+
+export async function follow<Stop>(
   start: URL,
   form: BodyInit | null,
   stopAt: (next: URL, body: BodyInit | null) => Stop | null,
-): Promise<ServedPage | { kind: "stopped"; at: Stop; isBodyLost: boolean }> {
+  request: Fetcher = internalFetch,
+): Promise<Answer | Stopped<Stop>> {
   let url = start;
   let body = form;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-    const response = await internalFetch(url.href, {
+    const response = await request(url.href, {
       method: body == null ? "GET" : "POST",
       body,
       redirect: "manual",
     });
     const target = redirectTargetOf(response);
-    if (target == null) {
-      const headers = new Headers(
-        receivedHeaders(response) ?? response.headers,
-      );
-      return {
-        kind: "page",
-        url,
-        isRedirected: hop > 0,
-        markup: await shownMarkup(url, response),
-        policies: policiesOf(headers),
-        frameOptions: headers.get("x-frame-options"),
-      };
-    }
+    if (target == null)
+      return { kind: "answer", url, isRedirected: hop > 0, response };
     const next = new URL(target.location, url);
     if (next.hash === "") next.hash = url.hash;
     if (UNSAFE_PROTOCOLS.has(next.protocol))
@@ -139,8 +139,25 @@ export async function loadPage<Stop>(
       });
     if (target.status !== 307 && target.status !== 308) body = null;
     const at = stopAt(next, body);
-    if (at != null) return { kind: "stopped", at, isBodyLost: body != null };
+    if (at != null) return { kind: "stopped", at };
     url = next;
   }
   throw new TypeError(`'${start.href}' redirects too many times.`);
+}
+
+export async function loadPage<Stop>(
+  ...given: Parameters<typeof follow<Stop>>
+): Promise<ServedPage | Stopped<Stop>> {
+  const answer = await follow(...given);
+  if (answer.kind === "stopped") return answer;
+  const { url, isRedirected, response } = answer;
+  const headers = new Headers(receivedHeaders(response) ?? response.headers);
+  return {
+    kind: "page",
+    url,
+    isRedirected,
+    markup: await shownMarkup(url, response),
+    policies: policiesOf(headers),
+    frameOptions: headers.get("x-frame-options"),
+  };
 }

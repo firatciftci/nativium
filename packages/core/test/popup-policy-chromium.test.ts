@@ -810,9 +810,12 @@ it("gives an isolated frame its current policies, sandbox, and address when its 
       frame.src = `${other}/second`;
     });
     const ended = app.natives.frame(frame);
-    const shell = Reflect.get(ended, "shell") as (detail: object) => void;
+    const send = Reflect.get(ended, "send") as (
+      type: string,
+      detail: null,
+    ) => void;
     await loadFrame(frame, () => {
-      Reflect.apply(shell, ended, [{ type: "ready" }]);
+      send("ended", null);
     });
     const started = app.natives.frame(frame);
     expect(started).not.toBe(ended);

@@ -24,6 +24,7 @@ import {
 } from "#renderer";
 import { resolveBlobURL } from "#web/blob-url";
 import { deserialize, serializeMessage, transferList } from "#web/clone";
+import { isAllowedURL } from "#web/csp";
 import {
   dispatch,
   DOMException,
@@ -66,6 +67,8 @@ const COPIED = [
   "credentialless",
   "title",
 ];
+const RESTARTS = 2;
+const LONG_LIFE = 60_000;
 const FORWARDED = ["sandbox", "src", "srcdoc", ...COPIED];
 const LAZY_MARGIN = "4000px";
 const POST_PREFIX = "Failed to execute 'postMessage' on 'Window': ";
@@ -75,7 +78,8 @@ type Source = ["src" | "srcdoc", string];
 type Shell =
   | { type: "ready" | "focus"; key: string }
   | { type: "load"; key: string; turn: number }
-  | { type: "message"; key: string; data: string; origin: string };
+  | { type: "message"; key: string; data: string; origin: string }
+  | { type: "blocked"; key: string; url: string };
 
 const frames = new WeakMap<SNElement, Frame>();
 const elements = watchElements("iframe");
@@ -194,6 +198,8 @@ class Frame {
   private requested: Sandbox | undefined;
   private hasNavigated = false;
   private hasMoved = false;
+  private restarts = 0;
+  private createdAt = 0;
   readonly element: SNElement;
   readonly window: object;
 
@@ -419,6 +425,7 @@ class Frame {
   private aim(remote: URL | null, initiator: Initiator | null = null): void {
     const { element } = this;
     const isInline = remote == null && element.hasAttribute("srcdoc");
+    this.restarts = 0;
     this.initiator = initiator;
     this.address = isInline
       ? new URL("about:srcdoc")
@@ -465,6 +472,7 @@ class Frame {
       this.observe();
       return;
     }
+    if (!isNavigating && this.restarts > RESTARTS) return;
     if (isNavigating || this.view == null) {
       this.warnOfMissingPage();
       const { policies, sandbox } = this.start();
@@ -506,6 +514,7 @@ class Frame {
     this.isReady = false;
     this.turn = 0;
     this.queue = [];
+    this.createdAt = Date.now();
     this.policies = policies;
     const page = [
       document.URL,
@@ -538,7 +547,26 @@ class Frame {
       onmessage: ({ data }) => {
         this.receive(data);
       },
+      onended: () => {
+        this.ended();
+      },
     });
+  }
+
+  private ended(): void {
+    this.destroy();
+    if (Date.now() - this.createdAt >= LONG_LIFE) this.restarts = 0;
+    this.restarts += 1;
+    if (this.restarts > RESTARTS) {
+      console.warn(
+        "An iframe stays blank until the app navigates it, because its web process ended three times in a row, each time within a minute.",
+      );
+      return;
+    }
+    const live = this.liveSandbox;
+    if (live != null)
+      this.sandbox = sandboxWithin(this.sandbox, [...live].join(" "));
+    this.show(true);
   }
 
   private receive(data: string): void {
@@ -546,11 +574,6 @@ class Frame {
     if (shellEvent.key !== this.key) return;
     switch (shellEvent.type) {
       case "ready": {
-        if (this.isReady) {
-          this.destroy();
-          this.show(true);
-          break;
-        }
         this.isReady = true;
         const queued = this.queue;
         this.queue = [];
@@ -569,6 +592,14 @@ class Frame {
       }
       case "focus": {
         hostFocused(slots(this.element).nodeId);
+        break;
+      }
+      case "blocked": {
+        const { list, policies } = parentOf(ownerOf(this.element));
+        const { url } = shellEvent;
+        isAllowedURL(list, "frame-src", url === "" ? "data:" : url, {
+          policies,
+        });
         break;
       }
       case "message": {

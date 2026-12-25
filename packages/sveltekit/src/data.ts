@@ -3,6 +3,8 @@ import {
   takePrefetch,
 } from "@nativium/core/internal/navigation";
 
+export const DATA_TYPES = ["application/json", "text/sveltekit-data"];
+
 export function isData(url: URL): boolean {
   return url.origin === location.origin && url.pathname.endsWith("__data.json");
 }
@@ -27,7 +29,7 @@ function dataURL(page: URL): URL {
 
 export function servePrefetches(): void {
   const network = fetch;
-  setPrefetchTarget({ url: dataURL, fetch: network });
+  setPrefetchTarget({ url: dataURL, fetch: network, types: DATA_TYPES });
   const served: typeof fetch = async (input, init) => {
     const key = dataKey(input, init);
     if (key == null) return network(input, init);

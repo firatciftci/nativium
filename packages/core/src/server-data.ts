@@ -1,16 +1,13 @@
 import type { HostStorage } from "./host.ts";
+import type { Recorded, Routes } from "./routes.ts";
 import { nativeHost } from "./connection.ts";
-
-export type Recorded = {
-  status: number;
-  headers: Array<[string, string]>;
-  body: string;
-};
-export type Routes = { id: string; responses: Record<string, Recorded> };
+import { ROUTES } from "./routes.ts";
+import { redirectTargetOf } from "./web/fetch.ts";
+import { appOrigin, isAppAnswer } from "./web/load.ts";
+import { essenceOf } from "./web/page.ts";
 
 type Entry = Recorded & { version: string; time: number };
 
-export const ROUTES = "__nativium_routes";
 const LIMIT = 50;
 
 function bundledRoutes(): Routes {
@@ -76,10 +73,12 @@ function replay({ status, headers, body }: Recorded): Response {
 
 export function serverData({
   match = () => false,
+  types = [],
   version,
   refresh,
 }: {
   match?: (url: URL) => boolean;
+  types?: Array<string>;
   version?: string;
   refresh: () => Promise<void> | void;
 }): void {
@@ -103,6 +102,16 @@ export function serverData({
     if (url.origin !== location.origin) return null;
     const key = url.pathname + url.search;
     return responses[key] != null || match(url) ? key : null;
+  };
+
+  const isExpected = (key: string, response: Response): boolean => {
+    const type = responses[key]?.headers.find(
+      ([name]) => name.toLowerCase() === "content-type",
+    )?.[1];
+    return isAppAnswer(
+      response,
+      type == null ? types : [...types, essenceOf(type)],
+    );
   };
 
   const forget = (key: string): void => {
@@ -135,17 +144,23 @@ export function serverData({
   ): void => {
     void (async () => {
       const response = await request;
-      const body = await response.text();
-      save(key, response, body);
-      if (response.status === 200 && body === shown.body) return;
-      if (location.href !== launch) return;
+      const target = redirectTargetOf(response);
+      const isMoved =
+        target != null &&
+        URL.parse(target.location, launch)?.origin === appOrigin();
+      if (!isMoved && !isExpected(key, response)) return;
+      const body = isMoved ? null : await response.text();
+      if (body != null) save(key, response, body);
+      if (body === shown.body || location.href !== launch) return;
       fresh.set(
         key,
-        new Response(body, {
-          status: response.status,
-          statusText: response.statusText,
-          headers: response.headers,
-        }),
+        body == null
+          ? response
+          : new Response(body, {
+              status: response.status,
+              statusText: response.statusText,
+              headers: response.headers,
+            }),
       );
       try {
         await refresh();
@@ -180,6 +195,7 @@ export function serverData({
     }
     try {
       const response = await network(input, init);
+      if (!isExpected(key, response)) return response;
       if (!isStorable(response)) {
         save(key, response, "");
         return response;

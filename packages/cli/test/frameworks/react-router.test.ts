@@ -13,6 +13,7 @@ import {
   tap,
   walkRoutes,
 } from "./harness.ts";
+import { testRedirects } from "./redirects.ts";
 import { testOnVm } from "./vm.ts";
 
 const root = fileURLToPath(
@@ -68,3 +69,7 @@ it("runs React Router in a release build, with its first route in the bundle and
 }, 300_000);
 
 testOnVm("frameworks/react-router");
+
+testRedirects("react-router", "React Router", true, (_, root) =>
+  devServer(root, []),
+);

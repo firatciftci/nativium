@@ -1,7 +1,7 @@
 import type { LaunchFile, LaunchRecord } from "#web/launch.native";
-import { internalFetch } from "#web/csp";
 import { launchedFileHandle } from "#web/file-system";
 import Native from "#web/launch.native";
+import { post } from "#web/load";
 import { missingArguments, report } from "./events.ts";
 import { File, FormData } from "./form-data.ts";
 import { idl, slotted } from "./idl.ts";
@@ -156,12 +156,13 @@ async function postShare(
   record: LaunchRecord,
   target: ShareTarget,
 ): Promise<void> {
-  const response = await internalFetch(target.action, {
-    method: "POST",
-    body: (await shareBody(record, target)) as BodyInit,
-  });
-  const arrived = response.url === "" ? target.action : response.url;
-  if (arrived !== location.href) location.replace(arrived);
+  const sent = await post(
+    new URL(target.action, location.href),
+    (await shareBody(record, target)) as BodyInit,
+    null,
+  );
+  if (sent != null && sent.url.href !== location.href)
+    location.replace(sent.url.href);
 }
 
 async function launched(

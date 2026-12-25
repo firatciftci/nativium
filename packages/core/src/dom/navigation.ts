@@ -2071,7 +2071,10 @@ function leaveTo(
           document: 0,
           source: source ?? undefined,
           referrer: initiator?.referrer ?? "",
-          initiator: owner.isTop ? undefined : (initiator ?? undefined),
+          initiator:
+            initiator == null || owner.isTop
+              ? undefined
+              : { ...initiator, form: null },
         },
         type === "replace",
       );
@@ -2774,7 +2777,7 @@ export function installNavigation(): void {
       navigateTo(owner, url, {
         handling: "auto",
         link,
-        initiator: sourceOf(ownerOf(link.source)),
+        initiator: { ...sourceOf(ownerOf(link.source)), form: link.form },
       });
   };
   navigationHooks.leave = (href, source) => {

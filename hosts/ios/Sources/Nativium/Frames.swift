@@ -14,7 +14,6 @@ private final class Relay: NSObject, WKScriptMessageHandler {
 
 final class SnFrameView: WKWebView, WKNavigationDelegate, WKUIDelegate, SnFrameViewSpec {
   let events: SnFrameEvents
-  private var page: (url: URL, html: String)?
   private var isLoadingPage = false
   private var schemes: Set<String> = []
 
@@ -54,17 +53,11 @@ final class SnFrameView: WKWebView, WKNavigationDelegate, WKUIDelegate, SnFrameV
 
   private func load(_ next: Array<String>) {
     guard next.count >= 2, let url = URL(string: next[0]) else { return }
-    page = (url, next[1])
     Task { @MainActor [weak self] in
       await CookieSync.shared.ready()
-      self?.reloadPage()
+      self?.isLoadingPage = true
+      self?.loadHTMLString(next[1], baseURL: url)
     }
-  }
-
-  private func reloadPage() {
-    guard let page else { return }
-    isLoadingPage = true
-    loadHTMLString(page.html, baseURL: page.url)
   }
 
   func run(script: String) {
@@ -131,6 +124,6 @@ final class SnFrameView: WKWebView, WKNavigationDelegate, WKUIDelegate, SnFrameV
   }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-    reloadPage()
+    events.ended()
   }
 }

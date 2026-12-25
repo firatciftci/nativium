@@ -230,6 +230,7 @@ export function installPolicies(): void {
   };
   policyHooks.allowsURL = (element, directive, url) =>
     isAllowedURL(elementPolicies(element), directive, url);
+  policyHooks.parentOf = (element) => parentOf(ownerOf(element));
   policyHooks.allowsStyle = (element, text) =>
     isAllowedInline(elementPolicies(element), "style-src-attr", text, {
       element,

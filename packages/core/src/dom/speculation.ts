@@ -4,6 +4,7 @@ import { nativeHost } from "#connection";
 import { document, onFlush } from "#renderer";
 import { invokeOn } from "#web/events";
 import { setUserAgentHeader } from "#web/fetch";
+import { isAppAnswer } from "#web/load";
 import { part } from "#web/parts";
 import Storage from "#web/storage.native";
 
@@ -25,7 +26,11 @@ type Stored = {
   body: string;
 };
 type Started = { eagerness: Eagerness; abort: AbortController };
-type Target = { url: (page: URL) => URL; fetch: typeof fetch };
+type Target = {
+  url: (page: URL) => URL;
+  fetch: typeof fetch;
+  types: Array<string>;
+};
 
 const NAMESPACE = "nativium:speculation";
 const LIFETIME = 600_000;
@@ -321,8 +326,9 @@ function prefetch(
       tag == null ? "null" : JSON.stringify(tag),
     );
     const response = await target.fetch(request);
+    if (!isAppAnswer(response, target.types)) return;
     const body = await response.text();
-    if (!response.ok || abort.signal.aborted || !Storage.supported) return;
+    if (abort.signal.aborted || !Storage.supported) return;
     const stored: Stored = {
       time: Date.now(),
       status: response.status,

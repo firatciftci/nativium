@@ -16,6 +16,7 @@ import {
   walkRoutes,
   webServer,
 } from "./harness.ts";
+import { testRedirects } from "./redirects.ts";
 import { testOnVm } from "./vm.ts";
 
 const root = fileURLToPath(
@@ -84,3 +85,9 @@ it("runs Next.js through vinext in a release build, with its first route in the 
 }, 300_000);
 
 testOnVm("frameworks/next");
+
+testRedirects("next", "Next.js", false, (app) =>
+  webServer(app, ["start", "--port", "0"], {
+    script: path.join(app, "node_modules/vinext/dist/cli.js"),
+  }),
+);

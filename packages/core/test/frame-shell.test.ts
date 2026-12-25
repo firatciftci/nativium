@@ -179,7 +179,10 @@ it("holds a frame to a policy the app adds later, also when the frame's own page
     "https://other.test/next": "<p>next</p>",
     "https://third.test/": "<p>third</p>",
   };
-  const go = async (policy: string | null, url: string): Promise<string> => {
+  const go = async (
+    policy: string | null,
+    url: string,
+  ): Promise<Array<string | undefined>> => {
     const page = await open([["src", "https://other.test/"]], pages);
     await loaded(page);
     if (policy != null)
@@ -196,13 +199,24 @@ it("holds a frame to a policy the app adds later, also when the frame's own page
     const text = await page
       .frames()[1]
       ?.evaluate(() => document.querySelector("p")?.textContent ?? "");
+    const sent: Array<string> = await page.evaluate(
+      () => Reflect.get(globalThis, "sent") as Array<string>,
+    );
     await page.close();
-    return text ?? "";
+    const blocked = sent
+      .map((message) => JSON.parse(message) as Sent & { url?: string })
+      .filter(({ type }) => type === "blocked")
+      .map((message) => message.url);
+    return [text ?? "", ...blocked];
   };
   const policy = "frame-src https://other.test";
-  expect(await go(null, "https://third.test/")).toBe("third");
-  expect(await go(policy, "https://other.test/next")).toBe("next");
-  expect(await go(policy, "https://third.test/")).toBe("");
+  expect(await go(null, "https://third.test/")).toEqual(["third"]);
+  expect(await go(policy, "https://other.test/next")).toEqual(["next"]);
+  expect(await go(policy, "https://third.test/")).toEqual([
+    "",
+    "https://third.test",
+  ]);
+  expect(await go(policy, "data:text/html,x")).toEqual(["", ""]);
 });
 
 it("builds a shell script that Android 9's stock WebView (Chromium 66) can parse", () => {

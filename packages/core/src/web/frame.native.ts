@@ -15,6 +15,7 @@ export interface Frame {
     message: Event<FrameMessage>;
     open: Event<FrameLink>;
     navigate: Event<FrameLink>;
+    ended: Event<void>;
   };
   methods: {
     run(script: string): void;

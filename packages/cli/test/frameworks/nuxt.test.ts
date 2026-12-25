@@ -16,6 +16,7 @@ import {
   walkRoutes,
   webServer,
 } from "./harness.ts";
+import { testRedirects } from "./redirects.ts";
 import { testOnVm } from "./vm.ts";
 
 const root = fileURLToPath(
@@ -78,3 +79,10 @@ testNetwork("nuxt", "Nuxt");
 testRestart("nuxt", "Nuxt", "app/.env");
 
 testOnVm("frameworks/nuxt");
+
+testRedirects("nuxt", "Nuxt", true, (app) =>
+  webServer(app, [], {
+    script: path.join(app, ".output/server/index.mjs"),
+    variables: { PORT: "0", HOST: "127.0.0.1" },
+  }),
+);

@@ -100,15 +100,18 @@ While the app is still on the page it launched on, the first request for a recor
 
 `match` selects which other same-origin `GET` requests to keep. The app stores their responses unless the server sends `no-store`. If the network fails, the app uses a stored response. At launch, it shows a stored response if it's still within its `stale-while-revalidate` window.
 
+The app doesn't store or show at launch a response with an error status, a response that was redirected to another origin, or a response of the wrong type. The right types are those in `types` and, for a recorded URL, the type of the recorded response. The code that sent the request still gets the response.
+
 `version` identifies the build that the stored responses belong to. By default, the name changes with every build.
 
-SvelteKit's integration passes a test for `__data.json` requests as `match` and `invalidateAll` as `refresh`.
+SvelteKit's integration passes a test for `__data.json` requests as `match`, their two media types as `types`, and `invalidateAll` as `refresh`.
 
 <!-- generated: integration-serverData -->
 
 ```ts
 export function serverData(options: {
   match?: (url: URL) => boolean;
+  types?: Array<string>;
   version?: string;
   refresh: () => Promise<void> | void;
 }): void;

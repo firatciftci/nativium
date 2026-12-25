@@ -421,16 +421,16 @@ export const SUITES: Record<string, Suite> = {
     script: "scripts/windows-device.ts",
     minutes: 20,
     guards:
-      "two windows of one app keep their own state and both connect by name",
+      "two windows of one app keep their own state and both connect by name, and an isolated frame and a sign-in survive the end of their web process",
     platforms: ["ios", "android"],
     reads: {
       areas: [...ENGINE, ...appAreas("apps/counter")],
-      files: ["scripts/windows-device.ts"],
+      files: ["scripts/windows-device.ts", "scripts/web-process.ts"],
     },
     env: [],
     covers: [
-      "hosts/ios/Sources/Nativium/{App,Restoration}.swift",
-      "hosts/android/src/main/kotlin/dev/nativium/{Restoration,DeviceName,NativiumActivity}.kt",
+      "hosts/ios/Sources/Nativium/{App,Frames,Restoration}.swift",
+      "hosts/android/src/main/kotlin/dev/nativium/{Restoration,DeviceName,NativiumActivity,Frames,IdentityHost,SurvivingWebViewClient}.kt",
     ],
     control: "an extra tap in the second window",
   },

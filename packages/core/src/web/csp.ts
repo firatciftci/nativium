@@ -728,6 +728,7 @@ export type URLCheck = {
   disposition?: Disposition;
   isRedirected?: boolean;
   policies?: Array<Policy>;
+  requested?: string;
 };
 
 const URL_KINDS: Record<string, Kind> = {
@@ -790,7 +791,8 @@ export function isAllowedURL(
       return isURLAllowed(directive, url, self, check.isRedirected);
     },
     (policy, directive) => {
-      const blocked = strippedURL(url, list, kind === "frame");
+      const requested = parseURL(check.requested ?? "") ?? url;
+      const blocked = strippedURL(requested, list, kind === "frame");
       const violation: Violation = {
         list,
         policy,
@@ -808,7 +810,7 @@ export function isAllowedURL(
         consoleMessage(
           kind,
           violation,
-          isHidden ? (parseURL(blocked)?.href ?? "") : url.href,
+          isHidden ? (parseURL(blocked)?.href ?? "") : requested.href,
         ),
       );
     },

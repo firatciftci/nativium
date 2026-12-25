@@ -3,9 +3,10 @@ import { serverData } from "@nativium/core/integration";
 import {
   dropPrefetches,
   handleFormPosts,
+  isAppAnswer,
 } from "@nativium/core/internal/navigation";
 import type { Attributes, Template } from "./template.ts";
-import { isData, servePrefetches } from "./data.ts";
+import { DATA_TYPES, isData, servePrefetches } from "./data.ts";
 
 type Payload = {
   base: string;
@@ -59,7 +60,7 @@ async function publicEnv({ base, appDir }: Payload): Promise<Env> {
   const env: Env = {};
   try {
     const response = await fetch(`${base}/${appDir}/env.js`);
-    if (!response.ok) return env;
+    if (!isAppAnswer(response)) return env;
     const source = await response.text();
     for (const [, name, quoted = '""', value = '""'] of source.matchAll(ENTRY))
       env[name ?? (JSON.parse(quoted) as string)] = JSON.parse(value) as string;
@@ -77,10 +78,10 @@ function isActionResult(value: unknown): value is ActionResult {
 }
 
 async function post(
-  { action, enctype, body: data }: FormPost,
+  { enctype, send }: FormPost,
   forms: Forms,
   state: State,
-): Promise<ActionResult | string> {
+): Promise<ActionResult | string | null> {
   const headers = new Headers({
     accept: "application/json",
     "x-sveltekit-action": "true",
@@ -90,12 +91,17 @@ async function post(
       "content-type",
       enctype === "text/plain" ? enctype : "application/x-www-form-urlencoded",
     );
-  const response = await fetch(action, {
-    method: "POST",
-    headers,
-    body: data,
-    cache: "no-store",
-  });
+  const sent = await send(async (url, init) =>
+    fetch(url, {
+      ...init,
+      ...(init.method === "POST" && { headers }),
+      cache: "no-store",
+    }),
+  );
+  if (sent == null) return null;
+  const { url, response, isRedirected } = sent;
+  if (response == null)
+    return { type: "redirect", status: 303, location: url.href };
   state.notify_version(response.headers.get("x-sveltekit-version"));
   const text = await response.text();
   let parsed: unknown;
@@ -107,9 +113,9 @@ async function post(
       parsed.status = response.status;
     return parsed;
   }
-  if (response.redirected)
-    return { type: "redirect", status: 303, location: response.url };
-  if (response.ok) return response.url;
+  if (isRedirected)
+    return { type: "redirect", status: 303, location: url.href };
+  if (response.ok) return url.href;
   const isMessage =
     parsed != null &&
     typeof parsed === "object" &&
@@ -128,7 +134,7 @@ async function submit(form: FormPost, kit: Kit): Promise<void> {
     kit.state(),
     kit.forms(),
   ]);
-  let result: ActionResult | string;
+  let result: ActionResult | string | null;
   try {
     result = await post(form, forms, state);
   } catch (error) {
@@ -141,6 +147,7 @@ async function submit(form: FormPost, kit: Kit): Promise<void> {
       }),
     };
   }
+  if (result == null) return;
   if (typeof result === "string") {
     location.assign(result);
     return;
@@ -162,6 +169,7 @@ export async function startKit(kit: Kit, payload: Payload): Promise<void> {
   const ready = Promise.withResolvers<void>();
   serverData({
     match: isData,
+    types: DATA_TYPES,
     version: payload.version,
     refresh: async () => {
       await ready.promise;

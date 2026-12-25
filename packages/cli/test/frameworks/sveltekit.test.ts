@@ -14,6 +14,7 @@ import {
   walkRoutes,
   webServer,
 } from "./harness.ts";
+import { testRedirects } from "./redirects.ts";
 import { testOnVm } from "./vm.ts";
 
 const root = fileURLToPath(
@@ -66,3 +67,7 @@ it("runs SvelteKit in a release build, with its first route in the bundle and se
 }, 300_000);
 
 testOnVm("frameworks/sveltekit");
+
+testRedirects("sveltekit", "SvelteKit", true, (app) =>
+  webServer(app, ["preview", "--port", "0"]),
+);

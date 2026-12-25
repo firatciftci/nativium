@@ -14,6 +14,7 @@ import {
   walkRoutes,
   webServer,
 } from "./harness.ts";
+import { testRedirects } from "./redirects.ts";
 import { testOnVm } from "./vm.ts";
 
 const root = fileURLToPath(
@@ -69,3 +70,7 @@ it("runs TanStack Start in a release build, with its first route in the bundle a
 }, 300_000);
 
 testOnVm("frameworks/tanstack-start");
+
+testRedirects("tanstack-start", "TanStack Start", true, (app) =>
+  webServer(app, ["preview", "--port", "0"]),
+);

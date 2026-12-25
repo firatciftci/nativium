@@ -1,7 +1,7 @@
 import type { Sandbox } from "#dom/sandbox";
 import { isOpaque, sandboxWithin } from "#dom/sandbox";
 import type { Policy, PolicyList } from "./csp.ts";
-import type { ServedPage } from "./page.ts";
+import type { Fetcher, ServedPage } from "./page.ts";
 import {
   framingRefusal,
   isAllowedURL,
@@ -9,7 +9,7 @@ import {
   startingPolicies,
 } from "./csp.ts";
 import { logError } from "./messaging.ts";
-import { isLocalURL, loadPage } from "./page.ts";
+import { essenceOf, follow, isLocalURL, loadPage } from "./page.ts";
 
 export type Source = {
   url: string;
@@ -18,12 +18,13 @@ export type Source = {
   policies: Array<Policy> | null;
   self: string;
   sandbox: Sandbox;
+  form?: Parent | null;
 };
 
 export type Parent = { list: PolicyList; policies: Array<Policy> };
 
 export type LoadRequest = {
-  kind: "frame" | "popup";
+  kind: "frame" | "popup" | "page";
   url: URL;
   initiator: Source | null;
   parent: Parent | null;
@@ -66,6 +67,8 @@ const FRAMED_PROTOCOLS = new Set([
 const INHERITING_PROTOCOLS = new Set(["blob:", "data:"]);
 const NETWORK_PROTOCOLS = new Set(["http:", "https:"]);
 const UNFETCHED_PROTOCOLS = new Set(["about:", "javascript:"]);
+
+const APP_ANSWERS = new Set<ResponseType>(["basic", "default"]);
 
 export const engine: { address: () => string } = {
   address: () => "about:blank",
@@ -149,7 +152,7 @@ function placed(
     };
   if (request.kind === "frame") return isolated({ ...request, url, sandbox });
   console.warn(
-    `'${url.href}' isn't shown, because its Content-Security-Policy sandboxes it without 'allow-same-origin', and Nativium can't isolate a page in a new window yet.`,
+    `'${url.href}' isn't shown, because its Content-Security-Policy sandboxes it without 'allow-same-origin', and Nativium can't isolate a page outside a frame yet.`,
   );
   return { kind: "refused", url, isShown: true };
 }
@@ -175,6 +178,39 @@ function isFramable(
   );
 }
 
+function lostBody(url: URL): Verdict {
+  console.warn(
+    `A form wasn't sent to '${url.href}', because its data can't be carried to a page outside the app.`,
+  );
+  return { kind: "refused", url, isShown: false };
+}
+
+export function canSendForm(
+  form: Parent | null,
+  action: URL,
+  url = action,
+): boolean {
+  return (
+    form == null ||
+    isAllowedURL(form.list, "form-action", url.href, {
+      isRedirected: url !== action,
+      policies: form.policies,
+      requested: action.href,
+    })
+  );
+}
+
+function unshown(request: LoadRequest, url: URL): Verdict {
+  if (request.kind === "frame") return isolated({ ...request, url });
+  return NETWORK_PROTOCOLS.has(url.protocol)
+    ? { kind: "outside", url, sandbox: request.sandbox }
+    : refused(
+        url,
+        false,
+        `Not allowed to open a ${url.protocol} URL in a new window.`,
+      );
+}
+
 export function admit(
   request: LoadRequest,
   url = request.url,
@@ -193,15 +229,12 @@ export function admit(
       true,
       "Refused to load a page, because it isn't known who asked for it.",
     );
+  if (isRedirected && !canSendForm(initiator.form ?? null, request.url, url))
+    return { kind: "refused", url, isShown: false };
   if (!isFramable(request, url, isRedirected))
     return { kind: "refused", url, isShown: true };
   const place = placeOf(url, sandbox);
-  if (place !== "engine" && body != null) {
-    console.warn(
-      `A form wasn't sent to '${url.href}', because its data can't be carried to a page outside the app.`,
-    );
-    return { kind: "refused", url, isShown: false };
-  }
+  if (place !== "engine" && body != null) return lostBody(url);
   if (place === "outside") return { kind: place, url, sandbox };
   const inherited = inheritedFrom({ ...request, url });
   if (inherited != null && inherited.policies == null)
@@ -210,16 +243,7 @@ export function admit(
       true,
       `Refused to load a page from a ${url.protocol} URL, because the policies of the page that asked for it aren't known.`,
     );
-  if (place === "isolated" && kind === "frame")
-    return isolated({ ...request, url });
-  if (place === "isolated")
-    return NETWORK_PROTOCOLS.has(url.protocol)
-      ? { kind: "outside", url, sandbox }
-      : refused(
-          url,
-          false,
-          `Not allowed to open a ${url.protocol} URL in a new window.`,
-        );
+  if (place === "isolated") return unshown(request, url);
   return isLocalURL(url.href)
     ? placed(request, { url, markup, policies: [] })
     : null;
@@ -240,12 +264,16 @@ function judged(request: LoadRequest, page: ServedPage): Verdict {
 export async function load(
   request: LoadRequest,
   admitted = admit(request),
+  fetcher?: Fetcher,
 ): Promise<Verdict> {
   if (admitted != null) return admitted;
   const { url } = request;
   try {
-    const page = await loadPage(url, request.body, (next, body) =>
-      admit({ ...request, body }, next, true),
+    const page = await loadPage(
+      url,
+      request.body,
+      (next, body) => admit({ ...request, body }, next, true),
+      fetcher,
     );
     return page.kind === "stopped" ? page.at : judged(request, page);
   } catch (error) {
@@ -256,4 +284,71 @@ export async function load(
       `'${url.href}' didn't load: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
+}
+
+export async function loadAppPage(
+  url: URL,
+  fetcher: Fetcher,
+): Promise<Verdict> {
+  const address = engine.address();
+  return load(
+    {
+      kind: "page",
+      url,
+      initiator: {
+        url: address,
+        origin: appOrigin(),
+        referrer: "",
+        policies: [],
+        self: address,
+        sandbox: null,
+      },
+      parent: null,
+      sandbox: null,
+      markup: "",
+      body: null,
+    },
+    undefined,
+    fetcher,
+  );
+}
+
+export async function post(
+  action: URL,
+  body: BodyInit,
+  form: Parent | null,
+  fetcher?: Fetcher,
+): Promise<{
+  url: URL;
+  response: Response | null;
+  isRedirected: boolean;
+} | null> {
+  const answer = await follow<"refused" | { url: URL }>(
+    action,
+    body,
+    (url, kept) => {
+      if (!canSendForm(form, action, url)) return "refused";
+      if (url.origin === action.origin) return null;
+      if (kept == null || isSameOrigin(url.origin, appOrigin())) return { url };
+      lostBody(url);
+      return "refused";
+    },
+    fetcher,
+  );
+  if (answer.kind === "answer") return answer;
+  return answer.at === "refused"
+    ? null
+    : { ...answer.at, response: null, isRedirected: true };
+}
+
+export function isAppAnswer(
+  { ok, type, headers }: Response,
+  types: Array<string> = [],
+): boolean {
+  return (
+    ok &&
+    APP_ANSWERS.has(type) &&
+    (types.length === 0 ||
+      types.includes(essenceOf(headers.get("content-type") ?? "")))
+  );
 }

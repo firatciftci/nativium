@@ -62,7 +62,7 @@ internal class SnFrameView(context: Context, private val events: SnFrameEvents) 
     }
   }
 
-  private inner class Navigation : SurvivingWebViewClient() {
+  private inner class Navigation : SurvivingWebViewClient({ main.post { events.ended() } }) {
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
       val url = request.url
       if (request.isForMainFrame) {

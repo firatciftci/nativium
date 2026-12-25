@@ -2,6 +2,7 @@ import type { AddressInfo } from "node:net";
 import { createServer } from "node:http";
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it, vi } from "vitest";
+import type { HeadlessFrame } from "@nativium/core/headless";
 import { shell } from "#dom/frame-shell";
 import { launch } from "@nativium/core/headless";
 import Counter from "./fixtures/Counter.ts";
@@ -163,14 +164,21 @@ async function inShell(
   }
 }
 
+function endProcess(page: HeadlessFrame): void {
+  const send = Reflect.get(page, "send") as (
+    type: string,
+    detail: null,
+  ) => void;
+  send("ended", null);
+}
+
 async function restart(
   app: ReturnType<typeof launch>,
   frame: HTMLIFrameElement,
 ): Promise<void> {
   const ended = app.natives.frame(frame);
-  const relay = Reflect.get(ended, "shell") as (detail: object) => void;
   await loadFrame(frame, () => {
-    Reflect.apply(relay, ended, [{ type: "ready" }]);
+    endProcess(ended);
   });
   expect(app.natives.frame(frame)).not.toBe(ended);
 }
@@ -292,6 +300,104 @@ it("starts a page with the sandbox its load started with, and gives the frame a 
   } finally {
     await app.destroy();
   }
+});
+
+it("narrows the sandbox of a page that starts again to what the app allows by then", async () => {
+  const app = launch(Counter, { url: `${origin}/app` });
+  try {
+    const frame = document.createElement("iframe");
+    frame.setAttribute("sandbox", "allow-scripts allow-forms");
+    frame.srcdoc = PAGE;
+    await loadFrame(frame, () => {
+      document.body.append(frame);
+    });
+    frame.setAttribute("sandbox", "allow-scripts allow-same-origin");
+    await restart(app, frame);
+    const { sandbox, origin: shown } = app.natives.frame(frame);
+    expect([sandbox, shown]).toEqual(["allow-scripts", "null"]);
+  } finally {
+    await app.destroy();
+  }
+});
+
+it("starts a page whose process ends every time twice, and again after a minute or once the app navigates the frame", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const warnings = vi.spyOn(console, "warn").mockReturnValue();
+  const app = launch(Counter, { url: `${origin}/app` });
+  try {
+    const frame = document.createElement("iframe");
+    frame.setAttribute("sandbox", "allow-scripts");
+    frame.srcdoc = PAGE;
+    document.body.append(frame);
+    const settle = async (): Promise<void> => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 50);
+      });
+    };
+    const shown = (): HeadlessFrame | null => {
+      try {
+        return app.natives.frame(frame);
+      } catch {
+        return null;
+      }
+    };
+    const endRepeatedly = async (): Promise<number> => {
+      const seen = new Set<HeadlessFrame>();
+      for (let count = 0; count < 10; count += 1) {
+        await settle();
+        const page = shown();
+        if (page == null) break;
+        seen.add(page);
+        vi.setSystemTime(Date.now() + 1000);
+        endProcess(page);
+      }
+      return seen.size;
+    };
+    expect(await endRepeatedly()).toBe(3);
+    expect(warnings).toHaveBeenCalledTimes(1);
+    frame.setAttribute("title", "still blank");
+    await settle();
+    expect(shown()).toBeNull();
+
+    frame.srcdoc = `${PAGE} `;
+    expect(await endRepeatedly()).toBe(3);
+
+    frame.srcdoc = PAGE;
+    await settle();
+    for (let count = 0; count < 5; count += 1) {
+      vi.setSystemTime(Date.now() + 60_000);
+      await restart(app, frame);
+    }
+  } finally {
+    vi.useRealTimers();
+    warnings.mockRestore();
+    await app.destroy();
+  }
+});
+
+it("keeps a page without 'allow-same-origin' from the app's built-ins, as Chromium does", async () => {
+  const page = `<!doctype html><script>
+    for (const reach of [() => top.Reflect.get, () => parent.Object, () => { top.Reflect.get = null; }])
+      try { reach(); parent.postMessage("reached", "*"); }
+      catch (error) { parent.postMessage(error.name, "*"); }
+  </script>`;
+  const given: Case = {
+    way: "created",
+    target: `data:text/html,${encodeURIComponent(page)}`,
+    sender: null,
+    sandbox:
+      "allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-top-navigation",
+    tightened: null,
+    page,
+    origins: [origin, other],
+  };
+  const { get } = Reflect;
+  const refused = ["SecurityError", "SecurityError", "SecurityError"];
+  for (const target of [given.target, "blob:"]) {
+    expect(await inChromium(null, { ...given, target })).toEqual(refused);
+    expect(await inNativium(null, { ...given, target })).toEqual(refused);
+  }
+  expect(Reflect.get).toBe(get);
 });
 
 it("keeps the sandbox that a page's own policy set for a data: page it goes to", async () => {

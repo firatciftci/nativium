@@ -480,3 +480,68 @@ it("closes a refused frame's window to the page that held it, as Chromium does",
     await app.destroy();
   }
 });
+
+async function hearBlocked(
+  target: string,
+  relay: ((frame: HTMLIFrameElement) => void) | null,
+): Promise<Array<unknown>> {
+  const heard: Array<unknown> = [];
+  document.addEventListener("securitypolicyviolation", (event) => {
+    heard.push(
+      event.blockedURI,
+      event.effectiveDirective,
+      event.violatedDirective,
+      event.originalPolicy,
+      event.disposition,
+      event.target === document,
+    );
+  });
+  const frame = document.createElement("iframe");
+  frame.setAttribute("sandbox", "allow-scripts");
+  frame.srcdoc = `<script>onload = () => { location.href = ${JSON.stringify(target)}; }</script>`;
+  await loadFrame(frame, () => {
+    document.body.append(frame);
+  });
+  relay?.(frame);
+  await until(() => heard.length > 0);
+  frame.remove();
+  return heard;
+}
+
+it("tells the page when an isolated frame's own navigation is blocked, as Chromium does", async () => {
+  const policy = "frame-src 'self'";
+  const url = `${origin}/app?policy=${encodeURIComponent(policy)}`;
+  for (const [target, blocked] of [
+    [`${other}/plain?secret`, other],
+    ["data:text/html,next", ""],
+  ] as const) {
+    const page = await browser.newPage();
+    await page.goto(url);
+    await page.evaluate(installLoadFrame);
+    const expected = await page.evaluate(
+      `(${hearBlocked.toString()})(${JSON.stringify(target)}, null)`,
+    );
+    await page.close();
+    expect(expected).toEqual([
+      blocked,
+      "frame-src",
+      "frame-src",
+      policy,
+      "enforce",
+      true,
+    ]);
+    const app = launch(Counter, { url, contentSecurityPolicy: policy });
+    const errors = vi.spyOn(console, "error").mockReturnValue();
+    try {
+      const found = await hearBlocked(target, (frame) => {
+        const native = app.natives.frame(frame);
+        const relay = Reflect.get(native, "shell") as (detail: object) => void;
+        Reflect.apply(relay, native, [{ type: "blocked", url: blocked }]);
+      });
+      expect(found).toEqual(expected);
+    } finally {
+      errors.mockRestore();
+      await app.destroy();
+    }
+  }
+});

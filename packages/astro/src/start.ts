@@ -1,4 +1,5 @@
 import { serverData } from "@nativium/core/integration";
+import { loadAppPage } from "@nativium/core/internal/navigation";
 import { load, register } from "./islands.ts";
 
 function attributes(from: Element, to: Element): void {
@@ -27,11 +28,12 @@ function run(script: HTMLScriptElement, inline: ReadonlySet<string>): void {
 }
 
 async function show(inline: ReadonlySet<string>): Promise<void> {
-  const response = await fetch(location.href);
-  const next = new DOMParser().parseFromString(
-    await response.text(),
-    "text/html",
-  );
+  const page = await loadAppPage(new URL(location.href), fetch);
+  if (page.kind === "outside") location.assign(page.url);
+  if (page.kind !== "engine") return;
+  if (page.url.href !== location.href)
+    history.replaceState(history.state, "", page.url);
+  const next = new DOMParser().parseFromString(page.markup, "text/html");
   attributes(next.documentElement, document.documentElement);
   adopt(next.head, document.head);
   adopt(next.body, document.body);

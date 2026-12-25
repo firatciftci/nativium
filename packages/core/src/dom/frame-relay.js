@@ -126,6 +126,10 @@
   for (const [name, value] of config.attributes) assign(name, value);
   frame.addEventListener("load", () => send({ type: "load", turn }));
   frame.addEventListener("focus", () => send({ type: "focus" }));
+  document.addEventListener("securitypolicyviolation", (event) => {
+    if (event.effectiveDirective === "frame-src")
+      send({ type: "blocked", url: event.blockedURI });
+  });
   window.addEventListener("message", (event) => {
     if (event.source == null || event.source !== frame.contentWindow) return;
     let data;

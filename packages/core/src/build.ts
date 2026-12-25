@@ -22,6 +22,7 @@ export { forwardSlashes, modulePath, SOURCE_ROOT } from "./modules.ts";
 export * from "./native/codegen.ts";
 export { transformSpec } from "./native/generate-js.ts";
 export * from "./native/output.ts";
+export { ROUTES, type Routes } from "./routes.ts";
 export {
   buildScript,
   cached,
@@ -30,7 +31,6 @@ export {
   TARGET,
   workerRuntime,
 } from "./script-build.ts";
-export { ROUTES, type Routes } from "./server-data.ts";
 export { type CallerTable, PARSER_PATH } from "./web/classic-script.ts";
 export { compiledSide } from "./web/compiled-side.ts";
 export {

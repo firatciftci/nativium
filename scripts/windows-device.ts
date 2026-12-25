@@ -6,6 +6,7 @@ import { withToken } from "#core/dev/token";
 import { adb as runAdb } from "./adb.ts";
 import { isEventually, startDev, suiteExit, target } from "./device.ts";
 import { simctl } from "./simctl.ts";
+import { checkWebProcesses } from "./web-process.ts";
 
 const root = path.resolve(import.meta.dirname, "..");
 const app = path.join(root, "apps/counter");
@@ -76,6 +77,10 @@ try {
   await isEventually(
     async () => (await evaluate(device, COUNT)) === "0",
     600_000,
+  );
+  await checkWebProcesses(
+    async (command, args) => dev.drive(command, args, device),
+    check,
   );
   await launchWindows(id, withToken(dev.url), dev.port);
   check(
