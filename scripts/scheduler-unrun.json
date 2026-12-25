@@ -148,16 +148,16 @@
         "fixture": "196ed2259ad79c3e"
       },
       "scheduler-canary-device.test.ts": {
-        "test": "66dbf618391e9cdc",
-        "fixture": "dcf9b28f887929b3"
+        "test": "69b31c4d0b5d3c30",
+        "fixture": "7c54c33dcc15fbb4"
       },
       "scheduler-canary-ledger.test.ts": {
-        "test": "9808e065fb54d1fd",
-        "fixture": "dcf9b28f887929b3"
+        "test": "6323c406ca4f37fd",
+        "fixture": "7c54c33dcc15fbb4"
       },
       "scheduler-canary.test.ts": {
-        "test": "9faced57d49aebd3",
-        "fixture": "dcf9b28f887929b3"
+        "test": "5b76d0319da00f77",
+        "fixture": "7c54c33dcc15fbb4"
       },
       "scheduler-cap-kill.test.ts": {
         "test": "93b873219dc1d9fd",

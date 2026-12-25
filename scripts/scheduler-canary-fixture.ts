@@ -74,9 +74,38 @@ function endedCanary(
   }
 }
 
+type Fault = "worker" | "migration" | "device" | "held" | "held-once" | "busy";
+
+function optionsOf(
+  fault: Fault,
+  env: Record<string, string>,
+): {
+  slots?: number;
+  devices?: string;
+  unit?: string;
+  env?: Record<string, string>;
+} {
+  if (fault === "busy") return { slots: 1 };
+  if (fault === "worker" || fault === "migration") return {};
+  return {
+    devices: "sn-android=android:1",
+    env,
+    ...(fault !== "device" && { unit: "emu@" }),
+  };
+}
+
+async function holdSlot(scheduler: Scheduler): Promise<void> {
+  scheduler.run(["--label", "a long compile", "--", "sleep", "45"]);
+  await reached(
+    () => /^job \d+ running .*a long compile /m.test(scheduler.status()),
+    60_000,
+    () => scheduler.status(),
+  );
+}
+
 export async function deployed(
   plant: string,
-  fault: "worker" | "migration" | "device" | "held" | "held-once",
+  fault: Fault,
 ): Promise<{
   exit: number | null;
   said: string;
@@ -87,7 +116,6 @@ export async function deployed(
 }> {
   const scheduler = await cluster(plant);
   const devices = fakeDevices(scheduler.root);
-  const isHeld = fault === "held" || fault === "held-once";
   if (fault === "held") {
     const units = path.join(devices.state, "units");
     mkdirSync(units);
@@ -97,18 +125,10 @@ export async function deployed(
     for (const check of ["mute-1", "mute-2"])
       writeFileSync(path.join(devices.state, check), "");
   const w1 = {
-    child: await scheduler.worker(
-      "w1",
-      fault === "device" || isHeld
-        ? {
-            devices: "sn-android=android:1",
-            env: devices.env,
-            ...(isHeld && { unit: "emu@" }),
-          }
-        : {},
-    ),
+    child: await scheduler.worker("w1", optionsOf(fault, devices.env)),
   };
-  if (fault === "migration") {
+  if (fault === "busy") await holdSlot(scheduler);
+  else if (fault === "migration") {
     const seed = scheduler.run(["--", "echo", "seeded"]);
     ranTo({ exit: await seed.done, output: seed.output() }, "seeded");
   }

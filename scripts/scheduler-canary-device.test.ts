@@ -121,6 +121,46 @@ describe("the scheduler", () => {
     expect(planted).toBeNull();
   });
 
+  it("excuses a canary only when running jobs that aren't canaries hold every slot of its worker", async ({
+    expect,
+  }) => {
+    const { fullOf } = await import("./scheduler/install.ts");
+    const worker = { name: "w1", slots: 2 };
+    const agents = [holder(7, false), holder(8, false)];
+    expect(fullOf(agents, worker)).toBe(
+      "all 2 slots of w1 are held by job 7 (device 7), job 8 (device 8), so no canary ran there",
+    );
+    expect(fullOf([], { name: "w1", slots: 1 })).toBeNull();
+    expect(fullOf(agents, { name: "w1", slots: 3 })).toBeNull();
+    expect(fullOf(agents, { name: "w2", slots: 2 })).toBeNull();
+    expect(fullOf([holder(7, false), holder(8, true)], worker)).toBeNull();
+    expect(
+      fullOf(
+        [holder(7, false), { ...holder(8, false), state: "stopping" }],
+        worker,
+      ),
+    ).toBeNull();
+  });
+
+  it("keeps a deploy whose one-slot worker an agent's job holds past the canary's wait, naming the job, and the control that doesn't excuse it rolls back", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      deployed("", "busy"),
+      deployed("busy-slot-not-excused", "busy"),
+    ]);
+    expect(kept.exit, kept.said).toBe(0);
+    expect(kept.said).toMatch(
+      /deploy canary: w1-host background \(job \d+\) didn't start within 300 s, waiting on .*; all 1 slots of w1 are held by job \d+ \(a long compile\), so no canary ran there, so it doesn't count against the deploy/,
+    );
+    expect(kept.hosts).toBe("coordinator=new w1=new");
+    expect(planted.exit).not.toBe(0);
+    expect(planted.said).toMatch(
+      /the canary failed: w1-host background \(job \d+\) didn't start within 300 s, waiting on w1-host: all 1 slots are taken by job \d+/,
+    );
+    expect(planted.hosts).toBe("coordinator=old w1=old");
+  }, 180_000);
+
   it("excuses a device canary only for a device its host had down or didn't offer before the switch", async ({
     expect,
   }) => {

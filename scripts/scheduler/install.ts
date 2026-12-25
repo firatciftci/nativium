@@ -451,7 +451,7 @@ const CANARY_LIMIT = 60;
 
 async function canaryState(
   id: number,
-  worker: string,
+  worker: Worked,
   device: string | undefined,
 ): Promise<{
   state: string;
@@ -465,7 +465,7 @@ async function canaryState(
     state: job?.state ?? "gone",
     why: job?.why ?? null,
     started: job?.started ?? null,
-    leased: leasedBy(jobs, worker, device),
+    leased: leasedBy(jobs, worker.name, device) ?? fullOf(jobs, worker),
   };
 }
 
@@ -487,6 +487,20 @@ export function leasedBy(
   return holder == null
     ? null
     : `${device} is leased by job ${holder.id} (${holder.label}), an agent's run, as a device down before the switch would be`;
+}
+
+export function fullOf(
+  jobs: Array<Pick<Job, "id" | "label" | "worker" | "state" | "canary">>,
+  { name, slots }: Pick<Worked, "name" | "slots">,
+): string | null {
+  if (isPlanted("busy-slot-not-excused")) return null;
+  const held = jobs.filter(
+    (job) =>
+      job.worker === name && job.state === "running" && job.canary !== true,
+  );
+  return held.length < slots
+    ? null
+    : `all ${slots} slots of ${name} are held by ${held.map(({ id, label }) => `job ${id} (${label})`).join(", ")}, so no canary ran there`;
 }
 
 export function downBefore(
@@ -513,7 +527,7 @@ async function stalled(
     down,
     worker,
     device,
-  }: { down: string | null; worker: string; device: string | undefined },
+  }: { down: string | null; worker: Worked; device: string | undefined },
   queuedUntil: number,
 ): Promise<string | null | undefined> {
   const { state, why, started, leased } = await canaryState(id, worker, device);
@@ -626,7 +640,7 @@ async function canaryRun(
       id,
       {
         down: downBefore(before, worker.name, devices[0]),
-        worker: worker.name,
+        worker,
         device: devices[0],
       },
       queuedUntil,
