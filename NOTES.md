@@ -29,6 +29,11 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - The focus ring is Safari's on every element: 3px of the system blue at half strength, with no gap. Safari ignores the width of an `auto` outline, and the iOS host does the same.
 - Four differences remain. A dark page that sets no background shows the button's black border as a thin ring, because our dark `Canvas` is Chromium's `rgb(18, 18, 18)`, and Safari's is black. A switch with `appearance: none` and no `display` of its own is an inline box in Safari, so it ignores the author's width and height and shows nothing; here it takes them. A switch that a script changes slides to its new place, while Safari only slides one that the user changed. Colored text inside a submit button keeps its hue in a very pale form in Safari, and here it's white.
 - Prior art checked: React Native's `Switch` is a `UISwitch` with a fixed size. Capacitor and Tauri apps show Safari's controls, because their pages run in a `WKWebView`.
+### 2026-12-25: A release packs the Windows bindings that were built from its own commit
+
+- No Mac builds the two Windows bindings. The Windows workflow does, on demand, so the ones at hand could be from an older commit: a full pack found one with an older Wasmtime. Before a release, push the commit, run `gh workflow run windows.yml` on it, and once it passes, run `pnpm run windows-bindings` and `pnpm run pack`.
+- `scripts/windows-bindings.ts` downloads both bindings from the workflow's run on the checked-out commit, and writes the commit and each file's SHA-256 to `BUILT.json` beside them. A full pack stops, before it builds anything, when that file is missing, names another commit, or doesn't match the bindings.
+- Prior art checked: napi-rs's release template builds every platform in one workflow run and publishes from its artifacts, which ties them to one commit in the same way. We pack on a Mac, because the iOS host needs Xcode and the native libraries that this Mac has.
 
 ### 2026-12-25: An app can set its build number
 

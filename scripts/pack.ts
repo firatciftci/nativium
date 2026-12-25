@@ -25,11 +25,16 @@ import {
   versionsOf,
 } from "./pack-sources.ts";
 import { hasWebRTC } from "./webrtc/unit.ts";
+import {
+  checkWindowsBindings,
+  headCommit,
+  WINDOWS_BINDINGS,
+} from "./windows-bindings.ts";
 
 const { out, only } = packPlan(process.argv.slice(2));
 const isForWindows = only === "windows";
 const isForThisMac = only === "mac";
-const PREBUILT = new Set(["win32-arm64-msvc", "win32-x64-msvc"]);
+const PREBUILT = new Set(WINDOWS_BINDINGS);
 const PACKED = isForWindows
   ? BINDINGS.filter((name) => PREBUILT.has(name))
   : isForThisMac
@@ -88,6 +93,7 @@ for (const name of ["NATIVIUM_IOS_SDK", "ORG_GRADLE_PROJECT_nativiumAbis"])
       `${name} is "${process.env[name]}", which would leave targets out of the packages; unset it`,
     );
 if (!isForWindows) checkLibraries();
+if (only == null) checkWindowsBindings(headCommit());
 writeHostSpecs(root);
 if (!isForWindows) {
   run(
