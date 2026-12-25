@@ -152,9 +152,13 @@ async function probe(): Promise<unknown> {
   return out;
 }
 
-async function probeWorkers(
-  answering: string,
-): Promise<Record<string, unknown>> {
+type WorkerKind = "dedicated" | "shared";
+
+async function probeWorkers([answering, kind, type]: [
+  string,
+  WorkerKind,
+  WorkerType,
+]): Promise<Record<string, unknown>> {
   const out: Record<string, unknown> = {};
   const answerOf = async (
     target: MessagePort | Worker,
@@ -185,59 +189,67 @@ async function probeWorkers(
     302,
     `data:text/javascript,${encodeURIComponent(answering)}`,
   );
-  for (const type of ["classic", "module"] as const) {
-    const named = Object.entries({
-      ...scripts,
-      own: `/${type}-own.js`,
-      other: `/${type}-other.js`,
-    });
-    for (const [name, script] of named) {
+  const named = Object.entries({
+    ...scripts,
+    own: `/${type}-own.js`,
+    other: `/${type}-other.js`,
+  });
+  for (const [name, script] of named) {
+    if (kind === "dedicated") {
       const worker = new Worker(script, { type });
-      out[`dedicated ${type} ${name}`] = await answerOf(worker, worker);
+      out[name] = await answerOf(worker, worker);
       worker.terminate();
-      const shared = new SharedWorker(script, {
-        type,
-        name: `${type} ${name}`,
-      });
-      const answer = answerOf(shared.port, shared);
-      shared.port.start();
-      out[`shared ${type} ${name}`] = await answer;
-      shared.port.close();
+      continue;
     }
+    const shared = new SharedWorker(script, { type, name: `${type} ${name}` });
+    const answer = answerOf(shared.port, shared);
+    shared.port.start();
+    out[name] = await answer;
+    shared.port.close();
   }
   return out;
 }
 
-it("loads a worker's first script through redirects within the app's origin only, as Chromium does", async () => {
-  const browser = await chromium.connect(inject("chromium"));
-  const page = await browser.newPage();
-  await page.goto(`${origins[0]}/`);
-  requests.length = 0;
-  const expected = await page.evaluate(probeWorkers, ANSWERING);
-  await browser.close();
-  const wanted = [...requests];
-  requests.length = 0;
-  const app = launch(Counter, { url: `${origins[0]}/` });
-  try {
-    expect(await probeWorkers(ANSWERING)).toEqual(expected);
-    expect(requests).toEqual(wanted);
-    const ran = [origins[0], null];
-    const imported = [origins[0], "lib"];
-    for (const kind of ["dedicated", "shared"])
-      for (const type of ["classic", "module"])
-        expect(expected).toMatchObject({
-          [`${kind} ${type} worker`]: ran,
-          [`${kind} ${type} to-own`]: ran,
-          [`${kind} ${type} to-other`]: "error",
-          [`${kind} ${type} status 307`]: ran,
-          [`${kind} ${type} status 300`]: "error",
-          [`${kind} ${type} own`]: imported,
-          [`${kind} ${type} other`]: imported,
-        });
-  } finally {
-    await app.destroy();
-  }
-});
+const WORKERS: Array<[WorkerKind, WorkerType]> = [
+  ["dedicated", "classic"],
+  ["dedicated", "module"],
+  ["shared", "classic"],
+  ["shared", "module"],
+];
+
+it.each(WORKERS)(
+  "loads a worker's first script through redirects within the app's origin only, as Chromium does: %s %s",
+  { timeout: 60_000 },
+  async (kind, type) => {
+    const argument: [string, WorkerKind, WorkerType] = [ANSWERING, kind, type];
+    const browser = await chromium.connect(inject("chromium"));
+    const page = await browser.newPage();
+    await page.goto(`${origins[0]}/`);
+    requests.length = 0;
+    const expected = await page.evaluate(probeWorkers, argument);
+    await browser.close();
+    const wanted = [...requests];
+    requests.length = 0;
+    const app = launch(Counter, { url: `${origins[0]}/` });
+    try {
+      expect(await probeWorkers(argument)).toEqual(expected);
+      expect(requests).toEqual(wanted);
+      const ran = [origins[0], null];
+      const imported = [origins[0], "lib"];
+      expect(expected).toMatchObject({
+        worker: ran,
+        "to-own": ran,
+        "to-other": "error",
+        "status 307": ran,
+        "status 300": "error",
+        own: imported,
+        other: imported,
+      });
+    } finally {
+      await app.destroy();
+    }
+  },
+);
 
 it("never starts a service worker from another origin's script when its URL starts to redirect", async () => {
   for (const type of ["classic", "module"] as const) {
