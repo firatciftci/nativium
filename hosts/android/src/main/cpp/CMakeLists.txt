@@ -19,5 +19,5 @@ set_target_properties(nativium_core PROPERTIES
 add_library(nativium SHARED host.cpp canvas.cpp tracks.cpp)
 target_compile_options(nativium PRIVATE -O2 -Werror -fexceptions -frtti -fvisibility=hidden -ffunction-sections -fdata-sections)
 target_link_options(nativium PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL)
-target_compile_definitions(nativium PRIVATE $<$<CONFIG:Debug>:NATIVIUM_CDP>)
+target_compile_definitions(nativium PRIVATE $<$<CONFIG:Debug>:NATIVIUM_CDP> $<$<BOOL:${SN_JS_THREAD}>:NATIVIUM_JS_THREAD>)
 target_link_libraries(nativium hermes-engine::hermesvm jsi nativium_core android nativewindow log)

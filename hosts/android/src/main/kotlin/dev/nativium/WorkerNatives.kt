@@ -47,14 +47,16 @@ internal class WorkerNatives(view: NativiumView, private val link: Long) : Nativ
   override fun streamSpec(stream: Double, state: Int, result: NativeResult?, name: String, message: String) =
     deliver(true, stream, state, result, name, message)
 
-  override fun emitSpec(id: Int, data: ByteArray?, target: Double): ByteArray? =
-    if (Thread.currentThread() === home) emit(id, data) else synchronized(this) { emit(id, data) }
+  override fun emitSpec(base: Int, slot: Int, data: ByteArray?, target: Double): ByteArray? =
+    if (Thread.currentThread() === home) emit(base + slot, data) else synchronized(this) { emit(base + slot, data) }
 
   private fun emit(id: Int, data: ByteArray?): ByteArray? = if (isClosed) null else nativeEmit(link, id, data)
 
-  override fun postSpec(id: Int, data: ByteArray?, target: Double) {
-    emitSpec(id, data, target)
+  override fun postSpec(base: Int, slot: Int, data: ByteArray?, target: Double, latest: String?) {
+    emitSpec(base, slot, data, target)
   }
+
+  override fun delivered(body: () -> Unit) = body()
 
   override fun invokeSpec(id: Double, data: ByteArray?): ByteArray? = null
 

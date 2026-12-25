@@ -61,11 +61,11 @@ internal class GeolocationHost : SnGeolocationSpec() {
     stop()
     val manager = manager ?: return unavailable()
     val provider = provider(manager, isHighAccuracy) ?: return unavailable()
-    val next = LocationListener { location -> emitPositioned(reading(location)) }
+    val next = LocationListener { location -> nativeLatest { emitPositioned(reading(location)) } }
     try {
       manager.requestLocationUpdates(provider, 0L, 0f, next, Looper.getMainLooper())
       listener = next
-      latest(manager)?.let { emitPositioned(reading(it)) }
+      latest(manager)?.let { nativeLatest { emitPositioned(reading(it)) } }
     } catch (_: SecurityException) {
       emitFailed(GeolocationFailure(isDenied = true, message = "User denied Geolocation"))
     }

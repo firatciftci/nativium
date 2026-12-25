@@ -1,7 +1,6 @@
 package dev.nativium
 
 import android.os.Handler
-import android.os.Looper
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.util.concurrent.ConcurrentHashMap
@@ -28,10 +27,9 @@ internal interface NetworkSink {
   fun completed(id: Int, error: String?)
 }
 
-internal class Network(shared: OkHttpClient, private val host: () -> NetworkSink) {
+internal class Network(shared: OkHttpClient, private val home: Handler, private val host: () -> NetworkSink) {
   private val client = shared.newBuilder().followRedirects(false).followSslRedirects(false).build()
   private val anonymous = client.newBuilder().cookieJar(CookieJar.NO_COOKIES).build()
-  private val main = Handler(Looper.getMainLooper())
   private val calls = ConcurrentHashMap<Int, Any>()
   private val unanswered = ConcurrentHashMap.newKeySet<Call>()
   private val hops = ConcurrentHashMap<Int, KeepaliveHop>()
@@ -142,7 +140,7 @@ internal class Network(shared: OkHttpClient, private val host: () -> NetworkSink
     call.enqueue(
       object : Callback {
         override fun onFailure(call: Call, e: IOException) {
-          main.post { settle(call) }
+          home.post { settle(call) }
           finish(id, call, e.message ?: e.toString())
         }
 
@@ -154,7 +152,7 @@ internal class Network(shared: OkHttpClient, private val host: () -> NetworkSink
             val message = response.message
             val finalUrl = response.request.url.toString()
             val hop = keepalive?.let { KeepaliveHop.after(it, response) }
-            main.post {
+            home.post {
               if (calls[id] === call) {
                 settle(call)
                 if (hop != null) hops[id] = hop
@@ -170,7 +168,7 @@ internal class Network(shared: OkHttpClient, private val host: () -> NetworkSink
                 val read = source.read(buffer)
                 if (read < 0) break
                 val chunk = buffer.copyOf(read)
-                main.post { if (calls[id] === call) host().received(id, chunk) }
+                home.post { if (calls[id] === call) host().received(id, chunk) }
               }
             } catch (e: IOException) {
               finish(id, call, e.message ?: e.toString())
@@ -184,7 +182,7 @@ internal class Network(shared: OkHttpClient, private val host: () -> NetworkSink
   }
 
   private fun finish(id: Int, token: Any, error: String?) {
-    main.post {
+    home.post {
       if (calls[id] !== token) return@post
       calls.remove(id)
       host().completed(id, error)
@@ -199,7 +197,7 @@ internal class Network(shared: OkHttpClient, private val host: () -> NetworkSink
 
   private fun settle(call: Call) {
     unanswered.remove(call)
-    if (unanswered.isEmpty()) main.removeCallbacks(expire)
+    if (unanswered.isEmpty()) home.removeCallbacks(expire)
   }
 
   private fun send(hop: KeepaliveHop) {
@@ -214,12 +212,12 @@ internal class Network(shared: OkHttpClient, private val host: () -> NetworkSink
     call.enqueue(
       object : Callback {
         override fun onFailure(call: Call, e: IOException) {
-          main.post { settle(call) }
+          home.post { settle(call) }
         }
 
         override fun onResponse(call: Call, response: Response) {
           val next = response.use { KeepaliveHop.after(hop.state, it) }
-          main.post { carryOn(call, next) }
+          home.post { carryOn(call, next) }
         }
       },
     )
@@ -236,7 +234,7 @@ internal class Network(shared: OkHttpClient, private val host: () -> NetworkSink
       val call = calls.remove(id) as? Call ?: continue
       if (call !in unanswered) call.cancel()
     }
-    if (unanswered.isNotEmpty()) main.postDelayed(expire, KEPT_MS)
+    if (unanswered.isNotEmpty()) home.postDelayed(expire, KEPT_MS)
   }
 
   private companion object {

@@ -44,7 +44,7 @@ private fun readCache(context: Context, origin: String): JSONObject? =
 internal class ServiceRuntime(private val context: Context, private val origin: String, private val finished: () -> Unit) : NetworkSink {
   private val files = AppFiles(BundleUpdates.peek(context, "app"), "$origin/")
   private val http = Clients.http(context).newBuilder().addInterceptor(files).build()
-  private val network = Network(http) { this }
+  private val network = Network(http, Handler(Looper.getMainLooper())) { this }
   private val cache = Storage.of(context, "$origin cache")
   private val unread = ConcurrentHashMap.newKeySet<String>()
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

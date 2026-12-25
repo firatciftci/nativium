@@ -1421,6 +1421,12 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
       ?: roundRect(edges[3], edges[0], w - edges[1], h - edges[2], insetRadii(outer, edges))
   }
 
+  fun textWidths(): Pair<Float, Float> {
+    val out = FloatArray(1)
+    root.typesetter.measure(text ?: "", family, fontSize, fontWeight, flags and ITALIC != 0, letterSpacing, numeric, features, out)
+    return lineWidth to out[0]
+  }
+
   private fun textPaint(): TextPaint =
     root.typesetter.paint(family, fontSize, fontWeight, flags and ITALIC != 0, letterSpacing, numeric, features)
 

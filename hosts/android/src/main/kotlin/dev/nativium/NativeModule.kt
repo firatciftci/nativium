@@ -416,6 +416,10 @@ public abstract class NativeObject {
     nativeOwner?.post(nativeBase, slot, writer?.bytes(), nativeHandle)
   }
 
+  public fun nativeLatest(key: String = "", emit: () -> Unit) {
+    nativeOwner?.latest(key, emit)
+  }
+
   protected fun nativeWriter(): NativeWriter = NativeWriter(nativeOwner)
 
   protected fun <T> nativeAnswer(data: ByteArray?, read: (NativeReader) -> T): T? = nativeOwner?.answer(data, read)
@@ -542,6 +546,14 @@ public abstract class NativeModule(
     modules?.post(base, slot, writer?.bytes(), 0.0)
   }
 
+  public fun nativeLatest(key: String = "", emit: () -> Unit) {
+    modules?.latest(key, emit)
+  }
+
+  internal fun nativeDelivered(body: () -> Unit) {
+    modules?.delivered(body)
+  }
+
   protected fun <T> nativeAnswer(data: ByteArray?, read: (NativeReader) -> T): T? = modules?.answer(data, read)
 
   internal open val launchesOn: CoroutineDispatcher = Dispatchers.Default
@@ -569,9 +581,11 @@ internal interface NativeSink {
 
   fun streamSpec(stream: Double, state: Int, result: NativeResult?, name: String, message: String)
 
-  fun emitSpec(id: Int, data: ByteArray?, target: Double): ByteArray?
+  fun emitSpec(base: Int, slot: Int, data: ByteArray?, target: Double): ByteArray?
 
-  fun postSpec(id: Int, data: ByteArray?, target: Double)
+  fun postSpec(base: Int, slot: Int, data: ByteArray?, target: Double, latest: String?)
+
+  fun delivered(body: () -> Unit)
 
   fun invokeSpec(id: Double, data: ByteArray?): ByteArray?
 
@@ -670,13 +684,27 @@ internal class NativeModules(
       return null
     }
     runRaised { it.base == base && it.target == target }
-    return host.emitSpec(base + slot, data, target)
+    return host.emitSpec(base, slot, data, target)
   }
 
+  private val latest = ThreadLocal<String?>()
+
+  fun latest(key: String, emit: () -> Unit) {
+    latest.set(key)
+    try {
+      emit()
+    } finally {
+      latest.remove()
+    }
+  }
+
+  fun delivered(body: () -> Unit) = host.delivered(body)
+
   fun post(base: Int, slot: Int, data: ByteArray?, target: Double) {
+    if (Halves.hasThread) return host.postSpec(base, slot, data, target, latest.get())
     if (isAtHome) {
       runRaised { it.base == base && it.target == target }
-      return host.postSpec(base + slot, data, target)
+      return host.postSpec(base, slot, data, target, null)
     }
     val event = Raised(base, slot, data, target, generation)
     synchronized(raised) { raised += event }
@@ -686,12 +714,12 @@ internal class NativeModules(
   private fun runRaised(isDue: (Raised) -> Boolean) {
     for (event in synchronized(raised) { raised.filter(isDue) }) {
       val isWaiting = synchronized(raised) { raised.remove(event) }
-      if (isWaiting && event.generation == generation) host.postSpec(event.base + event.slot, event.data, event.target)
+      if (isWaiting && event.generation == generation) host.postSpec(event.base, event.slot, event.data, event.target, null)
     }
   }
 
   private val isAtHome: Boolean
-    get() = isWorker || Looper.myLooper() == Looper.getMainLooper()
+    get() = isWorker || Looper.myLooper() == Looper.getMainLooper() || Halves.isOnJavaScriptThread
 
   fun <T> answer(data: ByteArray?, read: (NativeReader) -> T): T? {
     if (data == null) return null

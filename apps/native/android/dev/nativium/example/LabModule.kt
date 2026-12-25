@@ -55,7 +55,7 @@ class LabModule : LabSpec() {
     Handler(Looper.getMainLooper()).post {
       val start = SystemClock.elapsedRealtimeNanos()
       emitNoted("first")
-      for (level in 1..3) emitMeasured(level)
+      for (level in 1..3) nativeLatest { emitMeasured(level) }
       emitNoted("last")
       took = (SystemClock.elapsedRealtimeNanos() - start) / 1e6
       emitInterrupted()

@@ -9,6 +9,8 @@ import dev.nativium.specs.SocketOpened
 import dev.nativium.specs.SocketRef
 import dev.nativium.specs.SocketSent
 import java.nio.ByteBuffer
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Semaphore
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -19,6 +21,7 @@ import okio.ByteString.Companion.toByteString
 internal class SocketsHost : SnSocketsSpec() {
   private val main = Handler(Looper.getMainLooper())
   private val sockets = HashMap<Double, WebSocket>()
+  private val windows = ConcurrentHashMap<Double, Semaphore>()
 
   override fun open(id: Double, url: String, protocols: List<String>) {
     val client = nativeView?.http ?: return
@@ -55,6 +58,8 @@ internal class SocketsHost : SnSocketsSpec() {
   override fun detach() {
     for (socket in sockets.values) socket.cancel()
     sockets.clear()
+    for (window in windows.values) window.release(WINDOW)
+    windows.clear()
   }
 
   private fun sent(id: Double, size: Int) {
@@ -63,7 +68,23 @@ internal class SocketsHost : SnSocketsSpec() {
 
   private fun listener(id: Double) =
     object : WebSocketListener() {
+      private val window = Semaphore(WINDOW).also { windows[id] = it }
+
       private fun post(action: () -> Unit) = main.post { if (sockets.containsKey(id)) action() }
+
+      private fun receive(size: Int, message: SocketMessage) {
+        val taken = (size + OVERHEAD).coerceAtMost(WINDOW)
+        window.acquireUninterruptibly(taken)
+        post {
+          emitReceived(message)
+          nativeDelivered { window.release(taken) }
+        }
+      }
+
+      private fun forget() {
+        sockets.remove(id)
+        windows.remove(id)
+      }
 
       override fun onOpen(webSocket: WebSocket, response: Response) {
         val protocol = response.header("Sec-WebSocket-Protocol") ?: ""
@@ -72,12 +93,11 @@ internal class SocketsHost : SnSocketsSpec() {
       }
 
       override fun onMessage(webSocket: WebSocket, text: String) {
-        post { emitReceived(SocketMessage(id, text = text)) }
+        receive(text.length, SocketMessage(id, text = text))
       }
 
       override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-        val data = bytes.toByteArray()
-        post { emitReceived(SocketMessage(id, data = data)) }
+        receive(bytes.size, SocketMessage(id, data = bytes.toByteArray()))
       }
 
       override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -86,17 +106,22 @@ internal class SocketsHost : SnSocketsSpec() {
 
       override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
         post {
-          sockets.remove(id)
+          forget()
           emitClosed(SocketClosed(id, code.toDouble(), reason, true))
         }
       }
 
       override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
         post {
-          sockets.remove(id)
+          forget()
           emitFailed(SocketRef(id))
           emitClosed(SocketClosed(id, 1006.0, "", false))
         }
       }
     }
+
+  private companion object {
+    const val WINDOW = 1 shl 20
+    const val OVERHEAD = 256
+  }
 }

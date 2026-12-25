@@ -36,9 +36,11 @@ public class HubSocket(
       object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) =
           onMain {
-            isOpen = true
-            for (text in pending) webSocket.send(text)
-            pending.clear()
+            synchronized(pending) {
+              isOpen = true
+              for (text in pending) webSocket.send(text)
+              pending.clear()
+            }
             onOpen()
           }
 
@@ -53,7 +55,7 @@ public class HubSocket(
     )
 
   public fun send(text: String) {
-    if (isOpen) socket.send(text) else pending.add(text)
+    synchronized(pending) { if (isOpen) socket.send(text) else pending.add(text) }
   }
 
   public fun sendNow(text: String) {

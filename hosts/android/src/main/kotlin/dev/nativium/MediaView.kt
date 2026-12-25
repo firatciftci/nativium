@@ -117,7 +117,7 @@ internal class SnMediaView(
   private val ticker = object : Runnable {
     override fun run() {
       if (hasMetadata && !isSeeking) {
-        events.time(MediaTime(player.currentPosition / 1000.0))
+        time(player.currentPosition / 1000.0)
         buffered()
       }
       if (player.isPlaying) main.postDelayed(this, 250)
@@ -258,7 +258,7 @@ internal class SnMediaView(
     }
     player.clearVideoTextureView(texture)
     val source = SourcePlayer(context, texture)
-    source.onTime = { time -> events.time(MediaTime(time)) }
+    source.onTime = ::time
     source.onSeeked = { time -> events.seeked(MediaTime(time)) }
     source.onEnded = { events.ended() }
     source.onError = { message -> events.error(MediaFailure(3, message)) }
@@ -360,10 +360,13 @@ internal class SnMediaView(
     events.ready(MediaLevel(next))
   }
 
+  private fun time(seconds: Double) = events.instance.nativeLatest { events.time(MediaTime(seconds)) }
+
   private fun buffered() {
     val duration = player.duration.takeIf { it != C.TIME_UNSET }?.div(1000.0) ?: 0.0
     val end = player.bufferedPosition / 1000.0
-    events.buffered(MediaBuffered(listOf(listOf(0.0, end)), listOf(listOf(0.0, duration)), duration > 0 && end >= duration - 0.05))
+    val ranges = MediaBuffered(listOf(listOf(0.0, end)), listOf(listOf(0.0, duration)), duration > 0 && end >= duration - 0.05)
+    events.instance.nativeLatest { events.buffered(ranges) }
   }
 
   override fun onRenderedFirstFrame() {

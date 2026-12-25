@@ -248,7 +248,7 @@ internal class Accessibility(
     private set
 
   private val stateListener =
-    AccessibilityManager.AccessibilityStateChangeListener { if (!wanted()) deactivate() }
+    AccessibilityManager.AccessibilityStateChangeListener { if (wanted()) activate() else deactivate() }
 
   fun attach() = manager.addAccessibilityStateChangeListener(stateListener)
 

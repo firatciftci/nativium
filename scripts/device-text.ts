@@ -306,6 +306,7 @@ function quietly(command: string, args: Array<string>): string {
 
 const fonts = path.join(import.meta.dirname, "fonts");
 const waiting = new Map<string, (body: string) => void>();
+const lateFonts: Array<string> = [];
 const server = createServer((request, response) => {
   const url = request.url ?? "/";
   if (request.method === "POST") {
@@ -322,6 +323,14 @@ const server = createServer((request, response) => {
   }
   response.setHeader("Access-Control-Allow-Origin", "*");
   response.setHeader("Cache-Control", "no-store");
+  if (url.endsWith("/late/fitsans.ttf")) {
+    lateFonts.push(url);
+    setTimeout(() => {
+      response.setHeader("Content-Type", "font/ttf");
+      response.end(readFileSync(path.join(fonts, "fitsans.ttf")));
+    }, 800);
+    return;
+  }
   if (url.endsWith(".ttf")) {
     response.setHeader("Content-Type", "font/ttf");
     response.end(readFileSync(path.join(fonts, path.basename(url))));
@@ -587,6 +596,129 @@ async function moving(dev: Awaited<ReturnType<typeof startDev>>) {
     );
 }
 
+const LATE = `((base) => {
+  const style = document.createElement("style");
+  style.textContent = "@font-face { font-family: Late; src: url(" + base + "/late/fitsans.ttf) }";
+  const line = document.createElement("div");
+  line.style.cssText = "position: fixed; z-index: 9; left: 0; top: 0; font: 20px/1 Late, monospace; white-space: nowrap; width: max-content";
+  line.textContent = "abcdabcd";
+  const other = line.cloneNode();
+  other.style.top = "40px";
+  document.head.append(style);
+  document.body.append(line, other);
+  let words = 0;
+  const width = () => {
+    other.textContent = (words++).toString(4).padStart(8, "0").replace(/./g, (digit) => "abcd"[digit]);
+    return other.getBoundingClientRect().width;
+  };
+  const first = width();
+  const during = new Set();
+  setTimeout(() => {
+    const end = performance.now() + 1000;
+    while (performance.now() < end) during.add(width());
+    const check = () => {
+      if (width() === first) return setTimeout(check, 20);
+      globalThis.__late = during.size + " width during the task";
+    };
+    check();
+  }, 300);
+  globalThis.__unlate = () => { style.remove(); line.remove(); other.remove(); };
+})`;
+
+async function late(dev: Awaited<ReturnType<typeof startDev>>) {
+  await dev.drive("eval", ['__nativium.keys(["font-probe:abcdabcd"], 0)']);
+  await dev.drive("eval", [`${LATE}(${JSON.stringify(base)})`]);
+  let drawn: unknown;
+  let measured: unknown;
+  await isEventually(async () => {
+    drawn = await dev.drive("eval", ["globalThis.__fontProbe"]);
+    measured = await dev.drive("eval", ["globalThis.__late"]);
+    return typeof drawn === "string" && typeof measured === "string";
+  }, 30_000);
+  await dev.drive("eval", ["globalThis.__unlate()"]);
+  const found = `${String(measured)}, ${String(drawn)}, ${lateFonts.length} download`;
+  if (found !== "1 width during the task, 2 widths, 1 download")
+    throw new Error(
+      `a web font that arrived during a long task gave ${found}, wanted 1 width during the task, 2 widths, 1 download`,
+    );
+}
+
+const LOADED = `(async (bytes, local) => {
+  const data = "url(data:font/ttf;base64," + bytes + ")";
+  const buffer = Uint8Array.from(atob(bytes), (char) => char.charCodeAt(0)).buffer;
+  const context = document.createElement("canvas").getContext("2d");
+  const line = (name, size) => {
+    const box = document.createElement("div");
+    box.style.cssText = "position: fixed; left: 0; top: 0; white-space: nowrap; width: max-content; font: " + size + "px/1 " + name + ", monospace";
+    box.textContent = "abcdabcd";
+    document.body.append(box);
+    const { width } = box.getBoundingClientRect();
+    box.remove();
+    return width / size;
+  };
+  const drawn = (name) => {
+    context.font = "20px " + name + ", monospace";
+    return context.measureText("abcdabcd").width / 20;
+  };
+  const fallback = line("monospace", 20);
+  const say = (...widths) => widths.map((width) => Math.abs(width - fallback) < 0.05 ? "fallback" : "font").join(" ");
+  const sheet = (name, source) => {
+    const style = document.createElement("style");
+    style.textContent = "@font-face { font-family: " + name + "; src: " + source + " }";
+    document.head.append(style);
+  };
+  const script = (name, source) => {
+    const face = new FontFace(name, source);
+    document.fonts.add(face);
+    return () => face.load();
+  };
+  const styled = (name, source) => {
+    sheet(name, source);
+    return () => document.fonts.load("20px " + name);
+  };
+  const cases = [
+    ["buffer", script("AtBuffer", buffer)],
+    ["data", styled("AtData", data)],
+    ["local", styled("AtLocal", local)],
+    ["scriptdata", script("AtScriptData", data)],
+    ["scriptlocal", script("AtScriptLocal", local)],
+  ];
+  const found = [];
+  const names = { buffer: "AtBuffer", data: "AtData", local: "AtLocal", scriptdata: "AtScriptData", scriptlocal: "AtScriptLocal" };
+  for (const [kind, load] of cases) {
+    const loading = load();
+    const now = say(line(names[kind], 20), drawn(names[kind]));
+    await loading;
+    found.push(kind + ": " + now + ", then " + say(line(names[kind], 20), drawn(names[kind])));
+  }
+  sheet("AtUse", data);
+  await new Promise((resolve) => { setTimeout(resolve, 500); });
+  found.push("used: " + say(line("AtUse", 20), line("AtUse", 30), drawn("AtUse")));
+  globalThis.__loaded = found.join("; ");
+})`;
+
+const LOADED_WANTED =
+  "buffer: font font, then font font; data: font font, then font font; local: font font, then font font; scriptdata: fallback fallback, then font font; scriptlocal: fallback fallback, then font font; used: font font font";
+
+async function loaded(dev: Awaited<ReturnType<typeof startDev>>) {
+  const bytes = readFileSync(path.join(fonts, "fitsans.ttf"), "base64");
+  await dev.drive("eval", [
+    `void ${LOADED}(${JSON.stringify(bytes)}, 'local("Roboto")').catch((error) => { globalThis.__loaded = String(error); }), 0`,
+  ]);
+  let found: unknown;
+  await isEventually(async () => {
+    found = await dev.drive("eval", ["globalThis.__loaded"]);
+    return typeof found === "string";
+  }, 30_000);
+  process.stdout.write(
+    `fonts that load without the network: ${String(found)}\n`,
+  );
+  if (found !== LOADED_WANTED)
+    throw new Error(
+      `fonts that load without the network gave ${String(found)}, wanted ${LOADED_WANTED}`,
+    );
+}
+
 async function native(): Promise<Result> {
   const dev = await startDev(lab, {
     launch: [platform],
@@ -612,8 +744,10 @@ async function native(): Promise<Result> {
       ]);
     await delay(3000);
     if (platform === "android") {
+      await loaded(dev);
       await moving(dev);
       await halves(dev);
+      await late(dev);
       await probeAll(dev);
     }
     return JSON.parse((await dev.drive("eval", [MEASURE])) as string) as Result;

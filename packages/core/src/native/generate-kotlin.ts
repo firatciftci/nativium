@@ -604,7 +604,7 @@ function types(spec: Spec): Array<string> {
 }
 
 function changer(property: PropertyMember, index: number): string {
-  return `${comment(property.doc, "  ")}  fun ${property.name}DidChange() {\n    nativePost(${index}, null)\n  }`;
+  return `${comment(property.doc, "  ")}  fun ${property.name}DidChange() {\n    nativeLatest { nativePost(${index}, null) }\n  }`;
 }
 
 function nullable(type: string): string {

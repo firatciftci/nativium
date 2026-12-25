@@ -157,7 +157,7 @@ abstract class KitchenSpec : NativeModule("Kitchen", "f08fff355e868ef2") {
   open fun observe(member: KitchenObservable, active: Boolean) {}
 
   fun levelDidChange() {
-    nativePost(24, null)
+    nativeLatest { nativePost(24, null) }
   }
 
   fun emitMoved(detail: Point) {
@@ -448,7 +448,7 @@ abstract class SessionSpec : NativeObject() {
   open fun observe(member: SessionObservable, active: Boolean) {}
 
   fun stateDidChange() {
-    nativePost(33, null)
+    nativeLatest { nativePost(33, null) }
   }
 
   fun emitLevel(detail: Double) {

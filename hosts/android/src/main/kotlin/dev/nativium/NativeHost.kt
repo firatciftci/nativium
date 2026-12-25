@@ -36,6 +36,7 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
       return page
     }
   private val handler = Handler(Looper.getMainLooper())
+  private val timing = Handler(Halves.looper)
   private val timers = HashMap<Int, Runnable>()
   private val measured = FloatArray(16)
   private val cookies = Clients.cookies(page.context)
@@ -47,6 +48,7 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
 
   private val inspector = Any()
   private val droppedReplies = HashMap<Int, MutableSet<Int>>()
+  @Volatile
   private var handle = nativeCreate(measured, DeviceName.of(page.windowId), baseURL, url, LocaleList.getDefault().toLanguageTags())
   private val isInspectable = nativeIsInspectable()
 
@@ -123,12 +125,14 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
     }
   }
 
-  override fun emitSpec(id: Int, data: ByteArray?, target: Double): ByteArray? =
-    if (handle == 0L || isClosing) null else nativeEmitSpec(handle, id, data, target)
+  override fun emitSpec(base: Int, slot: Int, data: ByteArray?, target: Double): ByteArray? =
+    if (handle == 0L || isClosing) null else nativeEmitSpec(handle, base + slot, base, data, target)
 
-  override fun postSpec(id: Int, data: ByteArray?, target: Double) {
-    if (handle != 0L && !isClosing) nativePostSpec(handle, id, data, target)
+  override fun postSpec(base: Int, slot: Int, data: ByteArray?, target: Double, latest: String?) {
+    if (handle != 0L && !isClosing) nativePostSpec(handle, base + slot, base, data, target, latest)
   }
+
+  override fun delivered(body: () -> Unit) = Halves.afterEvents(body)
 
   override fun invokeSpec(id: Double, data: ByteArray?): ByteArray? = if (handle == 0L) null else nativeInvokeSpec(handle, id, data)
 
@@ -259,11 +263,13 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
 
   fun fontPalette(program: String, table: ByteArray): IntArray? = nativeFontPalette(program, table)
 
-  fun invalidateFonts() { if (handle != 0L) nativeInvalidateFonts(handle) }
+  fun fontsMoved(invalidates: Boolean) { if (handle != 0L) nativeFontsMoved(handle, invalidates) }
+
+  fun fontsLoaded() { if (handle != 0L) nativeFontsLoaded(handle) }
 
   fun fontFaces(faces: Array<String>) = page.fonts.show(faces.map(WebFace::parse))
 
-  fun takeFonts(): Map<String, List<ShownFace>>? = page.fonts.taken()
+  fun takeFonts(): Map<String, List<ShownFace>> = page.fonts.shown
 
   fun showFonts(faces: Map<String, List<ShownFace>>) = view.showFonts(faces)
 
@@ -439,13 +445,13 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
     synchronized(inspector) {
       if (nativeDestroy(handle)) handle = 0
     }
-    if (handle != 0L) {
-      handler.post(::free)
-      return
-    }
-    for (runnable in timers.values) handler.removeCallbacks(runnable)
+    if (handle != 0L) handler.post(::free) else if (!Halves.hasThread) freed()
+  }
+
+  fun freed() {
+    for (runnable in timers.values) timing.removeCallbacks(runnable)
     timers.clear()
-    onFreed()
+    if (Halves.hasThread) handler.post(onFreed) else onFreed()
   }
 
   fun inspect(text: String): Boolean {
@@ -546,11 +552,11 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
       nativeFireTimer(handle, id)
     }
     timers[id] = runnable
-    handler.postDelayed(runnable, delay)
+    timing.postDelayed(runnable, delay)
   }
 
   fun cancelTimer(id: Int) {
-    timers.remove(id)?.let(handler::removeCallbacks)
+    timers.remove(id)?.let(timing::removeCallbacks)
   }
 
   fun printPaper(): FloatArray = dev.nativium.printPaper()
@@ -596,7 +602,7 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
     )
 
   fun send(text: String) {
-    page.onSend?.invoke(text)
+    if (!isClosing) page.onSend?.invoke(text)
   }
 
   fun reload(url: String?) {
@@ -645,6 +651,8 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
   }
 
   private var openDialog: Pair<AlertDialog, EditText?>? = null
+
+  @Volatile
   private var isClosing = false
   private var onFreed: () -> Unit = {}
   private var link: (() -> Unit)? = null
@@ -849,7 +857,8 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
   private external fun nativeFontCoverage(handle: Long, data: ByteArray): IntArray?
 
   private external fun nativeFontPalette(program: String, table: ByteArray): IntArray?
-  private external fun nativeInvalidateFonts(handle: Long)
+  private external fun nativeFontsMoved(handle: Long, invalidates: Boolean)
+  private external fun nativeFontsLoaded(handle: Long)
   private external fun nativeFontStatus(handle: Long, index: Int, status: Int)
   private external fun nativeFontsChanged(handle: Long)
   private external fun nativeHit(handle: Long, surface: Int, x: Float, y: Float, played: IntArray, transforms: FloatArray): IntArray
@@ -870,8 +879,8 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
     message: String?,
     data: ByteArray?,
   )
-  private external fun nativeEmitSpec(handle: Long, id: Int, data: ByteArray?, target: Double): ByteArray?
-  private external fun nativePostSpec(handle: Long, id: Int, data: ByteArray?, target: Double)
+  private external fun nativeEmitSpec(handle: Long, id: Int, source: Int, data: ByteArray?, target: Double): ByteArray?
+  private external fun nativePostSpec(handle: Long, id: Int, source: Int, data: ByteArray?, target: Double, latest: String?)
   private external fun nativeInvokeSpec(handle: Long, id: Double, data: ByteArray?): ByteArray?
   private external fun nativeReleaseSpec(handle: Long, id: Double)
   private external fun nativePress(handle: Long, id: Int)

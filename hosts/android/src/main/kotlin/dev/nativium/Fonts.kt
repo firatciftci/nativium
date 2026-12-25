@@ -3,7 +3,6 @@ package dev.nativium
 import android.content.Context
 import android.graphics.Typeface
 import android.os.Handler
-import android.os.Looper
 import android.util.Base64
 import java.io.File
 import java.io.IOException
@@ -80,11 +79,10 @@ internal class WebFace(
   }
 }
 
-internal class ShownFace(val face: WebFace, private val frozen: WebFace.State? = null) {
+internal class ShownFace(val face: WebFace, val state: WebFace.State) {
   val weight get() = face.weight
   val stretch get() = face.stretch
   val style get() = face.style
-  val state get() = frozen ?: face.state
   val loaded get() = state as? WebFace.State.Loaded
 
   private fun paletted(file: File, program: String): File? = runCatching {
@@ -175,11 +173,14 @@ internal class Fonts(
   private val resolve: (String) -> String,
   private val host: () -> NativeHost,
 ) {
-  var onChange: () -> Unit = {}
-  private val handler = Handler(Looper.getMainLooper())
+  var onChange: (Map<String, List<ShownFace>>) -> Unit = {}
+  var shown: Map<String, List<ShownFace>> = emptyMap()
+    private set
+  private val handler = Handler(Halves.looper)
   private val directory = context.cacheDir.resolve("nativium-fonts")
   private var scheduled = false
-  private var isTaken = true
+  private var isMeasuring = false
+  private var isStale = false
 
   private var all: List<WebFace> = emptyList()
 
@@ -192,27 +193,42 @@ internal class Fonts(
           it.colors = { program, table -> host().fontPalette(program, table) }
         }
       }
-    isTaken = false
-    onChange()
+    publish()
   }
+
+  private fun publish() {
+    Halves.requireJs()
+    shown = all.map { ShownFace(it, it.state) }.groupBy { it.face.family }
+    onChange(shown)
+  }
+
+  private fun later(body: () -> Unit) = handler.post { Halves.toJs(body) }
 
   fun load(index: Int) {
     all.getOrNull(index)?.let(::load)
   }
 
-  fun load(face: WebFace) {
+  fun want(face: WebFace) {
+    isMeasuring = true
+    try {
+      load(face)
+    } finally {
+      isMeasuring = false
+    }
+  }
+
+  private fun load(face: WebFace) {
     if (face.state != WebFace.State.Idle) return
     move(face, WebFace.State.Loading)
     host().fontStatus(face.index, face.status)
-    handler.post { host().fontsChanged() }
+    later { host().fontsChanged() }
     attempt(face, 0)
   }
 
   private fun attempt(face: WebFace, index: Int) {
     val source = face.sources.getOrNull(index)
     if (source == null) {
-      move(face, WebFace.State.Failed)
-      loaded(face)
+      finish(face, WebFace.State.Failed)
       return
     }
     if (source.local) {
@@ -220,8 +236,7 @@ internal class Fonts(
         runCatching { Typeface.Builder(file).setTtcIndex(face).build() }.getOrNull()
       }
       if (typeface == null) return attempt(face, index + 1)
-      move(face, WebFace.State.Loaded(null, typeface))
-      loaded(face)
+      finish(face, WebFace.State.Loaded(null, typeface))
       return
     }
     if (source.url.startsWith("nativium-font:")) {
@@ -236,12 +251,12 @@ internal class Fonts(
     http.newCall(request).enqueue(
       object : Callback {
         override fun onFailure(call: Call, e: IOException) {
-          handler.post { Halves.toJs { attempt(face, index + 1) } }
+          later { attempt(face, index + 1) }
         }
 
         override fun onResponse(call: Call, response: Response) {
           val body = response.use { if (it.isSuccessful) it.body.bytes() else null }
-          handler.post { Halves.toJs { register(face, index, url, body) } }
+          later { register(face, index, url, body) }
         }
       },
     )
@@ -257,33 +272,30 @@ internal class Fonts(
       Typeface.Builder(file).build()
     }.getOrNull()
     if (written == null) return attempt(face, index + 1)
-    move(face, WebFace.State.Loaded(file, null, runCatching { coverage(decoded) }.getOrNull()))
-    loaded(face)
-  }
-
-  fun live(): Map<String, List<ShownFace>> = all.map { ShownFace(it) }.groupBy { it.face.family }
-
-  fun taken(): Map<String, List<ShownFace>>? {
-    if (isTaken) return null
-    isTaken = true
-    return all.map { ShownFace(it, it.state) }.groupBy { it.face.family }
+    finish(face, WebFace.State.Loaded(file, null, runCatching { coverage(decoded) }.getOrNull()))
   }
 
   private fun move(face: WebFace, state: WebFace.State) {
+    Halves.requireJs()
     face.state = state
-    isTaken = false
   }
 
-  private fun loaded(face: WebFace) {
+  private fun finish(face: WebFace, state: WebFace.State) {
+    move(face, state)
     host().fontStatus(face.index, face.status)
+    publish()
+    host().fontsMoved(!isMeasuring)
+    isStale = isStale || isMeasuring
     if (scheduled) return
     scheduled = true
-    handler.post {
-      Halves.toJs {
-        scheduled = false
-        onChange()
-        host().invalidateFonts()
+    later {
+      scheduled = false
+      if (isStale) {
+        isStale = false
+        publish()
+        host().fontsMoved(true)
       }
+      host().fontsLoaded()
     }
   }
 

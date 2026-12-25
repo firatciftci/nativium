@@ -11,14 +11,13 @@ import android.icu.lang.UCharacter
 import android.icu.lang.UProperty
 import android.os.Build
 import android.os.LocaleList
-import android.os.Looper
 import android.text.TextPaint
 import java.text.BreakIterator
 import kotlin.math.min
 import kotlin.math.roundToInt
 
 internal class Typesetter(density: Float, private val want: (WebFace) -> Unit) {
-  var thread: Thread = Looper.getMainLooper().thread
+  var thread: Thread = Halves.looper.thread
 
   var density = density
     set(value) {
@@ -51,6 +50,7 @@ internal class Typesetter(density: Float, private val want: (WebFace) -> Unit) {
   private val fontMetrics = java.util.IdentityHashMap<TextPaint, HashMap<Long, Paint.FontMetrics>>()
   var webFaces: Map<String, List<ShownFace>> = emptyMap()
     private set
+  private var isWanting = false
   private val faces = HashMap<String, Typeface?>()
   private val families = HashMap<String, List<String>>()
   private val capsSupport = HashMap<Typeface, Int>()
@@ -62,7 +62,7 @@ internal class Typesetter(density: Float, private val want: (WebFace) -> Unit) {
 
   fun show(faces: Map<String, List<ShownFace>>) {
     webFaces = faces
-    reset()
+    if (!isWanting) reset()
   }
 
   private fun reset() {
@@ -550,10 +550,20 @@ internal class Typesetter(density: Float, private val want: (WebFace) -> Unit) {
   private fun web(name: String, weight: Int, italic: Boolean, point: Int, font: Font?): Typeface? {
     for (face in matching(name, weight, italic, font) ?: return null) {
       if (!face.covers(point)) continue
-      val typeface = face.typeface(weight, webAxes(font), palette(name, font))
-      if (typeface == null) want(face.face) else return typeface
+      val loaded = if (face.loaded != null) face else wanted(name, face)?.takeIf { it.covers(point) }
+      loaded?.typeface(weight, webAxes(font), palette(name, font))?.let { return it }
     }
     return null
+  }
+
+  private fun wanted(name: String, face: ShownFace): ShownFace? {
+    isWanting = true
+    try {
+      want(face.face)
+    } finally {
+      isWanting = false
+    }
+    return webFaces[name]?.firstOrNull { it.face === face.face }
   }
 
   private fun palette(family: String, font: Font?): String {

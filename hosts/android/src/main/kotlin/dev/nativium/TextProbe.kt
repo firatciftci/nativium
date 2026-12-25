@@ -2,6 +2,8 @@ package dev.nativium
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
 
 internal class TextProbe(private val view: NativiumView, private val host: NativeHost, private val fault: String, private val runs: List<Pair<String, String>>) {
@@ -32,32 +34,42 @@ internal class TextProbe(private val view: NativiumView, private val host: Nativ
     return pixels.contentHashCode()
   }
 
+  private fun <T> onJs(body: () -> T): T = CompletableFuture.supplyAsync({ body() }, { Halves.toJs(it::run) }).get()
+
   fun run(): String {
-    val expected = widths()
+    val expected = onJs(::widths)
     val drawn = pixels()
     val problems = java.util.concurrent.ConcurrentLinkedQueue<String>()
     val home = view.measuring.thread
-    val helper = thread(start = false, name = "text-probe") {
+    val done = CountDownLatch(1)
+    val measure = {
       val _ = runCatching {
         repeat(ROUNDS * 5) {
           measuring.density = view.density
           problems += changes(expected)
         }
       }.onFailure { problems += "measuring threw $it" }
+      done.countDown()
     }
-    if (fault != "thread") view.measuring.thread = helper
-    helper.start()
+    if (Halves.hasThread) {
+      if (fault == "thread") view.measuring.thread = Thread.currentThread()
+      Halves.toJs(measure)
+    } else {
+      val helper = thread(start = false, name = "text-probe", block = measure)
+      if (fault != "thread") view.measuring.thread = helper
+      helper.start()
+    }
     val _ = runCatching {
       repeat(ROUNDS) {
         view.typesetter.density = view.density
         if (pixels() != drawn) problems += "the page drew different pixels"
       }
     }.onFailure { problems += "drawing threw $it" }
-    helper.join()
+    done.await()
     view.measuring.thread = home
     val shown = view.typesetter.webFaces
     view.typesetter.show(emptyMap())
-    val leaked = changes(expected).map { "without the drawing side's fonts, $it" }
+    val leaked = onJs { changes(expected) }.map { "without the drawing side's fonts, $it" }
     view.typesetter.show(shown)
     return (leaked.take(1) + problems).distinct().take(5).joinToString("; ").ifEmpty { "same" }
   }

@@ -48,7 +48,7 @@ internal class SensorsHost : SnSensorsSpec() {
               values.size > 3 -> values[3].toDouble()
               else -> sqrt((1 - x * x - y * y - z * z).coerceAtLeast(0.0))
             }
-          emitSampled(SensorSample(kind = kind, x = x, y = y, z = z, w = w))
+          nativeLatest(kind.name) { emitSampled(SensorSample(kind = kind, x = x, y = y, z = z, w = w)) }
         }
 
         override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) = Unit

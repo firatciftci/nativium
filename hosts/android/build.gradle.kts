@@ -31,6 +31,7 @@ android {
           "-DANDROID_STL=c++_shared",
           "-DSN_NATIVE_DIR=${nativeDir.invariantSeparatorsPath}",
           "-DSN_HERMES_VERSION=$hermesVersion",
+          "-DSN_JS_THREAD=${providers.gradleProperty("nativiumJsThread").getOrElse("OFF")}",
           "-DSN_CORE_INCLUDE=${repoRoot.resolve("crates/core/include").invariantSeparatorsPath}",
         )
       }

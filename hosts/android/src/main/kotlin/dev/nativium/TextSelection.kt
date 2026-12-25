@@ -164,7 +164,8 @@ internal class TextSelectionOverlay(
       else -> "end"
     }
     dragging = if (phase == "end") null else handle
-    module()?.emitDrag(HandleDrag(handle, (event.x / density).toDouble(), (event.y / density).toDouble(), phase))
+    val drag = HandleDrag(handle, (event.x / density).toDouble(), (event.y / density).toDouble(), phase)
+    module()?.run { if (phase == "move") nativeLatest { emitDrag(drag) } else emitDrag(drag) }
     sync()
     return true
   }

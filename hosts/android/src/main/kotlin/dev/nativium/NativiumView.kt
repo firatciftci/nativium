@@ -82,8 +82,8 @@ public class NativiumView @JvmOverloads public constructor(
   internal val http = Clients.http(context).let { if (files == null) it else it.newBuilder().addInterceptor(appFiles).build() }
   internal val images = Images(context, baseURL, appFiles::uri) { host }
   internal val fonts = Fonts(context, http, images::resolve) { host }
-  internal val typesetter = Typesetter(density) { face -> Halves.toJs { fonts.load(face) } }
-  internal val measuring = Typesetter(density, fonts::load)
+  internal val typesetter = Typesetter(density) { face -> Halves.toJs { fonts.want(face) } }
+  internal val measuring = Typesetter(density, fonts::want)
   internal val host = NativeHost(this, baseURL, url)
   internal val editor = ContentEditor(context, ::editorHost, host::sync)
   internal val selection = TextSelectionOverlay(context, ::editorHost, host::sync)
@@ -133,7 +133,7 @@ public class NativiumView @JvmOverloads public constructor(
     }
   internal val accessibility = Accessibility(this, host::a11y, host::setReader, host::action, host::roleName, host::a11yFind, host::a11yFindKeys)
   private var refreshPosted = false
-  internal val network = Network(http) { host }
+  internal val network = Network(http, Handler(Halves.looper)) { host }
   private val stores = listOf(Storage.of(context, origin), Storage.of(context, "$origin cache"))
   internal val data = DataStore.of(context, "$origin data")
   private val views = HashMap<Int, NodeView>()
@@ -219,6 +219,7 @@ public class NativiumView @JvmOverloads public constructor(
   private var backDispatcher: OnBackPressedDispatcher? = null
   public var url: String = url
     private set
+  @Volatile
   public var onSend: ((String) -> Unit)? = null
 
   @Volatile
@@ -291,7 +292,7 @@ public class NativiumView @JvmOverloads public constructor(
     }
 
   init {
-    fonts.onChange = { measuring.show(fonts.live()) }
+    fonts.onChange = measuring::show
     setBackgroundColor(Color.WHITE)
     clipChildren = false
     isMotionEventSplittingEnabled = false
@@ -323,9 +324,10 @@ public class NativiumView @JvmOverloads public constructor(
       is BundleSource.Assets -> host.run(context.assets, "${bundle.root}/main.hbc", MAIN_SCRIPT)
       is BundleSource.Folder -> bundle.open("main.hbc")?.let { host.evaluate(it, MAIN_SCRIPT) }
     }
-    scriptSpan = started to sinceLaunch()
+    Halves.toJs { scriptSpan = started to sinceLaunch() }
   }
 
+  @Volatile
   private var scriptSpan = -1L to -1L
 
   private fun sinceLaunch() = SystemClock.uptimeMillis() - Process.getStartUptimeMillis()
@@ -351,7 +353,7 @@ public class NativiumView @JvmOverloads public constructor(
     tracks.stop()
     compositor?.stop()
     probe?.stop()
-    network.leave()
+    Halves.toJs(network::leave)
     images.cancelAll()
     longPresses.clear()
     nativeViews.clear()
@@ -1241,6 +1243,8 @@ public class NativiumView @JvmOverloads public constructor(
     host.evaluate("globalThis.__textProbe = ${JSONObject.quote(found)}", "text-probe.js")
   }
 
+  internal fun textWidths(text: String): Pair<Float, Float>? = views.values.firstOrNull { it.text == text }?.textWidths()
+
   internal fun field(): String? {
     val connection = rootView.findFocus()?.onCreateInputConnection(EditorInfo()) ?: return null
     val text = connection.getExtractedText(ExtractedTextRequest(), 0)
@@ -1253,6 +1257,7 @@ public class NativiumView @JvmOverloads public constructor(
   private fun press(kind: String, value: String) {
     if (kind == "text-probe") return probeText(value)
     if (kind == "halves-probe") return host.evaluate("globalThis.__halvesProbe = ${JSONObject.quote(host.breakHalves())}", "halves-probe.js")
+    if (kind == "font-probe") return FontProbe(this, value).run { host.evaluate("globalThis.__fontProbe = ${JSONObject.quote(it)}", "font-probe.js") }
     if (kind == "highlight-probe") return host.evaluate("globalThis.__highlightProbe = ${JSONObject.quote(lateHighlights())}", "highlight-probe.js")
     if (kind == "touch-probe") {
       postDelayed({ host.evaluate("globalThis.__touchProbe = ${JSONObject.quote(touchMoving())}", "touch-probe.js") }, 1000)

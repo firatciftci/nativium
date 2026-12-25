@@ -613,6 +613,11 @@ async function hasLeftTwice(target: Target): Promise<boolean> {
   }
 }
 
+function forward(...args: Array<string>): void {
+  if (platform === "android")
+    run(adb, ["-s", serial ?? "", "reverse", ...args]);
+}
+
 async function hasSentAfterLeaving(target: Target): Promise<boolean> {
   const calls: Array<string> = [];
   const server = createServer((request, response) => {
@@ -653,10 +658,6 @@ async function hasSentAfterLeaving(target: Target): Promise<boolean> {
     });
   });
   const port = await listen(server, "127.0.0.1");
-  const forward = (...args: Array<string>): void => {
-    if (platform === "android")
-      run(adb, ["-s", serial ?? "", "reverse", ...args]);
-  };
   forward(`tcp:${port}`, `tcp:${port}`);
   const url = `http://127.0.0.1:${port}`;
   const wanted = [
@@ -776,12 +777,13 @@ const holdsSocket: Step = {
       socket.write(
         `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${key}\r\n\r\n`,
       );
-      Readable.from(repeated(message, count)).pipe(socket);
+      Readable.from(repeated(message, count)).pipe(socket, { end: false });
       setTimeout(() => {
         read = request.socket.bytesWritten - socket.writableLength;
       }, 1500);
     });
     const port = await listen(server, "127.0.0.1");
+    forward(`tcp:${port}`, `tcp:${port}`);
     try {
       await target.read(
         `globalThis.got = 0, globalThis.socket = Object.assign(new WebSocket("ws://127.0.0.1:${port}/"), { binaryType: "arraybuffer", onopen: () => { const end = performance.now() + 2500; while (performance.now() < end); }, onmessage: ({ data }) => { got += data.byteLength; } }), 0`,
@@ -794,9 +796,30 @@ const holdsSocket: Step = {
         );
       return isWhole && read > 0 && read <= limit;
     } finally {
+      forward("--remove", `tcp:${port}`);
       open.socket?.destroy();
       server.close();
     }
+  },
+};
+
+const closesMidFrame: Step = {
+  name: "a page that closes while its frames wait leaves the next page alone",
+  check: async (target) => {
+    for (let round = 0; round < 5; round += 1) {
+      await target.read(
+        `window.isOld = true, setTimeout(() => { const fill = (length) => { const end = performance.now() + length; while (performance.now() < end) { document.body.append(document.createElement("p")); document.body.getBoundingClientRect(); } }; setTimeout(() => fill(300), 0); fill(100); location.reload(); fill(300); }, 1), 0`,
+      );
+      if (
+        !(await isShowing(
+          target,
+          `window.isOld !== true && ${LATE_BUTTON} != null`,
+          "true",
+        ))
+      )
+        return false;
+    }
+    return true;
   },
 };
 
@@ -1860,19 +1883,17 @@ const APPS: Record<string, App> = {
               text(".hashed"),
               "Hashed main | worker 242 cfd26861 progress 2 order 1 2 1 2 3 3 lab NotSupportedError offered 242 124750",
             ),
-            ...(platform === "ios"
-              ? [
-                  acts(
-                    [
-                      "eval",
-                      '[...document.querySelectorAll("button")].find((button) => button.textContent === "Shade").click()',
-                    ],
-                    text(".shaded"),
-                    "Shaded and back",
-                  ),
-                  holdsSocket,
-                ]
-              : []),
+            platform === "ios"
+              ? acts(
+                  [
+                    "eval",
+                    '[...document.querySelectorAll("button")].find((button) => button.textContent === "Shade").click()',
+                  ],
+                  text(".shaded"),
+                  "Shaded and back",
+                )
+              : closesMidFrame,
+            holdsSocket,
             keepsResultsApart,
           ]
         : []),
