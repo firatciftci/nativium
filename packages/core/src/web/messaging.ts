@@ -551,6 +551,7 @@ function forward(worker: Worker, request: Array<unknown>): void {
         headers as Array<[string, string]>,
         (body as ArrayBuffer | null) ?? null,
         hasCredentials === true,
+        null,
       );
       break;
     }

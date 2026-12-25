@@ -745,6 +745,8 @@ void sn_layer_tile(const SnLayer *layer, float width, float height, float ratio,
 
 uint32_t sn_csp_check(SnStr policy, SnStr directive, SnStr url);
 
+SnStr sn_keepalive_next(SnStr state, uint16_t status, SnStr headers);
+
 size_t sn_font_palette(SnStr program,
                        const uint8_t *table,
                        size_t len,

@@ -1317,13 +1317,14 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     out.setValueAtIndex(rt, 1, engine->_screen[1] > 0 ? engine->_screen[1] : engine->_viewport[1]);
     return out;
   });
-  method(host, "request", 6, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+  method(host, "request", 7, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
     [engine->_delegate engineRequest:target(rt, args[0])
                               method:string(rt, args[1])
                                  url:string(rt, args[2])
                              headers:headerList(rt, args[3])
                                 body:count >= 5 ? bodyData(rt, args[4]) : nil
-                         credentials:!args[5].isBool() || args[5].getBool()];
+                         credentials:!args[5].isBool() || args[5].getBool()
+                           keepalive:count >= 7 && args[6].isString() ? string(rt, args[6]) : nil];
     return jsi::Value::undefined();
   });
   __weak id<SNEngineDelegate> delegate = _delegate;

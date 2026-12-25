@@ -67,7 +67,7 @@ internal class ServiceRuntime(private val context: Context, private val origin: 
       }
     if (current == 0L) return
     nativeTerminate(current)
-    network.cancelAll()
+    network.leave()
     scope.cancel()
     cache.flush()
   }

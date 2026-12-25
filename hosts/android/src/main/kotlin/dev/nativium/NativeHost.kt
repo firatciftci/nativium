@@ -518,8 +518,15 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
     cancels: IntArray,
   ) = view.apply(frame, count, strings, removed, loads, sources, cancels)
 
-  fun request(id: Int, method: String, url: String, headers: Array<String>, body: ByteArray?, credentials: Boolean) =
-    page.network.request(id, method, url, headers, body, credentials)
+  fun request(
+    id: Int,
+    method: String,
+    url: String,
+    headers: Array<String>,
+    body: ByteArray?,
+    credentials: Boolean,
+    keepalive: String?,
+  ) = page.network.request(id, method, url, headers, body, credentials, keepalive)
 
   fun requestSync(
     method: String,

@@ -348,7 +348,7 @@ public class NativiumView @JvmOverloads public constructor(
     tracks.stop()
     compositor?.stop()
     probe?.stop()
-    network.cancelAll()
+    network.leave()
     images.cancelAll()
     longPresses.clear()
     nativeViews.clear()

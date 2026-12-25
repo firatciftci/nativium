@@ -177,6 +177,7 @@ export type Host = Backend & {
     headers: Array<[string, string]>,
     body: ArrayBuffer | null,
     hasCredentials: boolean,
+    keepalive: string | null,
   ) => void;
   cancelRequest?: (id: number) => void;
   requestSync?: (

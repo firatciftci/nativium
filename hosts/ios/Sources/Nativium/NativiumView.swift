@@ -342,7 +342,7 @@ final class Answer<Value>: @unchecked Sendable {
   public func reset() {
     if let focusedControl { programmatic { _ = focusedControl.resignFirstResponder() } }
     contentEditor.end()
-    transport.cancelAll()
+    transport.leave()
     sweep?.stop()
     sweep = nil
     engine?.close()
@@ -1120,9 +1120,11 @@ final class Answer<Value>: @unchecked Sendable {
   }
 
   public func engineRequest(
-    _ request: UInt32, method: String, url: String, headers: Array<Array<String>>, body: Data?, credentials: Bool
+    _ request: UInt32, method: String, url: String, headers: Array<Array<String>>, body: Data?, credentials: Bool,
+    keepalive: String?
   ) {
-    transport.start(request, method: method, url: url, headers: headers, body: body, credentials: credentials)
+    transport.start(
+      request, method: method, url: url, headers: headers, body: body, credentials: credentials, keepalive: keepalive)
   }
 
   nonisolated public func engineRequestSync(
@@ -1598,7 +1600,6 @@ final class Answer<Value>: @unchecked Sendable {
       guard let next = sameOrigin(url) else { return false }
       self.url = next
     }
-    transport.leave()
     return true
   }
 

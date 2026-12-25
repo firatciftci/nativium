@@ -1,4 +1,6 @@
+import { Buffer } from "node:buffer";
 import { CookieJar } from "tough-cookie";
+import { binding } from "#binding";
 import type { HeadlessStub } from "./headless-natives.ts";
 import type { Host } from "./host.ts";
 import type { ClipboardEntry } from "./web/clipboard.ts";
@@ -81,6 +83,67 @@ function slice(bytes: Uint8Array): ArrayBuffer {
   ) as ArrayBuffer;
 }
 
+async function send(
+  url: string,
+  init: RequestInit,
+  jar: CookieJar | null,
+): Promise<globalThis.Response> {
+  const headers = new Headers(init.headers);
+  const cookie = jar?.getCookieStringSync(url) ?? "";
+  if (cookie !== "") headers.set("cookie", cookie);
+  const response = await nodeFetch(url, {
+    ...init,
+    headers,
+    redirect: "manual",
+  });
+  if (jar != null)
+    for (const line of response.headers.getSetCookie())
+      jar.setCookieSync(line, url, { loose: true, ignoreError: true });
+  return response;
+}
+
+const keepalive = binding as {
+  keepaliveNext: (
+    state: string,
+    status: number,
+    headers: string,
+  ) => string | null;
+};
+
+async function carryOn(
+  state: string,
+  response: globalThis.Response,
+  cookies: CookieJar,
+  signal: AbortSignal,
+): Promise<void> {
+  await response.body?.cancel();
+  const next = keepalive.keepaliveNext(
+    state,
+    response.status,
+    JSON.stringify([...response.headers]),
+  );
+  if (next == null) return;
+  const hop = JSON.parse(next) as {
+    method: string;
+    url: string;
+    headers: Array<[string, string]>;
+    body: string | null;
+    hasCredentials: boolean;
+    state: string;
+  };
+  const answer = await send(
+    hop.url,
+    {
+      method: hop.method,
+      headers: hop.headers,
+      body: hop.body == null ? null : Buffer.from(hop.body, "base64"),
+      signal,
+    },
+    hop.hasCredentials ? cookies : null,
+  );
+  await carryOn(hop.state, answer, cookies, signal);
+}
+
 export async function transfer(
   host: Host,
   id: number,
@@ -88,28 +151,30 @@ export async function transfer(
   init: RequestInit,
   signal: AbortSignal,
   jar: CookieJar | null,
+  kept: {
+    state: string;
+    cookies: CookieJar;
+    isAlive: () => boolean;
+    answered: () => void;
+  } | null = null,
 ): Promise<void> {
   try {
-    const headers = new Headers(init.headers);
-    const cookie = jar?.getCookieStringSync(url) ?? "";
-    if (cookie !== "") headers.set("cookie", cookie);
-    const response = await nodeFetch(url, {
-      ...init,
-      headers,
-      redirect: "manual",
-      signal,
-    });
-    if (jar != null)
-      for (const line of response.headers.getSetCookie())
-        jar.setCookieSync(line, url, { loose: true, ignoreError: true });
+    const response = await send(url, { ...init, signal }, jar);
+    if (kept?.isAlive() === false) {
+      await carryOn(kept.state, response, kept.cookies, signal);
+      return;
+    }
+    kept?.answered();
     host.responded?.(id, response.status, response.statusText, response.url, [
       ...response.headers.entries(),
     ]);
     const chunks = response.body ?? [];
-    for await (const chunk of chunks) host.received?.(id, slice(chunk));
+    for await (const chunk of chunks) {
+      host.received?.(id, slice(chunk));
+    }
     host.completed?.(id, null);
   } catch (error) {
-    if (!signal.aborted)
+    if (!signal.aborted && kept?.isAlive() !== false)
       host.completed?.(
         id,
         error instanceof Error ? error.message : String(error),

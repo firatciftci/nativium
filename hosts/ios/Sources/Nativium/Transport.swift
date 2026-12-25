@@ -40,18 +40,21 @@ enum LocalRoute: Sendable {
 
 @MainActor
 final class Transport: NSObject, URLSessionDataDelegate {
-  private nonisolated static let syncSession = URLSession(
+  nonisolated static let detachedSession = URLSession(
     configuration: .default, delegate: ManualRedirects(), delegateQueue: nil)
+  private static let keptFor = DispatchTimeInterval.seconds(30)
   weak var engine: SNEngine?
   var local: (URL, String) -> LocalRoute? = { _, _ in nil }
   private var session: URLSession?
   private var files: Set<UInt32> = []
   private var requests: Dictionary<Int, UInt32> = [:]
   private var tasks: Dictionary<UInt32, URLSessionDataTask> = [:]
-  private var leaving: Set<UInt32>?
+  private var keepalives: Dictionary<Int, (state: String, deadline: DispatchTime?)> = [:]
+  private var hops: Dictionary<UInt32, KeepaliveHop> = [:]
 
   func start(
-    _ id: UInt32, method: String, url: String, headers: Array<Array<String>>, body: Data?, credentials: Bool
+    _ id: UInt32, method: String, url: String, headers: Array<Array<String>>, body: Data?, credentials: Bool,
+    keepalive: String?
   ) {
     guard let target = URL(string: url) else {
       engine?.completed(id, error: "Failed to fetch: \(url) is not a valid URL")
@@ -76,6 +79,7 @@ final class Transport: NSObject, URLSessionDataDelegate {
     self.session = session
     let task = session.dataTask(with: request)
     requests[task.taskIdentifier] = id
+    keepalives[task.taskIdentifier] = keepalive.map { ($0, nil) }
     tasks[id] = task
     task.resume()
   }
@@ -108,7 +112,7 @@ final class Transport: NSObject, URLSessionDataDelegate {
     return output
   }
 
-  private nonisolated static func request(
+  nonisolated static func request(
     _ target: URL, method: String, headers: Array<Array<String>>, credentials: Bool
   ) -> URLRequest {
     var request = URLRequest(url: target)
@@ -211,7 +215,7 @@ final class Transport: NSObject, URLSessionDataDelegate {
     request.httpBody = body
     let result = SyncResult()
     let done = DispatchSemaphore(value: 0)
-    let task = syncSession.dataTask(with: request) { data, response, error in
+    let task = detachedSession.dataTask(with: request) { data, response, error in
       result.data = data
       result.response = response
       result.error = error
@@ -242,7 +246,7 @@ final class Transport: NSObject, URLSessionDataDelegate {
     return [["content-length", String(size)], ["content-type", type]]
   }
 
-  private nonisolated static func headerList(_ response: URLResponse) -> Array<Array<String>> {
+  nonisolated static func headerList(_ response: URLResponse) -> Array<Array<String>> {
     let http = response as? HTTPURLResponse
     var headers: Array<Array<String>> = []
     for (name, value) in http?.allHeaderFields ?? [:] {
@@ -272,35 +276,49 @@ final class Transport: NSObject, URLSessionDataDelegate {
 
   func cancel(_ id: UInt32) {
     files.remove(id)
+    hops[id] = nil
     guard let task = tasks.removeValue(forKey: id) else { return }
     requests[task.taskIdentifier] = nil
+    keepalives[task.taskIdentifier] = nil
     task.cancel()
   }
 
   func leave() {
-    if leaving == nil { leaving = Set(tasks.keys) }
-  }
-
-  func cancelAll() {
     files.removeAll()
-    for id in leaving ?? Set(tasks.keys) { cancel(id) }
-    leaving = nil
+    let deadline = DispatchTime.now() + Self.keptFor
+    for hop in hops.values { hop.send(until: deadline) }
+    hops = [:]
+    for task in tasks.values {
+      if keepalives[task.taskIdentifier] == nil {
+        task.cancel()
+      } else {
+        keepalives[task.taskIdentifier]?.deadline = deadline
+        DispatchQueue.global().asyncAfter(deadline: deadline) { [weak task] in task?.cancel() }
+      }
+    }
     tasks = [:]
     requests = [:]
   }
 
   func invalidate() {
-    cancelAll()
-    session?.invalidateAndCancel()
+    leave()
+    session?.finishTasksAndInvalidate()
     session = nil
   }
 
-  private func responded(_ task: URLSessionDataTask, _ response: URLResponse) {
-    guard let id = requests[task.taskIdentifier] else { return }
+  private func responded(_ task: URLSessionDataTask, _ response: URLResponse) -> URLSession.ResponseDisposition {
+    let kept = keepalives.removeValue(forKey: task.taskIdentifier)
+    let hop = kept.flatMap { KeepaliveHop.after($0.state, response) }
+    guard let id = requests[task.taskIdentifier] else {
+      if let deadline = kept?.deadline { hop?.send(until: deadline) }
+      return .cancel
+    }
+    hops[id] = hop
     let status = (response as? HTTPURLResponse)?.statusCode ?? 200
     engine?.responded(
       id, status: status, statusText: reasons[status] ?? "", url: response.url?.absoluteString ?? "",
       headers: Self.headerList(response))
+    return .allow
   }
 
   private func received(_ task: URLSessionDataTask, _ data: Data) {
@@ -309,6 +327,7 @@ final class Transport: NSObject, URLSessionDataDelegate {
   }
 
   private func completed(_ task: URLSessionTask, _ error: (any Error)?) {
+    keepalives[task.taskIdentifier] = nil
     guard let id = requests.removeValue(forKey: task.taskIdentifier) else { return }
     tasks[id] = nil
     engine?.completed(id, error: error.map { "Failed to fetch: \($0.localizedDescription)" })
@@ -318,8 +337,7 @@ final class Transport: NSObject, URLSessionDataDelegate {
     _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
     completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void
   ) {
-    MainActor.assumeIsolated { responded(dataTask, response) }
-    completionHandler(.allow)
+    completionHandler(MainActor.assumeIsolated { responded(dataTask, response) })
   }
 
   nonisolated func urlSession(

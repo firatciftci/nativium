@@ -3339,6 +3339,25 @@ pub unsafe extern "C" fn sn_csp_check(policy: SnStr, directive: SnStr, url: SnSt
     crate::csp::check(&policy, &directive, &url)
 }
 
+thread_local! {
+    static KEEPALIVE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+/// # Safety
+/// `state` and `headers` must be valid. `state` is what the page sent with a keepalive request, and
+/// `headers` is the answer's header list as JSON. Returns the request that continues it after the
+/// page is gone as JSON, or an empty string when it ends here. The result stays valid until the next
+/// call on this thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_keepalive_next(state: SnStr, status: u16, headers: SnStr) -> SnStr {
+    let state = unsafe { state.to_string() };
+    let headers = unsafe { headers.to_string() };
+    KEEPALIVE.with_borrow_mut(|next| {
+        *next = crate::keepalive::next(&state, status, &headers).unwrap_or_default();
+        SnStr::of(next)
+    })
+}
+
 /// # Safety
 /// `program` must be valid, `table` must point to `len` readable bytes, and `out` to `capacity`
 /// writable colors. Resolves a font palette program from the `*` font settings entry against the

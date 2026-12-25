@@ -603,6 +603,86 @@ async function hasLeftTwice(target: Target): Promise<boolean> {
   }
 }
 
+async function hasSentAfterLeaving(target: Target): Promise<boolean> {
+  const calls: Array<string> = [];
+  const server = createServer((request, response) => {
+    let body = "";
+    request.on("data", (chunk: Buffer) => {
+      body += chunk.toString();
+    });
+    request.on("end", () => {
+      calls.push(`${request.method} ${request.url} ${body}`.trim());
+      const headers = {
+        "access-control-allow-origin": request.headers.origin ?? "*",
+        "access-control-allow-headers": "content-type",
+      };
+      if (request.url === "/beacon")
+        setTimeout(() => {
+          response.writeHead(307, { ...headers, location: "/moved" });
+          response.end();
+        }, 2000);
+      else if (request.url === "/endless")
+        setTimeout(() => {
+          response.writeHead(200, headers);
+          const writing = setInterval(() => {
+            response.write("a".repeat(1024));
+          }, 5);
+          response.on("close", () => {
+            clearInterval(writing);
+            calls.push("closed /endless");
+          });
+        }, 2000);
+      else
+        setTimeout(
+          () => {
+            response.writeHead(204, headers);
+            response.end();
+          },
+          request.method === "OPTIONS" ? 2000 : 0,
+        );
+    });
+  });
+  const port = await listen(server, "127.0.0.1");
+  const forward = (...args: Array<string>): void => {
+    if (platform === "android")
+      run(adb, ["-s", serial ?? "", "reverse", ...args]);
+  };
+  forward(`tcp:${port}`, `tcp:${port}`);
+  const url = `http://127.0.0.1:${port}`;
+  const wanted = [
+    "closed /endless",
+    "OPTIONS /json",
+    "POST /beacon left",
+    "POST /endless",
+    "POST /json {}",
+    "POST /moved left",
+  ];
+  try {
+    await target.read(
+      `globalThis.hasAsked = true; setTimeout(() => { navigator.sendBeacon("${url}/beacon", "left"); void fetch("${url}/json", { method: "POST", body: "{}", keepalive: true, headers: { "content-type": "application/json" } }).catch(() => {}); void fetch("${url}/endless", { method: "POST", keepalive: true }).catch(() => {}); location.href = "/?to=left"; }), 1`,
+    );
+    const hasFollowed = await isShowing(
+      target,
+      '(globalThis.hasAsked === true ? "same page" : "next page") + ", " + location.search',
+      "next page, ?to=left",
+    );
+    for (
+      let attempt = 0;
+      attempt < 20 && calls.length < wanted.length;
+      attempt++
+    )
+      await delay(500);
+    const got = calls.toSorted((a, b) => a.localeCompare(b)).join(", ");
+    const hasSent = got === wanted.join(", ");
+    if (!hasSent) say(`  wanted ${wanted.join(", ")}, got ${got}`);
+    return hasFollowed && hasSent;
+  } finally {
+    forward("--remove", `tcp:${port}`);
+    server.closeAllConnections();
+    server.close();
+  }
+}
+
 function deviceShell(...args: Array<string>): string {
   return run(adb, ["-s", serial ?? "", "shell", ...args]);
 }
@@ -1542,6 +1622,14 @@ const APPS: Record<string, App> = {
             {
               name: "a task that navigates twice sends its beacon and ends at the second page",
               check: hasLeftTwice,
+            },
+          ]
+        : []),
+      ...(isPhone
+        ? [
+            {
+              name: "a beacon and a keepalive fetch reach the server after their page is gone",
+              check: hasSentAfterLeaving,
             },
           ]
         : []),

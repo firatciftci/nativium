@@ -899,6 +899,11 @@ pub fn csp_check(policy: String, directive: String, url: String) -> u32 {
     nativium_core::csp::check(&policy, &directive, &url)
 }
 
+#[napi]
+pub fn keepalive_next(state: String, status: u16, headers: String) -> Option<String> {
+    nativium_core::keepalive::next(&state, status, &headers)
+}
+
 #[napi(object)]
 pub struct Delivery {
     pub port: u32,

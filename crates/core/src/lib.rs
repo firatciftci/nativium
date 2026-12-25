@@ -23,6 +23,7 @@ pub mod glyph;
 pub mod grid;
 mod initial;
 mod invalidation;
+pub mod keepalive;
 pub mod layout;
 mod letter;
 mod line;

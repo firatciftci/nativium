@@ -33,9 +33,23 @@ internal class Network(shared: OkHttpClient, private val host: () -> NetworkSink
   private val anonymous = client.newBuilder().cookieJar(CookieJar.NO_COOKIES).build()
   private val main = Handler(Looper.getMainLooper())
   private val calls = ConcurrentHashMap<Int, Any>()
+  private val unanswered = ConcurrentHashMap.newKeySet<Call>()
+  private val hops = ConcurrentHashMap<Int, KeepaliveHop>()
+  private var hasExpired = false
+  private val expire = Runnable {
+    hasExpired = true
+    for (call in unanswered) call.cancel()
+  }
 
-  fun request(id: Int, method: String, url: String, headers: Array<String>, body: ByteArray?, credentials: Boolean) =
-    start(id, method, url, headers, credentials) { type -> payload(method, body, type) }
+  fun request(
+    id: Int,
+    method: String,
+    url: String,
+    headers: Array<String>,
+    body: ByteArray?,
+    credentials: Boolean,
+    keepalive: String? = null,
+  ) = start(id, method, url, headers, credentials, keepalive) { type -> payload(method, body, type) }
 
   fun requestSync(
     method: String,
@@ -111,6 +125,7 @@ internal class Network(shared: OkHttpClient, private val host: () -> NetworkSink
     url: String,
     headers: Array<String>,
     credentials: Boolean,
+    keepalive: String? = null,
     body: (MediaType?) -> RequestBody?,
   ) {
     val call =
@@ -123,9 +138,11 @@ internal class Network(shared: OkHttpClient, private val host: () -> NetworkSink
         return
       }
     calls[id] = call
+    if (keepalive != null) unanswered.add(call)
     call.enqueue(
       object : Callback {
         override fun onFailure(call: Call, e: IOException) {
+          main.post { settle(call) }
           finish(id, call, e.message ?: e.toString())
         }
 
@@ -136,7 +153,16 @@ internal class Network(shared: OkHttpClient, private val host: () -> NetworkSink
             val status = response.code
             val message = response.message
             val finalUrl = response.request.url.toString()
-            main.post { if (calls[id] === call) host().responded(id, status, message, finalUrl, flat) }
+            val hop = keepalive?.let { KeepaliveHop.after(it, response) }
+            main.post {
+              if (calls[id] === call) {
+                settle(call)
+                if (hop != null) hops[id] = hop
+                host().responded(id, status, message, finalUrl, flat)
+              } else {
+                carryOn(call, hop)
+              }
+            }
             val source = response.body.source()
             val buffer = ByteArray(CHUNK)
             try {
@@ -165,16 +191,57 @@ internal class Network(shared: OkHttpClient, private val host: () -> NetworkSink
     }
   }
 
+  private fun carryOn(call: Call, hop: KeepaliveHop?) {
+    if (hop != null && !hasExpired && !call.isCanceled()) send(hop)
+    call.cancel()
+    settle(call)
+  }
+
+  private fun settle(call: Call) {
+    unanswered.remove(call)
+    if (unanswered.isEmpty()) main.removeCallbacks(expire)
+  }
+
+  private fun send(hop: KeepaliveHop) {
+    val request =
+      try {
+        build(hop.method, hop.url, hop.headers) { type -> payload(hop.method, hop.body, type) }
+      } catch (_: IllegalArgumentException) {
+        return
+      }
+    val call = clientFor(hop.hasCredentials).newCall(request)
+    unanswered.add(call)
+    call.enqueue(
+      object : Callback {
+        override fun onFailure(call: Call, e: IOException) {
+          main.post { settle(call) }
+        }
+
+        override fun onResponse(call: Call, response: Response) {
+          val next = response.use { KeepaliveHop.after(hop.state, it) }
+          main.post { carryOn(call, next) }
+        }
+      },
+    )
+  }
+
   fun cancel(id: Int) {
+    hops.remove(id)
     (calls.remove(id) as? Call)?.cancel()
   }
 
-  fun cancelAll() {
-    for (id in calls.keys) cancel(id)
+  fun leave() {
+    for (id in hops.keys) hops.remove(id)?.let(::send)
+    for (id in calls.keys) {
+      val call = calls.remove(id) as? Call ?: continue
+      if (call !in unanswered) call.cancel()
+    }
+    if (unanswered.isNotEmpty()) main.postDelayed(expire, KEPT_MS)
   }
 
   private companion object {
     const val CHUNK = 64 * 1024
+    const val KEPT_MS = 30_000L
     val BODY_METHODS = setOf("POST", "PUT", "PATCH", "PROPPATCH", "REPORT")
   }
 }

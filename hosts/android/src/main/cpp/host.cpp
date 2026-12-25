@@ -2338,9 +2338,10 @@ struct Host {
       }
     }
     jboolean credentials = count < 6 || !args[5].isBool() || args[5].getBool();
-    e->CallVoidMethod(owner, request, id, method, url, headers, body, credentials);
+    jstring keepalive = count > 6 && args[6].isString() ? javaString(e, args[6].asString(rt).utf16(rt)) : nullptr;
+    e->CallVoidMethod(owner, request, id, method, url, headers, body, credentials, keepalive);
     for (jobject ref : {static_cast<jobject>(method), static_cast<jobject>(url), static_cast<jobject>(headers),
-                        static_cast<jobject>(body), static_cast<jobject>(stringClass)}) {
+                        static_cast<jobject>(body), static_cast<jobject>(stringClass), static_cast<jobject>(keepalive)}) {
       if (ref != nullptr) e->DeleteLocalRef(ref);
     }
     check(rt, e);
@@ -2442,7 +2443,7 @@ struct Host {
     bridge.setProperty(rt, "languages", languageList);
     bridge.setProperty(rt, "hardwareConcurrency", static_cast<double>(sysconf(_SC_NPROCESSORS_ONLN)));
     bridge.setProperty(rt, "physicalMemory", static_cast<double>(sysconf(_SC_PHYS_PAGES)) * static_cast<double>(sysconf(_SC_PAGE_SIZE)) / (1024.0 * 1024.0));
-    bridge.setProperty(rt, "request", hostFunction("request", 6, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+    bridge.setProperty(rt, "request", hostFunction("request", 7, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       startRequest(rt, args, count);
       return jsi::Value::undefined();
     }));
@@ -3485,7 +3486,7 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
   host->measure = env->GetMethodID(type, "measure", "(Ljava/lang/String;Ljava/lang/String;FIZFILjava/lang/String;[F)V");
   host->carets = env->GetMethodID(type, "carets", "(Ljava/lang/String;Ljava/lang/String;FIZFILjava/lang/String;Z[F)V");
   host->renderer->render = env->GetMethodID(type, "render", "([II[Ljava/lang/String;[I[I[Ljava/lang/String;[I)V");
-  host->request = env->GetMethodID(type, "request", "(ILjava/lang/String;Ljava/lang/String;[Ljava/lang/String;[BZ)V");
+  host->request = env->GetMethodID(type, "request", "(ILjava/lang/String;Ljava/lang/String;[Ljava/lang/String;[BZLjava/lang/String;)V");
   host->cancelRequest = env->GetMethodID(type, "cancelRequest", "(I)V");
   host->schedule = env->GetMethodID(type, "scheduleTimer", "(IJ)V");
   host->cancel = env->GetMethodID(type, "cancelTimer", "(I)V");
@@ -4509,6 +4510,18 @@ JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeDestroy(JNIEnv* en
   env->DeleteGlobalRef(host->viewSize);
   delete host;
   return JNI_TRUE;
+}
+
+JNIEXPORT jstring JNICALL Java_dev_nativium_KeepaliveKt_keepaliveNext(JNIEnv* env, jclass, jstring state, jint status,
+                                                                      jstring headers) {
+  const char* stateText = env->GetStringUTFChars(state, nullptr);
+  const char* headerText = env->GetStringUTFChars(headers, nullptr);
+  SnStr next = sn_keepalive_next(SnStr{reinterpret_cast<const uint8_t*>(stateText), std::strlen(stateText)}, static_cast<uint16_t>(status),
+                                 SnStr{reinterpret_cast<const uint8_t*>(headerText), std::strlen(headerText)});
+  std::string text(reinterpret_cast<const char*>(next.ptr), next.len);
+  env->ReleaseStringUTFChars(state, stateText);
+  env->ReleaseStringUTFChars(headers, headerText);
+  return text.empty() ? nullptr : env->NewStringUTF(text.c_str());
 }
 
 JNIEXPORT jobjectArray JNICALL Java_dev_nativium_BlobsKt_blobRead(JNIEnv* env, jclass, jstring url) {

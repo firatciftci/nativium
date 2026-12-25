@@ -1,11 +1,10 @@
 import { nativeHost } from "#connection";
 import { dispatch, EventTarget, trust, withEventHandlers } from "#web/events";
-import { beaconBody } from "#web/fetch";
+import { beaconBody, keepalive, KEEPALIVE_QUOTA } from "#web/fetch";
 import { DOMRect } from "#web/geometry";
 import { idl, slotted } from "#web/idl";
 
 const INTERNAL = Symbol("navigator members");
-const BEACON_QUOTA = 65_536;
 const SAFELISTED = new Set([
   "application/x-www-form-urlencoded",
   "multipart/form-data",
@@ -230,7 +229,6 @@ export function navigatorMembers({
 }): Record<string, unknown> {
   const plugins = new PluginArray(INTERNAL);
   const mimeTypes = new MimeTypeArray(INTERNAL);
-  const beacons = { inflight: 0 };
   const context = "Failed to execute 'sendBeacon' on 'Navigator': ";
   return {
     plugins,
@@ -259,8 +257,7 @@ export function navigatorMembers({
           `${context}sendBeacon cannot have a ReadableStream body.`,
         );
       const size = body.bytes.byteLength;
-      if (beacons.inflight + size > BEACON_QUOTA) return false;
-      beacons.inflight += size;
+      if (keepalive.inflight + size > KEEPALIVE_QUOTA) return false;
       const essence = body.type?.split(";", 1)[0]?.trim().toLowerCase();
       void fetch(target.href, {
         method: "POST",
@@ -269,11 +266,7 @@ export function navigatorMembers({
         keepalive: true,
         credentials: "include",
         mode: essence == null || SAFELISTED.has(essence) ? "no-cors" : "cors",
-      })
-        .catch(() => null)
-        .finally(() => {
-          beacons.inflight -= size;
-        });
+      }).catch(() => null);
       return true;
     },
     virtualKeyboard,

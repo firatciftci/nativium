@@ -111,7 +111,8 @@ NS_SWIFT_UI_ACTOR
                   url:(NSString *)url
               headers:(NSArray<NSArray<NSString *> *> *)headers
                  body:(nullable NSData *)body
-          credentials:(BOOL)credentials NS_SWIFT_NAME(engineRequest(_:method:url:headers:body:credentials:));
+          credentials:(BOOL)credentials
+            keepalive:(nullable NSString *)keepalive NS_SWIFT_NAME(engineRequest(_:method:url:headers:body:credentials:keepalive:));
 - (void)engineCancelRequest:(uint32_t)request;
 - (NSArray *)engineRequestSync:(NSString *)method
                            url:(NSString *)url

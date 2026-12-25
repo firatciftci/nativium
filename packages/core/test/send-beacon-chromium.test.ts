@@ -14,7 +14,10 @@ const server = createServer((request, response) => {
   request.on("data", (chunk: Buffer) => chunks.push(chunk));
   request.on("end", () => {
     const body = Buffer.concat(chunks);
-    if (request.url?.startsWith("/beacon") === true)
+    if (
+      request.url?.startsWith("/beacon") === true &&
+      !/\?(?:fetch|beacon)$/u.test(request.url)
+    )
       received.push([
         request.method ?? "",
         request.url,
@@ -83,6 +86,36 @@ it("sends beacons as keepalive POSTs with Chromium's bodies, types, quota, and e
       JSON.parse(String(expected)),
     );
     expect(await delivered()).toEqual(expectedRequests);
+  } finally {
+    await app.destroy();
+  }
+});
+
+const QUOTA = `(async () => {
+  const send = (size) => fetch("/beacon?fetch", { method: "POST", body: "x".repeat(size), keepalive: true }).then((response) => response.status, String);
+  const beacon = (size) => navigator.sendBeacon("/beacon?beacon", "x".repeat(size));
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 500));
+  const seen = [];
+  for (const attempt of [
+    () => [send(65536)],
+    () => [send(65537)],
+    () => [send(40000), send(40000), send(20000)],
+    () => [send(65536), send(1), send(0)],
+    () => [beacon(40000), send(40000)],
+    () => [send(40000), beacon(40000), beacon(20000)],
+  ]) {
+    seen.push(await Promise.all(attempt()));
+    await settle();
+  }
+  return JSON.stringify(seen);
+})()`;
+
+it("shares one quota of 64 KiB between beacons and keepalive fetches, as Chromium does", async () => {
+  const expected = JSON.parse(String(await page.evaluate(QUOTA))) as unknown;
+  expect(expected).toContainEqual([200, "TypeError: Failed to fetch", 200]);
+  const app = launch(Counter, { url: ORIGIN });
+  try {
+    expect(JSON.parse(String(await evaluate(QUOTA)))).toEqual(expected);
   } finally {
     await app.destroy();
   }

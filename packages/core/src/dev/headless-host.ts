@@ -34,6 +34,7 @@ const native = binding as {
 };
 
 const FRAME = 1000 / 60;
+const KEPT_MS = 30_000;
 const hostListeners = new WeakSet<object>();
 const DYNAMIC_IMPORT = /\bimport\s*\(/;
 const EVENTS = 2;
@@ -98,7 +99,7 @@ type Run = {
   onRejection: ((reason: unknown, promise: unknown) => void) | null;
   ticker: ReturnType<typeof setInterval> | null;
   timers: Set<ReturnType<typeof setTimeout>>;
-  requests: Map<number, AbortController>;
+  requests: Map<number, { controller: AbortController; isKept: boolean }>;
   web: HeadlessWeb | null;
   host: Host | null;
 };
@@ -226,7 +227,9 @@ export class HeadlessHost {
     run.ticker = null;
     for (const timer of run.timers) clearTimeout(timer);
     run.timers.clear();
-    for (const controller of run.requests.values()) controller.abort();
+    for (const { controller, isKept } of run.requests.values())
+      if (isKept) setTimeout(() => controller.abort(), KEPT_MS).unref();
+      else controller.abort();
     run.requests.clear();
     run.socket?.close();
     run.socket = null;
@@ -411,9 +414,10 @@ export class HeadlessHost {
       loadFont: (index) => {
         this.loadFont(run, core, host, index);
       },
-      request: (id, method, url, headers, body, hasCredentials) => {
+      request: (id, method, url, headers, body, hasCredentials, keepalive) => {
         const controller = new AbortController();
-        requests.set(id, controller);
+        const entry = { controller, isKept: keepalive != null };
+        requests.set(id, entry);
         void transfer(
           host,
           id,
@@ -421,6 +425,16 @@ export class HeadlessHost {
           { method, headers, body },
           controller.signal,
           hasCredentials ? web.cookies : null,
+          keepalive == null
+            ? null
+            : {
+                state: keepalive,
+                cookies: web.cookies,
+                isAlive: isCurrent,
+                answered: () => {
+                  entry.isKept = false;
+                },
+              },
         ).finally(() => requests.delete(id));
       },
       cookie: (url) => web.cookies.getCookieStringSync(url, { http: false }),
@@ -440,7 +454,7 @@ export class HeadlessHost {
         return [json, data];
       },
       cancelRequest: (id) => {
-        requests.get(id)?.abort();
+        requests.get(id)?.controller.abort();
         web.cancel(id);
       },
       rect: (id) => core.rect(id),

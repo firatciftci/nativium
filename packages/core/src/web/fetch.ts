@@ -1227,6 +1227,7 @@ type Hop = {
   body: Uint8Array<ArrayBuffer> | null;
   stream: ReadableStream<Uint8Array> | null;
   hasCredentials: boolean;
+  keepalive: string | null;
 };
 
 type Wire = {
@@ -1282,6 +1283,8 @@ const REQUEST_BODY_HEADERS = [
   "content-type",
 ];
 export const MAX_REDIRECTS = 20;
+export const KEEPALIVE_QUOTA = 65_536;
+export const keepalive = { inflight: 0 };
 const PREFLIGHT_SECONDS = 5;
 const PREFLIGHT_MAX_SECONDS = 7200;
 const PREFLIGHT_CHECK =
@@ -1460,6 +1463,33 @@ function remembered(answer: Wire): Preflight | null {
   };
 }
 
+function keepaliveState(flow: Flow, isPreflight: boolean): string | null {
+  const { request, payload } = flow;
+  if (!request.keepalive) return null;
+  let binary = "";
+  const bytes = payload ?? new Uint8Array(0);
+  for (const byte of bytes) binary += String.fromCodePoint(byte);
+  return JSON.stringify({
+    isPreflight,
+    client: flow.client,
+    referrer: flow.referrer?.href ?? null,
+    policy: flow.policy,
+    headers: [...flow.headers],
+    extra: userAgentHeaders.get(request) ?? [],
+    userAgent: userAgent(),
+    url: flow.urlList.at(-1),
+    hops: flow.urlList.length,
+    method: flow.method,
+    payload: payload == null ? null : btoa(binary),
+    tainting: flow.tainting,
+    isTainted: flow.isTainted,
+    isBrowser: browserRequests.has(request),
+    mode: request.mode,
+    credentials: request.credentials,
+    redirect: request.redirect,
+  });
+}
+
 function* preflight(
   flow: Flow,
   current: URL,
@@ -1483,6 +1513,7 @@ function* preflight(
     body: null,
     stream: null,
     hasCredentials: false,
+    keepalive: keepaliveState(flow, true),
   };
   answer.discard();
   const reason = preflightFailure(flow, answer, unsafe);
@@ -1529,7 +1560,8 @@ function follow(
   flow.policy = lastPolicy(wire.headers.get("referrer-policy")) || flow.policy;
   if (next.origin !== current.origin) {
     flow.headers.delete("authorization");
-    if (current.origin !== flow.client) flow.isTainted = true;
+    if (current.origin !== flow.client || flow.request.mode === "no-cors")
+      flow.isTainted = true;
   }
   flow.urlList.push(next.href);
 }
@@ -1659,6 +1691,7 @@ function hopOf(flow: Flow, current: URL): Hop {
     hasCredentials:
       credentials === "include" ||
       (credentials === "same-origin" && flow.tainting === "basic"),
+    keepalive: keepaliveState(flow, false),
   };
 }
 
@@ -1771,10 +1804,14 @@ function responseOf(fetched: Fetched): Response {
   return setResponse(response, { url: url.href });
 }
 
+function userAgent(): string | null {
+  return (globalThis.navigator as Navigator | undefined)?.userAgent ?? null;
+}
+
 function outgoing(headers: Headers): Array<[string, string]> {
-  const userAgent = (globalThis.navigator as Navigator | undefined)?.userAgent;
-  if (userAgent != null && !headers.has("user-agent"))
-    headers.set("user-agent", userAgent);
+  const agent = userAgent();
+  if (agent != null && !headers.has("user-agent"))
+    headers.set("user-agent", agent);
   return [...headers.entries()];
 }
 
@@ -1867,8 +1904,15 @@ export function createFetch(
     (globalThis as { location?: { href?: string } }).location?.href ??
     native.baseURL ??
     "about:blank";
+  const reserved = new Map<number, number>();
+  const release = (id: number): void => {
+    keepalive.inflight -= reserved.get(id) ?? 0;
+    reserved.delete(id);
+  };
   const discard = (id: number): void => {
-    if (pending.delete(id)) native.cancelRequest?.(id);
+    if (!pending.delete(id)) return;
+    release(id);
+    native.cancelRequest?.(id);
   };
   native.responded = (id, status, statusText, url, headers) => {
     const entry = pending.get(id);
@@ -1908,6 +1952,7 @@ export function createFetch(
     const entry = pending.get(id);
     if (entry == null) return;
     pending.delete(id);
+    release(id);
     if (error == null) {
       finishResource(entry.resource);
       entry.controller?.close();
@@ -2009,8 +2054,28 @@ export function createFetch(
     hops: number,
   ): Promise<Response> {
     const request = new Request(input, init);
+    request.signal?.throwIfAborted();
+    const size =
+      request.keepalive && !isConnectExempt()
+        ? (payloads.get(request)?.byteLength ?? 0)
+        : 0;
+    if (size > 0 && keepalive.inflight + size > KEEPALIVE_QUOTA) throw failed();
+    keepalive.inflight += size;
+    const current = { id: 0 };
+    try {
+      return await fetchRequest(input, request, hops, current);
+    } finally {
+      if (pending.has(current.id)) reserved.set(current.id, size);
+      else keepalive.inflight -= size;
+    }
+  }
+  async function fetchRequest(
+    input: string | URL | Request,
+    request: Request,
+    hops: number,
+    current: { id: number },
+  ): Promise<Response> {
     const { signal } = request;
-    signal?.throwIfAborted();
     const policies = isConnectExempt() ? null : policyState.current();
     const location =
       policies == null || policies.policies.length === 0
@@ -2034,7 +2099,6 @@ export function createFetch(
         : (payloads.get(request) ??
           (request.body == null ? null : await request.bytes()));
     signal?.throwIfAborted();
-    const current = { id: 0 };
     const resource = startResource(
       request.url,
       (input instanceof Request ? initiators.get(input) : null) ?? "fetch",
@@ -2071,6 +2135,7 @@ export function createFetch(
           headers,
           bufferOf(hop.body),
           hop.hasCredentials,
+          native.worker == null ? hop.keepalive : null,
         );
       });
     };
