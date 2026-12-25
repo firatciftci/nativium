@@ -254,20 +254,9 @@ pub fn label(element: &Element, language: &str) -> &'static str {
     }
 }
 
-fn luminance(color: Rgba) -> f32 {
-    let linear = |channel: f32| {
-        if channel <= 0.040_45 {
-            channel / 12.92
-        } else {
-            ((channel + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
-}
-
 pub fn contrast(a: Rgba, b: Rgba) -> f32 {
     let [light, dark] = {
-        let (x, y) = (luminance(a), luminance(b));
+        let (x, y) = (crate::values::luminance(a), crate::values::luminance(b));
         [x.max(y), x.min(y)]
     };
     (light + 0.05) / (dark + 0.05)

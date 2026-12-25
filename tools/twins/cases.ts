@@ -3,6 +3,7 @@ export type TwinCase = {
   open?: string;
   setup?: string;
   reference?: "browser";
+  only?: "ios";
   tap?: string;
   androidTap?: string;
   androidDialog?: string;
@@ -42,7 +43,20 @@ function audit(
   };
 }
 
+const CONTROLS = `<div><button>Edit</button> <button disabled>Locked</button> <button type="submit">Send</button> <button type="submit" disabled>Sent</button></div>
+<div><button style="background: rgb(0, 128, 0); color: white; padding: 8px 16px; border-radius: 8px">Styled</button> <button style="border: 2px solid rgb(255, 0, 0)">Framed</button> <button style="font-size: 20px">Large</button></div>
+<div><input type="checkbox" switch checked aria-label="On"> <input type="checkbox" switch aria-label="Off"></div>
+<div><input type="checkbox" switch checked disabled aria-label="Stuck on"> <input type="checkbox" switch disabled aria-label="Stuck off"></div>
+<input type="checkbox" switch checked aria-label="Red" style="accent-color: rgb(255, 0, 0); width: 100px; height: 50px">
+<progress value="0.4" aria-label="Upload"></progress><progress value="0.7" aria-label="Styled bar" style="accent-color: rgb(255, 0, 0); height: 30px"></progress>
+<div><meter value="0.6" aria-label="Good"></meter> <meter value="0.6" low="0.7" high="0.8" optimum="0.9" aria-label="Poor"></meter></div>`;
+
 export const auditCases: Record<string, TwinCase> = {
+  controls: audit(CONTROLS, { only: "ios" }),
+  "controls-dark": audit(
+    `<style>:root { color-scheme: dark; background: black; }</style>${CONTROLS}`,
+    { only: "ios" },
+  ),
   switch: audit(
     `<label><input type="checkbox" switch checked> Wi-Fi</label><label><input type="checkbox" checked> Remember me</label>`,
   ),

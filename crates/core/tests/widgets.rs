@@ -1,6 +1,6 @@
 use nativium_core::layout::Frame;
 use nativium_core::paint::{Image, Size};
-use nativium_core::style::{ComputedStyle, Env};
+use nativium_core::style::{ComputedStyle, Env, Profile};
 use nativium_core::text::Ahem;
 use nativium_core::tree::{BODY, Pseudo};
 use nativium_core::values::{ColorValue, Rgba};
@@ -354,6 +354,79 @@ fn progress_fills_with_accent_and_animates_when_indeterminate() {
     set(&mut core, busy, "value", "1");
     assert!(part(&mut core, busy, Pseudo::After).is_none());
     assert!(!core.animating());
+}
+
+#[test]
+fn ios_gauges_are_drawn_as_safari_draws_them() {
+    let mut b = Builder::new();
+    let quarter = b.element("progress", &[("value", "0.25")]);
+    let busy = b.element("progress", &[]);
+    let empty = b.element("progress", &[("value", "0")]);
+    let styled = b.element("progress", &[("value", "0.25"), ("style", "border: 0")]);
+    let mirrored = b.element("progress", &[("value", "0.25"), ("dir", "rtl")]);
+    let good = b.element("meter", &[("value", "0.75")]);
+    let bad = b.element(
+        "meter",
+        &[
+            ("value", "0.2"),
+            ("low", "0.4"),
+            ("high", "0.8"),
+            ("optimum", "0.9"),
+        ],
+    );
+    let none = b.element("meter", &[]);
+    let mut core = b.core();
+    core.set_env(Env {
+        profile: Profile::Ios,
+        ..core.env()
+    });
+    assert_eq!(
+        local(&mut core, quarter, Pseudo::Before),
+        [0.0, 3.0, 160.0, 10.0]
+    );
+    let track = style(&mut core, quarter, Pseudo::Before);
+    assert_eq!(rgba(track.border_color[0]), [255, 255, 255, 255]);
+    assert_eq!(rgba(track.background_color), [228, 228, 229, 255]);
+    assert_eq!(
+        local(&mut core, quarter, Pseudo::After),
+        [1.0, 4.0, 39.5, 8.0]
+    );
+    assert_eq!(
+        rgba(style(&mut core, quarter, Pseudo::After).background_color),
+        [0, 136, 255, 255]
+    );
+    assert_eq!(
+        local(&mut core, mirrored, Pseudo::After),
+        [119.5, 4.0, 39.5, 8.0]
+    );
+    assert!(part(&mut core, empty, Pseudo::After).is_none());
+    assert_eq!(
+        rgba(style(&mut core, styled, Pseudo::Before).background_color),
+        [128, 128, 128, 255]
+    );
+    assert_eq!(local(&mut core, busy, Pseudo::After), [1.0, 4.0, 39.5, 8.0]);
+    core.tick(501.0);
+    let bar = local(&mut core, busy, Pseudo::After);
+    assert!(close(bar[0], 1.0 + 0.5 * 118.5), "{bar:?}");
+    core.tick(1751.0);
+    let bar = local(&mut core, busy, Pseudo::After);
+    assert!(close(bar[0], 1.0 + 0.25 * 118.5), "{bar:?}");
+    assert_eq!(
+        local(&mut core, good, Pseudo::Before),
+        [1.0, 1.0, 78.0, 14.0]
+    );
+    assert_eq!(
+        local(&mut core, good, Pseudo::After),
+        [-18.5, 1.0, 78.0, 14.0]
+    );
+    let value = style(&mut core, good, Pseudo::After);
+    assert_eq!(rgba(value.background_color), [52, 199, 89, 255]);
+    assert!(value.svg.clip_shape.is_some());
+    assert_eq!(
+        rgba(style(&mut core, bad, Pseudo::After).background_color),
+        [255, 56, 60, 255]
+    );
+    assert!(part(&mut core, none, Pseudo::After).is_none());
 }
 
 #[test]

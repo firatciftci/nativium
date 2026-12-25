@@ -67,9 +67,13 @@ const CHROME = "com.android.chrome";
 const CHROME_FLAGS = "/data/local/tmp/chrome-command-line";
 const platform = process.env.SN_SIMULATOR_UDID == null ? "android" : "ios";
 const device = platform === "ios" ? simulator() : emulator();
-const names = Object.keys(twinCases).filter(
-  (name) => only.length === 0 || only.includes(name),
-);
+const names = Object.entries(twinCases)
+  .filter(
+    ([name, twin]) =>
+      (only.length === 0 || only.includes(name)) &&
+      (twin.only ?? platform) === platform,
+  )
+  .map(([name]) => name);
 const server = new SnapshotServer();
 let lab: Dev | undefined;
 const logs = path.join(tmpdir(), "nativium-ui-twins", device);

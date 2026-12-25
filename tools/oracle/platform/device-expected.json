@@ -17,7 +17,7 @@
     "ui/ios-details-summary-a11y",
     "ui/ios-dialog-twin-a11y",
     "ui/ios-file-input-a11y",
-    "ui/ios-form-controls-drawn",
+    "ui/ios-meter-level-a11y",
     "ui/ios-navigation-bar-main",
     "ui/ios-picker-accessory-toolbar",
     "ui/ios-selection-highlight",
@@ -178,6 +178,22 @@
     },
     "twins": {
       "ios": {
+        "controls": {
+          "item": "ui/ios-meter-level-a11y",
+          "bug": "a meter with low, high, and optimum values doesn't say its level, where Safari adds \"critical value\" to its number",
+          "differences": [
+            "+ other \"Poor\" value=\"0.6\"",
+            "- other \"Poor\" value=\"0.6, critical value\""
+          ]
+        },
+        "controls-dark": {
+          "item": "ui/ios-meter-level-a11y",
+          "bug": "a meter with low, high, and optimum values doesn't say its level, where Safari adds \"critical value\" to its number",
+          "differences": [
+            "+ other \"Poor\" value=\"0.6\"",
+            "- other \"Poor\" value=\"0.6, critical value\""
+          ]
+        },
         "dialog": {
           "item": "ui/ios-dialog-twin-a11y",
           "bug": "the Tier 2 dialog exposes a dismiss popup, a web dialog wrapper, and its title as a header value, and its text field reports its placeholder as its value, where the SwiftUI twin exposes a static header and an empty field; the dialog is as tall as its content at the bottom of the screen and draws a plain Save button, where the twin's sheet fills the screen and tints it blue",
@@ -199,11 +215,10 @@
         },
         "switch": {
           "item": "ui/ios-switch-label-a11y",
-          "bug": "switch labels Wi-Fi and Remember me aren't exposed as static text as Safari does; the switch is drawn as a checkbox where Safari draws a green switch, and Safari's checkbox box includes its label (ui/ios-form-controls-drawn)",
+          "bug": "switch labels Wi-Fi and Remember me aren't exposed as static text as Safari does, and Safari's checkbox is larger and its box includes its label",
           "differences": [
             "- staticText \"Wi-Fi\" [staticText]",
             "- staticText \"Remember me\" [staticText]",
-            "drawn differently: switch \"Wi-Fi\" value=\"1\" [toggle]",
             "drawn differently: switch \"Remember me\" value=\"1\" [toggle]"
           ]
         },
@@ -247,14 +262,6 @@
             "- other \"Horizontal scroll bar, 1 page\" value=\"0%\" [adjustable]"
           ]
         },
-        "progress": {
-          "item": "ui/ios-form-controls-drawn",
-          "bug": "progress and meter bars are drawn as Chromium draws them, not as Safari does",
-          "differences": [
-            "drawn differently: other \"Waiting\" value=\"0\"",
-            "drawn differently: other \"Storage\" value=\"0.6\""
-          ]
-        },
         "details": {
           "item": "ui/ios-details-summary-a11y",
           "bug": "the details summary is one button named More where Safari names it \"More, More\" with a ▼ More value",
@@ -263,11 +270,6 @@
             "- button \"More, More\" [button]",
             "- button \"More\" value=\"▼ More\" [button staticText]"
           ]
-        },
-        "html-dialog": {
-          "item": "ui/ios-form-controls-drawn",
-          "bug": "buttons are drawn as Chromium draws them, not as Safari does",
-          "differences": ["drawn differently: button \"OK\" [button]"]
         }
       },
       "android": {

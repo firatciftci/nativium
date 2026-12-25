@@ -865,6 +865,50 @@ button:disabled {
   border-color: rgba(118, 118, 118, 0.3);
 }
 
+@media (-internal-profile: ios) {
+  input:is([type="button" i], [type="submit" i], [type="reset" i]),
+  input[type="file" i]::file-selector-button,
+  button {
+    padding-block: 0;
+    padding-inline: round(to-zero, 1em, 1px);
+    border: 1px solid -apple-system-background;
+    font: 11px system-ui;
+    background-color: -apple-system-opaque-secondary-fill;
+    color: -apple-system-label;
+  }
+
+  input[type="submit" i],
+  button:is([type="submit" i], [type="menu" i]) {
+    background-color: -apple-system-blue;
+    color: white;
+  }
+
+  input:is([type="button" i], [type="submit" i], [type="reset" i]):disabled,
+  input[type="file" i]:disabled::file-selector-button,
+  button:disabled {
+    border-color: -apple-system-background;
+    background-color: -apple-system-opaque-secondary-fill-disabled;
+    color: -apple-system-tertiary-label;
+  }
+
+  input[type="file" i] {
+    font: 11px system-ui;
+  }
+
+  input[type="file" i]:disabled {
+    color: rgba(60, 60, 67, 0.3);
+  }
+
+  input[type="checkbox" i][switch] {
+    margin: 0;
+    font: 11px system-ui;
+  }
+
+  progress {
+    overflow: clip;
+  }
+}
+
 fieldset {
   min-inline-size: min-content;
   margin-inline: 2px;
@@ -879,6 +923,12 @@ fieldset {
 
 a:focus-visible {
   outline-offset: 1px;
+}
+
+@media (-internal-profile: ios) {
+  :focus-visible {
+    outline: auto 3px -apple-system-blue;
+  }
 }
 
 legend {

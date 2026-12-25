@@ -2,16 +2,21 @@ use std::rc::Rc;
 
 use crate::generated::{Content, Item};
 use crate::paint::{Direction, Gradient, Image, Shape, Size, Stop};
+use crate::shape::ClipShape;
 use crate::style::{BorderStyle, ComputedStyle, Display, Position, VerticalAlign};
+use crate::theme::apple;
 use crate::tree::{Element, Pseudo};
 use crate::values::{self, ColorValue, Len, Rgba};
 
 pub const TRACK_LENGTH: f32 = 129.0;
-pub const PROGRESS_FRAME: f64 = 125.0;
-pub const PROGRESS_FRAMES: u32 = 20;
+const PROGRESS_FRAME: f64 = 125.0;
+const PROGRESS_FRAMES: u32 = 20;
+const APPLE_PROGRESS_FRAME: f64 = 1000.0 / 60.0;
+const APPLE_PROGRESS_FRAMES: u32 = 120;
 
 const THUMB: f32 = 16.0;
 const TRACK: f32 = 8.0;
+const APPLE_BAR: f32 = 8.0;
 const RADIUS: f32 = 40.0;
 const ICON: f32 = 16.0;
 const NO_REPEAT: u8 = 3;
@@ -171,6 +176,18 @@ pub struct Facts<'a> {
     pub initial: &'a ComputedStyle,
     pub disabled: bool,
     pub frame: Option<u32>,
+    pub apple: bool,
+    pub reduced_motion: bool,
+}
+
+impl Facts<'_> {
+    fn is_apple_gauge(&self) -> bool {
+        self.apple && has_look(self.style, true)
+    }
+}
+
+fn has_look(style: &ComputedStyle, apple: bool) -> bool {
+    style.appearance && !(apple && style.author_box)
 }
 
 pub fn number(text: Option<&str>) -> Option<f64> {
@@ -276,9 +293,9 @@ pub fn progress_position(element: &Element) -> Option<f64> {
     Some(value / max)
 }
 
-pub fn spins(element: &Element, style: &ComputedStyle) -> bool {
+fn spins(element: &Element, style: &ComputedStyle, apple: bool) -> bool {
     Widget::of(element) == Some(Widget::Progress)
-        && style.appearance
+        && has_look(style, apple)
         && element.attr("value").is_none()
 }
 
@@ -441,6 +458,13 @@ fn centered_bar(style: &mut ComputedStyle) {
 
 pub fn style(widget: Widget, pseudo: Pseudo, facts: &Facts<'_>) -> Option<ComputedStyle> {
     match (widget, pseudo) {
+        (Widget::Meter, Pseudo::Before | Pseudo::After) if facts.is_apple_gauge() => {
+            apple_meter(facts, pseudo == Pseudo::After)
+        }
+        (Widget::Progress, Pseudo::Before) if facts.is_apple_gauge() => {
+            Some(apple_progress_track(facts))
+        }
+        (Widget::Progress, Pseudo::After) if facts.is_apple_gauge() => apple_progress_fill(facts),
         (Widget::Range, Pseudo::Before) => Some(range_track(facts)),
         (Widget::Range, Pseudo::After) => Some(range_thumb(facts)),
         (Widget::Color, Pseudo::Before) => Some(swatch(facts)),
@@ -551,13 +575,96 @@ fn swatch(facts: &Facts<'_>) -> ComputedStyle {
     swatch
 }
 
+fn px_pct(px: f32, pct: f32) -> Len {
+    Len { px, pct, expr: 0 }
+}
+
+fn apple_meter(facts: &Facts<'_>, is_value: bool) -> Option<ComputedStyle> {
+    let host = facts.style;
+    let (ratio, region) = meter(facts.element);
+    let mut pill = part(facts, Display::Block);
+    pill.position = Position::Relative;
+    pill.margin[1] = Some(Len::px(1.0));
+    pill.margin[3] = Some(Len::px(1.0));
+    pill.height = Some(px_pct(-2.0, 100.0));
+    round(&mut pill, 9999.0);
+    if !is_value {
+        pill.inset[0] = Some(Len::px(1.0));
+        pill.background_color = ColorValue::Rgba(apple("-apple-system-opaque-fill", host.dark));
+        return Some(pill);
+    }
+    let missing = 1.0 - ratio as f32;
+    let shift = if host.rtl { missing } else { -missing };
+    let color = match region {
+        Region::Optimum => "-apple-system-green",
+        Region::Suboptimum => "-apple-system-yellow",
+        Region::EvenLessGood => "-apple-system-red",
+    };
+    pill.inset[0] = Some(px_pct(3.0, -100.0));
+    pill.inset[3] = Some(px_pct(-2.0 * shift, 100.0 * shift));
+    pill.background_color = ColorValue::Rgba(apple(color, host.dark));
+    let side = |by: f32| px_pct(0.0, 100.0 * by);
+    Rc::make_mut(&mut pill.svg).clip_shape = Some(Rc::new(ClipShape {
+        shape: Some(crate::shape::Shape::Inset {
+            sides: [Len::ZERO, side(shift), Len::ZERO, side(-shift)],
+            radii: pill.border_radius,
+        }),
+        reference: 0,
+    }));
+    (ratio > 0.0).then_some(pill)
+}
+
+fn apple_progress_track(facts: &Facts<'_>) -> ComputedStyle {
+    let dark = facts.style.dark;
+    let mut track = part(facts, Display::Block);
+    track.position = Position::Relative;
+    track.inset[0] = Some(px_pct(-APPLE_BAR / 2.0 - 1.0, 50.0));
+    track.height = Some(Len::px(APPLE_BAR));
+    outline(&mut track, 1.0, apple("-apple-system-background", dark));
+    round(&mut track, APPLE_BAR / 2.0 + 1.0);
+    track.background_color = ColorValue::Rgba(apple("-apple-system-opaque-fill", dark));
+    track
+}
+
+fn apple_progress_fill(facts: &Facts<'_>) -> Option<ComputedStyle> {
+    let host = facts.style;
+    let color = crate::theme::tint(host);
+    let (start, size, alpha) = match (facts.frame, progress_position(facts.element)) {
+        (Some(frame), _) => {
+            let half = APPLE_PROGRESS_FRAMES / 2;
+            let step = frame.min(APPLE_PROGRESS_FRAMES - frame) as f32 / half as f32;
+            if facts.reduced_motion {
+                (0.0, 1.0, 0.3 + 0.3 * step)
+            } else {
+                (0.75 * step, 0.25, 1.0)
+            }
+        }
+        (None, Some(position)) if position > 0.0 => (0.0, position as f32, 1.0),
+        _ => return None,
+    };
+    let mut fill = part(facts, Display::Block);
+    fill.position = Position::Relative;
+    fill.inset[0] = Some(px_pct(-APPLE_BAR * 1.5 - 2.0, 50.0));
+    fill.height = Some(Len::px(APPLE_BAR));
+    fill.width = Some(px_pct(-2.0 * size, 100.0 * size));
+    let side = if host.rtl { 1 } else { 3 };
+    fill.margin[side] = Some(px_pct(1.0 - 2.0 * start, 100.0 * start));
+    fill.margin[4 - side] = Some(Len::ZERO);
+    round(&mut fill, APPLE_BAR / 2.0);
+    fill.background_color = ColorValue::Rgba(Rgba {
+        a: color.a * alpha,
+        ..color
+    });
+    Some(fill)
+}
+
 fn meter_bar(facts: &Facts<'_>) -> ComputedStyle {
     let host = facts.style;
     let mut bar = part(facts, Display::Block);
     centered_bar(&mut bar);
     let (ratio, region) = meter(facts.element);
     let dark = host.dark;
-    if host.appearance {
+    if has_look(host, facts.apple) {
         let value = match region {
             Region::Optimum => scheme(dark, hex(0x10_7c_10), hex(0x74_b3_74)),
             Region::Suboptimum => scheme(dark, hex(0xff_b9_00), hex(0xf2_c8_12)),
@@ -627,7 +734,7 @@ fn progress_bar(facts: &Facts<'_>) -> ComputedStyle {
     let host = facts.style;
     let mut bar = part(facts, Display::Block);
     let position = progress_position(facts.element);
-    if !host.appearance {
+    if !has_look(host, facts.apple) {
         bar.height = Some(pct(1.0));
         bar.box_sizing = taffy::BoxSizing::BorderBox;
         bar.background_color = ColorValue::Rgba(Rgba::rgb8(128, 128, 128));
@@ -665,7 +772,7 @@ fn progress_bar(facts: &Facts<'_>) -> ComputedStyle {
     bar
 }
 
-pub fn pill_offset(frame: u32) -> f32 {
+fn pill_offset(frame: u32) -> f32 {
     let frame = frame % PROGRESS_FRAMES;
     let half = PROGRESS_FRAMES / 2;
     let step = if frame < half {
@@ -716,13 +823,14 @@ impl crate::Core {
         pseudo: Pseudo,
         initial: &ComputedStyle,
     ) -> Option<ComputedStyle> {
+        let apple = self.env.profile == crate::style::Profile::Ios;
         let frame = if widget == Widget::Progress && pseudo == Pseudo::After {
             let element = self.tree.element(id)?;
             let style = self.styles[id].as_deref()?;
-            if spins(element, style) {
+            if spins(element, style, apple) {
                 let now = self.animation.time();
                 let entry = self.spinners.entry(id).or_insert((now, 0));
-                entry.1 = frame_at(now - entry.0);
+                entry.1 = frame_at(now - entry.0, apple);
                 Some(entry.1)
             } else {
                 self.spinners.remove(&id);
@@ -737,6 +845,8 @@ impl crate::Core {
             initial,
             disabled: self.tree.is_disabled(id),
             frame,
+            apple,
+            reduced_motion: self.env.reduced_motion,
         };
         style(widget, pseudo, &facts)
     }
@@ -746,6 +856,7 @@ impl crate::Core {
             return false;
         }
         let now = self.animation.time();
+        let apple = self.env.profile == crate::style::Profile::Ios;
         let tree = &self.tree;
         let styles = &self.styles;
         let mut stepped = Vec::new();
@@ -756,10 +867,10 @@ impl crate::Core {
                         .get(id)
                         .and_then(Option::as_ref)
                         .is_some_and(|style| {
-                            style.display != Display::None && spins(element, style)
+                            style.display != Display::None && spins(element, style, apple)
                         })
                 });
-            if is_spinning && frame_at(now - start) != frame {
+            if is_spinning && frame_at(now - start, apple) != frame {
                 stepped.push(id);
             }
             is_spinning
@@ -772,8 +883,13 @@ impl crate::Core {
     }
 }
 
-fn frame_at(elapsed: f64) -> u32 {
-    ((elapsed.max(0.0) / PROGRESS_FRAME).floor() as u64 % u64::from(PROGRESS_FRAMES)) as u32
+fn frame_at(elapsed: f64, apple: bool) -> u32 {
+    let (frame, frames) = if apple {
+        (APPLE_PROGRESS_FRAME, APPLE_PROGRESS_FRAMES)
+    } else {
+        (PROGRESS_FRAME, PROGRESS_FRAMES)
+    };
+    ((elapsed.max(0.0) / frame).floor() as u64 % u64::from(frames)) as u32
 }
 
 pub fn size(widget: Widget, node: &mut taffy::Style) {

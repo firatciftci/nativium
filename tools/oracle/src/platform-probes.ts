@@ -86,6 +86,108 @@ export const platformProbes: Record<string, (tools: PlatformTools) => unknown> =
       return out;
     },
 
+    formControls() {
+      const host = document.createElement("div");
+      host.style.font = "16px system-ui";
+      document.body.append(host);
+      const buttons = [
+        "",
+        "disabled",
+        'type="submit"',
+        'type="submit" disabled',
+        'type="reset"',
+        'type="menu"',
+        'type="other"',
+        'style="background: rgb(0, 128, 0)"',
+        'style="background: rgb(0, 128, 0)" disabled',
+        'style="background: none"',
+        'style="background-image: none"',
+        'style="border: 0"',
+        'style="border-radius: 4px"',
+        'style="appearance: none"',
+        'style="appearance: none" disabled',
+        'style="appearance: none" type="submit"',
+        'style="padding: 4px 20px"',
+        'style="color: rgb(255, 0, 0)"',
+        'style="font-size: 20px"',
+        'style="height: 60px"',
+        'style="height: 10px; width: 120px"',
+        'style="width: 120px"',
+        'style="min-height: 44px"',
+        'style="min-height: 5px"',
+        'style="box-shadow: 0 0 0 2px red"',
+        'style="accent-color: rgb(255, 0, 0)" type="submit"',
+        'style="color-scheme: dark"',
+        'style="color-scheme: dark" disabled',
+        'style="color-scheme: dark" type="submit"',
+        'style="writing-mode: vertical-rl"',
+        'style="padding: 0"',
+        'style="box-sizing: content-box"',
+        'style="min-height: 50%"',
+        'style="display: flex"',
+        'style="background: rgb(0, 128, 0)" type="submit" disabled',
+        'style="color: rgb(255, 0, 0)" type="submit"',
+        'style="accent-color: rgb(255, 230, 0)" type="submit"',
+      ];
+      const switches = [
+        "",
+        "width: 40px",
+        "height: 20px",
+        "width: 100px; height: 50px",
+        "width: 10px; height: 10px",
+        "margin: 5px",
+        "padding: 6px",
+        "max-width: 40px",
+        "font-size: 32px",
+        "border: 2px solid red",
+        "writing-mode: vertical-rl",
+        "appearance: none",
+      ];
+      const cases = [
+        ...buttons.map((attributes) => `<button ${attributes}></button>`),
+        ...switches.map(
+          (style) => `<input type="checkbox" switch checked style="${style}">`,
+        ),
+        `<input type="button">`,
+        `<input type="submit" value="">`,
+        `<input type="reset" value="" disabled>`,
+        `<progress></progress>`,
+        `<progress value="0.4" style="height: 30px"></progress>`,
+        `<progress value="0.4" style="border: 2px solid red"></progress>`,
+        `<meter value="0.6"></meter>`,
+        `<meter value="0.6" style="width: 150px; font-size: 30px"></meter>`,
+      ];
+      const styles = [
+        "margin",
+        "padding",
+        "border-top-width",
+        "border-top-style",
+        "border-top-color",
+        "background-color",
+        "font-family",
+        "font-size",
+        "box-sizing",
+        "appearance",
+        "vertical-align",
+      ];
+      const out = cases.map((html) => {
+        host.innerHTML = html;
+        const element = host.firstElementChild as HTMLElement;
+        const computed = getComputedStyle(element);
+        const { width, height } = element.getBoundingClientRect();
+        return {
+          html,
+          box: [width, height].map((side) => side.toFixed(1)).join(" "),
+          "min-height": Number(computed.minHeight.replace("px", "")).toFixed(1),
+          ...Object.fromEntries(
+            styles.map((name) => [name, computed.getPropertyValue(name)]),
+          ),
+        };
+      });
+      host.remove();
+      return out;
+    },
+
     selectionDirection() {
       const host = document.createElement("div");
       document.body.append(host);

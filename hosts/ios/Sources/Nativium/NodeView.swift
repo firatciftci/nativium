@@ -206,7 +206,7 @@ struct Node {
     if control == 1 { return .field }
     if control == 2 { return .area }
     if scroll != 0, id != 0 { return .scroller }
-    if control == 3 || control == 4 { return .toggle }
+    if [3, 4, 7, 8].contains(control) { return .toggle }
     if !image.isEmpty { return .image }
     if svg != 0 { return .vector }
     return text.isEmpty ? .box : .text
@@ -360,6 +360,7 @@ final class NodeView: UIView {
 
   private(set) var textLayer: TextLayer?
   private var toggle: ToggleLayer?
+  private var slider: SwitchLayer?
   private var menuArrow: CAShapeLayer?
   private var imageClip: CALayer?
   private var imageLayer: CALayer?
@@ -869,6 +870,21 @@ final class NodeView: UIView {
     } else {
       toggle?.removeFromSuperlayer()
       toggle = nil
+    }
+
+    if node.visible, node.appearance, node.control == 7 || node.control == 8 {
+      let slider = self.slider ?? SwitchLayer()
+      if self.slider == nil {
+        layer.addSublayer(slider)
+        self.slider = slider
+      }
+      slider.frame = CGRect(origin: .zero, size: size)
+      slider.look = SwitchLook(
+        size: size, isOn: node.checked, isDisabled: node.disabled, isDark: node.isDark, isMirrored: node.rtl,
+        isVertical: node.control == 8, accent: node.accent)
+    } else {
+      slider?.removeFromSuperlayer()
+      slider = nil
     }
 
     if node.visible, node.appearance, node.control == 5 || node.control == 6 {

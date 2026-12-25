@@ -1937,6 +1937,42 @@ fn modern(color: DynamicColor, space: ColorSpace, missing: [bool; 3]) -> Rgba {
     }
 }
 
+fn linear(channel: f32) -> f32 {
+    if channel <= 0.040_45 {
+        channel / 12.92
+    } else {
+        ((channel + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+pub(crate) fn luminance(color: Rgba) -> f32 {
+    0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+}
+
+pub(crate) fn with_luminance(color: Rgba, target: f32) -> Rgba {
+    let own = luminance(color);
+    let [r, g, b] = if own > 0.0 {
+        [color.r, color.g, color.b].map(|channel| linear(channel) * target / own)
+    } else {
+        [1.204_8, 0.948_3, 0.908_9].map(|channel| channel * target)
+    };
+    let gamma = |value: f32| {
+        let value = value.clamp(0.0, 1.0);
+        if value <= 0.003_130_8 {
+            value * 12.92
+        } else {
+            1.055 * value.powf(1.0 / 2.4) - 0.055
+        }
+    };
+    Rgba {
+        r: gamma(r),
+        g: gamma(g),
+        b: gamma(b),
+        a: color.a,
+        modern: None,
+    }
+}
+
 pub(crate) fn system_color(name: &str, dark: bool) -> Option<Rgba> {
     let name = name.to_ascii_lowercase();
     let name = match name.as_str() {

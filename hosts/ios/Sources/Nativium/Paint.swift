@@ -1015,10 +1015,7 @@ func drawBorders(
 final class OutlineLayer: CALayer {
   private var ring: CGRect = .zero
   private var radii = Array(repeating: CGSize.zero, count: 4)
-  private var width: CGFloat = 0
   private var edges: Edges?
-  private var auto = false
-  private var color: CGColor?
 
   override init() {
     super.init()
@@ -1037,17 +1034,15 @@ final class OutlineLayer: CALayer {
     width: CGFloat, style: UInt8, color: SnColor, shades: (dark: SnColor, light: SnColor), offset: CGFloat,
     size: CGSize, radii: Array<CGSize>
   ) {
-    auto = style == 1
-    let ring = auto ? max(2, width) : width
+    let auto = style == 1
+    let ring = auto ? 3 : width
     let outer = CGRect(origin: .zero, size: size).insetBy(dx: -offset - ring, dy: -offset - ring)
     frame = outer
     self.ring = CGRect(origin: .zero, size: outer.size)
     self.radii = grow(radii, by: offset + ring)
-    self.width = ring
-    self.color = color.cgColor
     let dark = shades.dark.cgColor
     let light = shades.light.cgColor
-    let solid = Array(repeating: color.cgColor, count: 4)
+    let solid = Array(repeating: auto ? color.cgColor?.copy(alpha: CGFloat(color.a) / 2) : color.cgColor, count: 4)
     let topLeft = { (first: CGColor?, second: CGColor?) in [first, second, second, first] }
     let (colors, inner, code): (Array<CGColor?>, Array<CGColor?>, UInt8) =
       switch style {
@@ -1065,15 +1060,7 @@ final class OutlineLayer: CALayer {
   }
 
   override func draw(in context: CGContext) {
-    guard let edges else { return }
-    drawBorders(context, ring, radii: radii, edges)
-    guard auto else { return }
-    let (inside, insideRadii) = insetBox(ring, radii, Array(repeating: width, count: 4))
-    let (hole, holeRadii) = insetBox(inside, insideRadii, [1, 1, 1, 1])
-    context.addPath(roundedPath(inside, radii: insideRadii))
-    context.addPath(roundedPath(hole, radii: holeRadii))
-    context.setFillColor(UIColor.white.cgColor)
-    context.fillPath(using: .evenOdd)
+    if let edges { drawBorders(context, ring, radii: radii, edges) }
   }
 }
 

@@ -386,6 +386,8 @@ impl SnBorderImage {
 
 pub const MENU_LIST: u8 = 5;
 pub const MENU_LIST_BUTTON: u8 = 6;
+pub const SWITCH: u8 = 7;
+pub const VERTICAL_SWITCH: u8 = 8;
 
 #[repr(C)]
 pub struct SnPaint {
@@ -1016,6 +1018,9 @@ fn node_of(
         }
     });
     let outline_color = style.paint.outline_color.resolve(style.color);
+    let is_switch = control.is_some()
+        && core.env().profile == crate::style::Profile::Ios
+        && element.is_some_and(crate::tree::Element::is_switch);
     let theme = if is_box && used.is_none() {
         core.theme(node.node, style, [frame.width, frame.height])
     } else {
@@ -1124,7 +1129,7 @@ fn node_of(
         },
         text: text.map_or(SnStr::EMPTY, SnStr::of),
         baseline,
-        rtl: rtl || menu && style.rtl,
+        rtl: rtl || (menu || is_switch) && style.rtl,
         word_spacing,
         color: if economy {
             economy_text(style.text.fill_color.resolve(style.color)).into()
@@ -1142,14 +1147,22 @@ fn node_of(
             TextAlign::Justify => 3,
             _ => 0,
         },
-        control: control.map_or(
-            match (menu, style.author_box) {
-                (false, _) => 0,
-                (true, false) => MENU_LIST,
-                (true, true) => MENU_LIST_BUTTON,
-            },
-            Control::code,
-        ),
+        control: if is_switch {
+            if crate::layout::writing::Mode::of(style).vertical() {
+                VERTICAL_SWITCH
+            } else {
+                SWITCH
+            }
+        } else {
+            control.map_or(
+                match (menu, style.author_box) {
+                    (false, _) => 0,
+                    (true, false) => MENU_LIST,
+                    (true, true) => MENU_LIST_BUTTON,
+                },
+                Control::code,
+            )
+        },
         checked,
         indeterminate,
         pressed,
@@ -1161,9 +1174,13 @@ fn node_of(
                 Some(_) => theme.is_some(),
                 None => menu,
             },
-        accent: style
-            .accent_color
-            .map_or(transparent, |color| color.resolve(style.color).into()),
+        accent: style.accent_color.map_or(transparent, |color| {
+            if is_switch {
+                crate::theme::tint(style).into()
+            } else {
+                color.resolve(style.color).into()
+            }
+        }),
         placeholder_color: style.placeholder.as_ref().map_or(
             SnColor {
                 r: 117.0 / 255.0,

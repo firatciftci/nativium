@@ -1,7 +1,8 @@
 use nativium_core::layout::Paint;
 use nativium_core::style::{Env, Profile};
 use nativium_core::text::Ahem;
-use nativium_core::tree::{BODY, Pseudo};
+use nativium_core::tree::{BODY, Pseudo, State};
+use nativium_core::values::Rgba;
 use nativium_core::vector::Command;
 use nativium_core::{Core, op};
 
@@ -279,6 +280,387 @@ fn temporal_inputs_without_appearance_drop_the_chooser_look() {
         ["clip"]
     );
     assert_eq!(computed(Profile::Android, "", &["overflow-x"]), ["visible"]);
+}
+
+type Attrs = &'static [(&'static str, &'static str)];
+type Painted = (bool, Attrs, [f32; 2], [u8; 4], f32);
+
+fn apple_control(tag: &str, attrs: &[(&str, &str)]) -> (Core, u32) {
+    let mut b = Builder::new();
+    let id = b.element(tag, attrs);
+    if tag == "button" {
+        b.text(id, "Edit");
+    }
+    let mut core = b.core();
+    core.set_env(Env {
+        profile: Profile::Ios,
+        ..core.env()
+    });
+    (core, id)
+}
+
+#[test]
+fn ios_buttons_take_the_styles_safari_computes() {
+    let names = [
+        "height",
+        "min-height",
+        "padding-top",
+        "padding-left",
+        "background-color",
+        "color",
+    ];
+    let gray = "rgb(233, 233, 234)";
+    let blue = "rgb(0, 136, 255)";
+    let label = "rgb(0, 0, 0)";
+    let cases: [(&str, Attrs, [&str; 6]); 17] = [
+        ("button", &[], ["20px", "20px", "0px", "11px", gray, label]),
+        (
+            "button",
+            &[("disabled", "")],
+            [
+                "20px",
+                "20px",
+                "0px",
+                "11px",
+                "rgb(238, 238, 239)",
+                "rgba(60, 60, 67, 0.298)",
+            ],
+        ),
+        (
+            "button",
+            &[("type", "submit")],
+            ["20px", "20px", "0px", "11px", blue, "rgb(255, 255, 255)"],
+        ),
+        (
+            "input",
+            &[("type", "reset")],
+            ["20px", "20px", "0px", "11px", gray, label],
+        ),
+        (
+            "button",
+            &[("style", "background: rgb(0, 128, 0)")],
+            ["13px", "0px", "0px", "6px", "rgb(0, 128, 0)", blue],
+        ),
+        (
+            "button",
+            &[("style", "border-radius: 4px")],
+            ["13px", "0px", "0px", "6px", gray, blue],
+        ),
+        (
+            "button",
+            &[("style", "appearance: none")],
+            ["13px", "0px", "0px", "6px", gray, blue],
+        ),
+        (
+            "button",
+            &[(
+                "style",
+                "border: 0; color: -apple-system-label; padding: 0 1em",
+            )],
+            ["11px", "0px", "0px", "11px", gray, label],
+        ),
+        (
+            "button",
+            &[("style", "color: rgb(255, 0, 0)")],
+            ["20px", "20px", "0px", "11px", gray, "rgb(255, 0, 0)"],
+        ),
+        (
+            "button",
+            &[("style", "padding: 4px 20px")],
+            ["21px", "20px", "4px", "20px", gray, label],
+        ),
+        (
+            "button",
+            &[("style", "font-size: 17px")],
+            ["30.9062px", "30.9091px", "0px", "17px", gray, label],
+        ),
+        (
+            "button",
+            &[("style", "height: 60px")],
+            ["60px", "20px", "0px", "11px", gray, label],
+        ),
+        (
+            "button",
+            &[("style", "height: 10px; width: 120px")],
+            ["10px", "0px", "0px", "11px", gray, label],
+        ),
+        (
+            "button",
+            &[("style", "min-height: 44px")],
+            ["44px", "44px", "0px", "11px", gray, label],
+        ),
+        (
+            "button",
+            &[("style", "min-height: 5px")],
+            ["20px", "20px", "0px", "11px", gray, label],
+        ),
+        (
+            "button",
+            &[("style", "box-shadow: 0 0 0 2px red")],
+            ["20px", "20px", "0px", "11px", gray, label],
+        ),
+        (
+            "button",
+            &[("style", "accent-color: red"), ("type", "submit")],
+            ["20px", "20px", "0px", "11px", blue, "rgb(255, 255, 255)"],
+        ),
+    ];
+    for (tag, attrs, expected) in cases {
+        let (mut core, id) = apple_control(tag, attrs);
+        core.frame(id);
+        let actual = names.map(|name| core.css_value(id, name).unwrap_or_default());
+        assert_eq!(actual, expected, "{tag} {attrs:?}");
+    }
+}
+
+#[test]
+fn ios_controls_with_safaris_look_take_no_box_shadow() {
+    let cases: [(&str, Attrs, &str); 3] = [
+        ("button", &[("style", "box-shadow: 0 0 0 2px red")], "none"),
+        (
+            "input",
+            &[
+                ("type", "checkbox"),
+                ("switch", ""),
+                ("style", "box-shadow: 0 0 0 2px red"),
+            ],
+            "none",
+        ),
+        (
+            "button",
+            &[("style", "border: 0; box-shadow: 0 0 0 2px red")],
+            "rgb(255, 0, 0) 0px 0px 0px 2px",
+        ),
+    ];
+    for (tag, attrs, expected) in cases {
+        let (mut core, id) = apple_control(tag, attrs);
+        core.frame(id);
+        assert_eq!(
+            core.css_value(id, "box-shadow").as_deref(),
+            Some(expected),
+            "{tag} {attrs:?}"
+        );
+    }
+}
+
+#[test]
+fn an_ios_switch_shows_none_of_its_own_background() {
+    let attrs: [(&str, &str); 4] = [
+        ("type", "checkbox"),
+        ("switch", ""),
+        ("disabled", ""),
+        ("style", "background: red; border: 2px solid red"),
+    ];
+    let (mut core, id) = apple_control("input", &attrs);
+    core.frame(id);
+    let style = core.style(id).expect("style").clone();
+    let look = core.theme(id, &style, [70.0, 31.0]).expect("look");
+    assert_eq!((look.fill, look.border), (Rgba::TRANSPARENT, None));
+}
+
+#[test]
+fn ios_focus_rings_are_safaris_blue() {
+    let (mut core, id) = apple_control("button", &[]);
+    core.apply(&[op::SET_STATE, id, State::FOCUS_VISIBLE], &[])
+        .expect("set state");
+    core.frame(id);
+    assert_eq!(
+        core.css_value(id, "outline").as_deref(),
+        Some("3px auto rgb(0, 136, 255)")
+    );
+}
+
+#[test]
+fn ios_buttons_are_painted_as_safari_paints_them() {
+    let gray = [233, 233, 234, 255];
+    let cases: [Painted; 12] = [
+        (false, &[], [44.0, 20.0], gray, 10.0),
+        (false, &[], [24.0, 20.0], gray, 3.5),
+        (false, &[], [120.0, 60.0], gray, 10.5),
+        (
+            true,
+            &[("style", "color-scheme: dark")],
+            [44.0, 20.0],
+            [38, 38, 41, 255],
+            10.0,
+        ),
+        (
+            false,
+            &[("disabled", "")],
+            [44.0, 20.0],
+            [233, 233, 234, 102],
+            10.0,
+        ),
+        (
+            false,
+            &[("type", "submit")],
+            [44.0, 20.0],
+            [0, 136, 255, 255],
+            10.0,
+        ),
+        (
+            true,
+            &[
+                ("type", "submit"),
+                ("disabled", ""),
+                ("style", "color-scheme: dark"),
+            ],
+            [44.0, 20.0],
+            [0, 145, 255, 102],
+            10.0,
+        ),
+        (
+            false,
+            &[
+                ("type", "submit"),
+                ("style", "accent-color: rgb(255, 0, 0)"),
+            ],
+            [44.0, 20.0],
+            [255, 0, 0, 255],
+            10.0,
+        ),
+        (
+            false,
+            &[("style", "accent-color: rgb(255, 0, 0)")],
+            [44.0, 20.0],
+            gray,
+            10.0,
+        ),
+        (
+            false,
+            &[
+                ("type", "submit"),
+                ("style", "accent-color: rgb(255, 230, 0)"),
+            ],
+            [44.0, 20.0],
+            [210, 189, 0, 255],
+            10.0,
+        ),
+        (
+            true,
+            &[
+                ("type", "submit"),
+                (
+                    "style",
+                    "color-scheme: dark; accent-color: rgb(255, 230, 0)",
+                ),
+            ],
+            [44.0, 20.0],
+            [255, 230, 0, 255],
+            10.0,
+        ),
+        (
+            true,
+            &[
+                ("type", "submit"),
+                ("style", "color-scheme: dark; accent-color: black"),
+            ],
+            [44.0, 20.0],
+            [204, 183, 180, 255],
+            10.0,
+        ),
+    ];
+    for (dark, attrs, size, fill, radius) in cases {
+        let (mut core, id) = apple_control("button", attrs);
+        core.frame(id);
+        let style = core.style(id).expect("style").clone();
+        let look = core.theme(id, &style, size).expect("look");
+        let bytes = |color: Rgba| {
+            [color.r, color.g, color.b, color.a].map(|part| (part * 255.0).round() as u8)
+        };
+        assert_eq!(bytes(look.fill), fill, "{attrs:?}");
+        assert!((look.radius - radius).abs() < 0.01, "{attrs:?}: {look:?}");
+        let ground = if dark { 0 } else { 255 };
+        assert_eq!(look.border.map(bytes), Some([ground, ground, ground, 255]));
+    }
+    let (mut core, id) = apple_control("button", &[("style", "border: 0")]);
+    core.frame(id);
+    let style = core.style(id).expect("style").clone();
+    assert!(core.theme(id, &style, [44.0, 20.0]).is_none());
+}
+
+#[test]
+fn ios_submit_text_stands_out_from_its_tint() {
+    let cases: [(Attrs, &str); 6] = [
+        (&[("type", "submit")], "rgb(255, 255, 255)"),
+        (
+            &[
+                ("type", "submit"),
+                ("style", "accent-color: rgb(255, 230, 0)"),
+            ],
+            "rgb(255, 255, 255)",
+        ),
+        (
+            &[("type", "submit"), ("disabled", "")],
+            "rgba(255, 255, 255, 0.6)",
+        ),
+        (
+            &[
+                ("type", "submit"),
+                (
+                    "style",
+                    "color-scheme: dark; accent-color: rgb(255, 230, 0)",
+                ),
+            ],
+            "rgb(0, 0, 0)",
+        ),
+        (
+            &[
+                ("type", "submit"),
+                ("disabled", ""),
+                (
+                    "style",
+                    "color-scheme: dark; accent-color: rgb(255, 230, 0)",
+                ),
+            ],
+            "rgba(0, 0, 0, 0.3)",
+        ),
+        (
+            &[("type", "submit"), ("style", "color: rgb(255, 0, 0)")],
+            "rgb(255, 0, 0)",
+        ),
+    ];
+    for (attrs, expected) in cases {
+        let (mut core, id) = apple_control("button", attrs);
+        core.frame(id);
+        assert_eq!(
+            core.css_value(id, "-webkit-text-fill-color").as_deref(),
+            Some(expected),
+            "{attrs:?}"
+        );
+    }
+}
+
+#[test]
+fn ios_switches_keep_safaris_size_until_both_sides_are_set() {
+    let cases = [
+        ("", [70.84, 31.0]),
+        ("width: 40px", [70.84, 31.0]),
+        ("height: 20px", [70.84, 31.0]),
+        ("width: 100px; height: 50px", [100.0, 50.0]),
+        ("border: 2px solid red; background: blue", [70.84, 31.0]),
+        ("font-size: 32px", [70.84, 31.0]),
+        ("zoom: 2", [141.7, 62.0]),
+        ("writing-mode: vertical-rl", [31.0, 70.84]),
+        ("appearance: none", [0.0, 0.0]),
+    ];
+    for (style, expected) in cases {
+        let (mut core, id) = apple_control(
+            "input",
+            &[("type", "checkbox"), ("switch", ""), ("style", style)],
+        );
+        let frame = core.absolute_frame(id).expect("frame");
+        assert!(
+            (frame.width - expected[0]).abs() < 0.03 && (frame.height - expected[1]).abs() < 0.03,
+            "{style}: {frame:?}"
+        );
+    }
+    let (mut core, id) = apple_control("input", &[("type", "checkbox"), ("switch", "")]);
+    core.set_env(Env {
+        profile: Profile::Android,
+        ..core.env()
+    });
+    assert_eq!(width(&mut core, id), 13.0);
 }
 
 #[test]

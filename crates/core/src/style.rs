@@ -25,6 +25,7 @@ use crate::paint::{self, Paint};
 use crate::select::{El, PseudoElement};
 use crate::snap::{self, Snap};
 use crate::svg::{self, Svg};
+use crate::theme::Native;
 use crate::tree::{NodeId, Pseudo};
 use crate::typography::{self, Typography};
 use crate::values::{self, ColorValue, Len, Rgba, Units};
@@ -6069,6 +6070,39 @@ pub fn uses_viewport(value: &str) -> bool {
     false
 }
 
+const BARE_BUTTON: [(Profile, &str, &str, &str); 5] = [
+    (
+        Profile::Ios,
+        "padding-top",
+        "round(to-zero, 1em, 1px)",
+        "6px",
+    ),
+    (
+        Profile::Ios,
+        "padding-right",
+        "round(to-zero, 1em, 1px)",
+        "6px",
+    ),
+    (
+        Profile::Ios,
+        "padding-bottom",
+        "round(to-zero, 1em, 1px)",
+        "6px",
+    ),
+    (
+        Profile::Ios,
+        "padding-left",
+        "round(to-zero, 1em, 1px)",
+        "6px",
+    ),
+    (
+        Profile::Ios,
+        "color",
+        "-apple-system-label",
+        "-apple-system-blue",
+    ),
+];
+
 const BARE_CHOOSER: [(Profile, &str, &str, &str); 8] = [
     (Profile::Android, "overflow-x", "visible", "clip"),
     (Profile::Android, "overflow-y", "visible", "clip"),
@@ -6100,21 +6134,58 @@ const BARE_CHOOSER: [(Profile, &str, &str, &str); 8] = [
     ),
 ];
 
-fn bare_chooser(declared: &mut [(String, String)], profile: Profile) {
-    if !declared
-        .iter()
-        .any(|(name, value)| name == "appearance" && value == "none")
-    {
-        return;
-    }
+fn bare_control(
+    declared: &mut [(String, String)],
+    authored: &[String],
+    table: &[(Profile, &str, &str, &str)],
+    profile: Profile,
+) {
     for (name, value) in declared.iter_mut() {
-        if let Some((.., bare)) = BARE_CHOOSER
+        if let Some((.., bare)) = table
             .iter()
             .find(|(p, n, native, _)| *p == profile && n == name && native == value)
+            && !authored.contains(name)
         {
             *value = (*bare).to_owned();
         }
     }
+}
+
+fn drop_shadows(style: &mut ComputedStyle) {
+    if !style.paint.shadows.is_empty() {
+        Rc::make_mut(&mut style.paint).shadows.clear();
+    }
+}
+
+fn size_native_button(style: &mut ComputedStyle, vertical: bool) {
+    let (inline, block, least) = if vertical {
+        (style.height, style.width, &mut style.min_width)
+    } else {
+        (style.width, style.height, &mut style.min_height)
+    };
+    if inline.is_some() && block.is_some() {
+        return;
+    }
+    let own = least
+        .filter(|own| own.is_absolute())
+        .map_or(0.0, |own| own.px);
+    *least = Some(Len::px(own.max(style.font_size * 20.0 / 11.0)));
+}
+
+fn size_native_switch(style: &mut ComputedStyle, vertical: bool) {
+    if style.width.is_some() && style.height.is_some() {
+        return;
+    }
+    let height = 31.0 * style.effective_zoom;
+    let inline = (height * 64.0 / 28.0 * 64.0).floor() / 64.0;
+    let (inline, block) = (Len::px(inline), Len::px(height));
+    let (width, height) = if vertical {
+        (block, inline)
+    } else {
+        (inline, block)
+    };
+    style.width = Some(width);
+    style.height = Some(height);
 }
 
 pub fn media_matches(query: &str, env: &Env) -> bool {
@@ -6350,7 +6421,7 @@ fn element_kind(tree: &crate::tree::Tree, id: NodeId) -> u8 {
     };
     direction
         | u8::from(crate::capability::is_capability(element)) << 2
-        | u8::from(element.labeled_input() == Some(crate::tree::LabeledInput::Temporal)) << 3
+        | Native::of(element).map_or(0, |native| native as u8) << 3
 }
 
 fn shareable(tree: &crate::tree::Tree, id: NodeId, element: &crate::tree::Element) -> bool {
@@ -8763,6 +8834,15 @@ impl Styler {
         let mut declared: Vec<(String, String)> = Vec::new();
         let mut earlier: Vec<(String, String)> = Vec::new();
         let mut important: Vec<String> = Vec::new();
+        let native = lookup.tree.element(id).and_then(|element| {
+            if is_pseudo {
+                (element.labeled_input() == Some(crate::tree::LabeledInput::File))
+                    .then_some(Native::Button)
+            } else {
+                Native::of(element)
+            }
+        });
+        let mut authored: Vec<String> = Vec::new();
         let mut all: Option<String> = None;
         let quirks = env.mode == Mode::Quirks && !is_pseudo;
         let mut agent_margins = [false; 2];
@@ -8815,6 +8895,9 @@ impl Styler {
                 if m.declaration.important && !important.contains(&longhand) {
                     important.push(longhand.clone());
                 }
+                if native.is_some() && m.origin != Origin::Agent {
+                    authored.push(longhand.clone());
+                }
                 let v = if quirks && m.origin != Origin::Agent {
                     quirky_value(&longhand, v)
                 } else {
@@ -8839,13 +8922,25 @@ impl Styler {
             }
         }
 
-        if !is_pseudo
-            && lookup
-                .tree
-                .element(id)
-                .is_some_and(|e| e.labeled_input() == Some(crate::tree::LabeledInput::Temporal))
-        {
-            bare_chooser(&mut declared, env.profile);
+        let author_box = matched.iter().any(|m| {
+            let name = alias(&m.declaration.name).unwrap_or(&m.declaration.name);
+            m.origin == Origin::Author
+                && (name.starts_with("background")
+                    && !matches!(name, "background-repeat" | "background-blend-mode")
+                    || name.starts_with("border")
+                        && !matches!(name, "border-collapse" | "border-spacing"))
+        });
+        let has_look = !declared
+            .iter()
+            .any(|(name, value)| name == "appearance" && value == "none");
+        match native {
+            Some(Native::Temporal) if !has_look => {
+                bare_control(&mut declared, &authored, &BARE_CHOOSER, env.profile);
+            }
+            Some(Native::Button | Native::Submit) if !has_look || author_box => {
+                bare_control(&mut declared, &authored, &BARE_BUTTON, env.profile);
+            }
+            _ => {}
         }
         let mut style = match all.as_deref() {
             Some("initial") => ComputedStyle::inheriting(initial, initial),
@@ -8919,14 +9014,7 @@ impl Styler {
                 && !variant::LONGHANDS.contains(&name.as_str())
                 && !generated::INHERITED.contains(&name.as_str())
         });
-        style.author_box = matched.iter().any(|m| {
-            let name = alias(&m.declaration.name).unwrap_or(&m.declaration.name);
-            m.origin == Origin::Author
-                && (name.starts_with("background")
-                    && !matches!(name, "background-repeat" | "background-blend-mode")
-                    || name.starts_with("border")
-                        && !matches!(name, "border-collapse" | "border-spacing"))
-        });
+        style.author_box = author_box;
         let [cqw, cqh] = if self.dependencies().containers
             || lookup
                 .tree
@@ -9094,6 +9182,25 @@ impl Styler {
             }
         }
         style.rtl = rtl;
+        if env.profile == Profile::Ios && style.appearance {
+            match native {
+                Some(Native::Button | Native::Submit) if !author_box => {
+                    drop_shadows(&mut style);
+                    size_native_button(&mut style, mode.vertical());
+                    if native == Some(Native::Submit)
+                        && !authored.iter().any(|name| name == "color")
+                    {
+                        let color = crate::theme::submit_text(&style, lookup.tree.is_disabled(id));
+                        Rc::make_mut(&mut style.text).fill_color = ColorValue::Rgba(color);
+                    }
+                }
+                Some(Native::Switch) => {
+                    drop_shadows(&mut style);
+                    size_native_switch(&mut style, mode.vertical());
+                }
+                _ => {}
+            }
+        }
         if style
             .anchoring
             .fallbacks

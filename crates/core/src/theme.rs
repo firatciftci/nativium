@@ -1,6 +1,6 @@
 use crate::Core;
 use crate::style::ComputedStyle;
-use crate::tree::{LabeledInput, NodeId, Pseudo, State, Tree, is_pseudo};
+use crate::tree::{Element, LabeledInput, NodeId, Pseudo, State, Tree, is_pseudo};
 use crate::values::Rgba;
 
 const RADIUS: f32 = 2.5;
@@ -8,6 +8,43 @@ const SMALL: f32 = 5.0;
 const DISABLED_ALPHA: f32 = 77.0 / 255.0;
 const DISABLED_FILL_ALPHA: f32 = 153.0 / 255.0;
 const LIGHTEN_ALPHA: f32 = 51.0 / 255.0;
+const TINT_LUMINANCE: f32 = 0.5;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Native {
+    Temporal = 1,
+    Button,
+    Submit,
+    Switch,
+}
+
+impl Native {
+    pub fn of(element: &Element) -> Option<Self> {
+        if element.svg {
+            return None;
+        }
+        if element.tag == "button" {
+            let is_submit = element.attr("type").is_some_and(|kind| {
+                !["button", "reset"]
+                    .iter()
+                    .any(|other| kind.eq_ignore_ascii_case(other))
+            });
+            return Some(if is_submit {
+                Self::Submit
+            } else {
+                Self::Button
+            });
+        }
+        match element.labeled_input() {
+            Some(LabeledInput::Temporal) => Some(Self::Temporal),
+            Some(LabeledInput::Submit) => Some(Self::Submit),
+            Some(LabeledInput::Button | LabeledInput::Reset) => Some(Self::Button),
+            Some(LabeledInput::File) => None,
+            None => element.is_switch().then_some(Self::Switch),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
@@ -144,6 +181,65 @@ fn field(phase: Phase, dark: bool) -> (Rgba, Rgba) {
     (background, border)
 }
 
+pub(crate) fn apple(name: &str, dark: bool) -> Rgba {
+    crate::values::system_color(name, dark).unwrap_or(Rgba::TRANSPARENT)
+}
+
+pub(crate) fn tint(style: &ComputedStyle) -> Rgba {
+    let Some(color) = style.accent_color else {
+        return apple("-apple-system-blue", style.dark);
+    };
+    let color = color.resolve(style.color);
+    if (crate::values::luminance(color) > TINT_LUMINANCE) == style.dark {
+        color
+    } else {
+        crate::values::with_luminance(color, TINT_LUMINANCE)
+    }
+}
+
+fn faded(color: Rgba, alpha: f32) -> Rgba {
+    Rgba {
+        a: color.a * alpha,
+        ..color
+    }
+}
+
+pub(crate) fn submit_text(style: &ComputedStyle, disabled: bool) -> Rgba {
+    let is_light = style
+        .accent_color
+        .is_some_and(|color| crate::values::luminance(color.resolve(style.color)) > TINT_LUMINANCE);
+    let (value, alpha) = if style.dark && is_light {
+        (0, 0.3)
+    } else {
+        (255, 0.6)
+    };
+    gray(value, if disabled { alpha } else { 1.0 })
+}
+
+fn apple_button(native: Native, phase: Phase, style: &ComputedStyle, [w, h]: [f32; 2]) -> Look {
+    let fill = if native == Native::Submit {
+        tint(style)
+    } else {
+        apple("-apple-system-opaque-secondary-fill", style.dark)
+    };
+    let mode = crate::layout::writing::Mode::of(style);
+    let is_large = (if mode.vertical() { w } else { h }) >= 45.0 * style.effective_zoom;
+    let is_square = w < h * 1.5 && h < w * 1.5;
+    Look {
+        part: Part::Button,
+        fill: faded(
+            fill,
+            match phase {
+                Phase::Disabled => 0.4,
+                Phase::Pressed => 0.75,
+                Phase::Hovered | Phase::Normal => 1.0,
+            },
+        ),
+        border: Some(apple("-apple-system-background", style.dark)),
+        radius: w.min(h) * if is_large || is_square { 0.175 } else { 0.5 },
+    }
+}
+
 impl Core {
     pub(crate) fn theme_changed(&mut self, id: NodeId) {
         let file = self.tree.pseudo(id, Pseudo::Before);
@@ -155,7 +251,9 @@ impl Core {
     }
 
     pub fn theme(&self, id: NodeId, style: &ComputedStyle, size: [f32; 2]) -> Option<Look> {
-        let part = part(&self.tree, id)?;
+        let is_switch = self.env.profile == crate::style::Profile::Ios
+            && self.tree.element(id).and_then(Native::of) == Some(Native::Switch);
+        let part = part(&self.tree, id).or(is_switch.then_some(Part::Bare))?;
         if !style.appearance || part != Part::Bare && is_styled(part, style) {
             return None;
         }
@@ -176,8 +274,13 @@ impl Core {
         } else {
             Phase::Normal
         };
-        let is_chooser = self.env.profile == crate::style::Profile::Ios
-            && self.tree.element(host)?.labeled_input() == Some(LabeledInput::Temporal);
+        let native = if self.env.profile != crate::style::Profile::Ios || own {
+            None
+        } else if host == id {
+            Native::of(self.tree.element(host)?)
+        } else {
+            Some(Native::Button)
+        };
         let look = match part {
             Part::Bare => Look {
                 part,
@@ -185,12 +288,13 @@ impl Core {
                 border: None,
                 radius: 0.0,
             },
-            Part::Field if is_chooser => Look {
+            Part::Field if native == Some(Native::Temporal) => Look {
                 part,
                 fill: style.background_color.resolve(style.color),
                 border: Some(style.border_color[0].resolve(style.color)),
                 radius: size[0].min(size[1]) / 2.0,
             },
+            Part::Button if let Some(native) = native => apple_button(native, phase, style, size),
             Part::Button if size[0] < SMALL || size[1] < SMALL => Look {
                 part,
                 fill: button(phase, style.dark).0,

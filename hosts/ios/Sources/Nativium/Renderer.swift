@@ -932,7 +932,7 @@ final class Renderer {
   private func accessibility(_ entry: Entry, _ view: NodeView) {
     let node = entry.node
     let isButton = node.tag == "button"
-    let isToggle = node.control == 3 || node.control == 4
+    let isToggle = [3, 4, 7, 8].contains(node.control)
     let isLabelPart = !isButton && !node.text.isEmpty && button(of: entry) != nil
     view.isAccessibilityElement =
       node.visible && (isButton || isToggle || (!isLabelPart && !node.text.isEmpty && !node.isTextControl))

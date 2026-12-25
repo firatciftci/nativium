@@ -339,6 +339,15 @@ impl Element {
         }
     }
 
+    pub fn is_switch(&self) -> bool {
+        self.tag == "input"
+            && !self.svg
+            && self.attr("switch").is_some()
+            && self
+                .attr("type")
+                .is_some_and(|kind| kind.eq_ignore_ascii_case("checkbox"))
+    }
+
     pub fn chooser_text(&self) -> &str {
         let label = self.label.as_deref().unwrap_or_default();
         label.split(CHOOSER_SAMPLE).next().unwrap_or_default()

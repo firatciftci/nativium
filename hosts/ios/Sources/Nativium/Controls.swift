@@ -654,6 +654,105 @@ final class ToggleLayer: CALayer {
   }
 }
 
+struct SwitchLook: Equatable {
+  var size: CGSize
+  var isOn: Bool
+  var isDisabled: Bool
+  var isDark: Bool
+  var isMirrored: Bool
+  var isVertical: Bool
+  var accent: SnColor
+}
+
+final class SwitchLayer: CALayer {
+  private static let duration = 0.488
+  private let track = CALayer()
+  private let thumb = CALayer()
+
+  var look: SwitchLook? {
+    didSet {
+      if look != oldValue { update(from: oldValue) }
+    }
+  }
+
+  override init() {
+    super.init()
+    track.masksToBounds = true
+    track.cornerCurve = .continuous
+    thumb.cornerCurve = .continuous
+    thumb.shadowColor = CGColor(gray: 0, alpha: 1)
+    thumb.shadowOffset = CGSize(width: 0, height: 2.5)
+    thumb.shadowRadius = 3
+    track.addSublayer(thumb)
+    addSublayer(track)
+  }
+
+  override init(layer: Any) {
+    super.init(layer: layer)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) is not supported")
+  }
+
+  private func update(from old: SwitchLook?) {
+    guard let look else { return }
+    let (length, breadth) =
+      look.isVertical ? (look.size.height, look.size.width) : (look.size.width, look.size.height)
+    let height = min(length * 28 / 64, breadth)
+    let width = height * 64 / 28
+    let margin = height / 14
+    let size = CGSize(width: width * 36 / 64, height: height - 2 * margin)
+    let isAtEnd = look.isOn != look.isMirrored
+    let along = isAtEnd ? width - margin - size.width / 2 : margin + size.width / 2
+    let traits = UITraitCollection.current.modifyingTraits {
+      $0.userInterfaceStyle = look.isDark ? .dark : .light
+    }
+    let ground: CGFloat = look.isDark ? 0 : 1
+    let color = { (value: UIColor) in value.resolvedColor(with: traits).cgColor }
+    let fill = look.isOn ? look.accent.cgColor ?? color(.systemGreen) : color(.tertiaryLabel)
+    let shown = blend(fill, over: ground, by: look.isDisabled ? 0.5 : 1)
+    let position = look.isVertical ? CGPoint(x: height / 2, y: along) : CGPoint(x: along, y: height / 2)
+    if let old, old.isOn != look.isOn {
+      let move = CASpringAnimation(keyPath: "position")
+      move.mass = 1
+      move.stiffness = 438.649
+      move.damping = 31.4159
+      move.fromValue = thumb.presentation()?.position ?? thumb.position
+      move.duration = Self.duration
+      thumb.add(move, forKey: "position")
+      let tint = CABasicAnimation(keyPath: "backgroundColor")
+      tint.fromValue = track.presentation()?.backgroundColor ?? track.backgroundColor
+      tint.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+      tint.duration = Self.duration
+      track.add(tint, forKey: "backgroundColor")
+    }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    track.frame =
+      look.isVertical
+      ? CGRect(x: (look.size.width - height) / 2, y: 0, width: height, height: width)
+      : CGRect(x: 0, y: (look.size.height - height) / 2, width: width, height: height)
+    track.cornerRadius = height / 2
+    track.backgroundColor = shown
+    thumb.bounds.size = look.isVertical ? CGSize(width: size.height, height: size.width) : size
+    thumb.cornerRadius = size.height / 2
+    thumb.backgroundColor = CGColor(gray: look.isDisabled && look.isDark ? 0.5 : 1, alpha: 1)
+    thumb.position = position
+    thumb.shadowOpacity = look.isOn && look.isDark && look.accent.a > 0 && look.accent.luminance > 0.505 ? 0.72 : 0.12
+    CATransaction.commit()
+  }
+
+  private func blend(_ color: CGColor, over ground: CGFloat, by opacity: CGFloat) -> CGColor {
+    var (red, green, blue, alpha): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
+    UIColor(cgColor: color).getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+    let share = alpha * opacity
+    let mix = { (value: CGFloat) in value * share + ground * (1 - share) }
+    return CGColor(srgbRed: mix(red), green: mix(green), blue: mix(blue), alpha: 1)
+  }
+}
+
 extension UIColor {
   convenience init(snColor color: SnColor) {
     self.init(
