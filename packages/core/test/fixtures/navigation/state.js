@@ -1,10 +1,6 @@
 (async () => {
   const log = [];
   const rel = (u) => (u == null ? u : String(u).replace(location.origin, ""));
-  const tick = () => new Promise((r) => setTimeout(r, 0));
-  const settle = async () => {
-    for (let i = 0; i < 5; i++) await tick();
-  };
   const err = (e) => (e == null ? e : { name: e.name, message: e.message });
   let current = "";
   const push = (x) => log.push(current + ": " + JSON.stringify(x));
@@ -90,13 +86,16 @@
   });
   await step("location.reload", () => {
     onNavigate.fn = (e) => e.intercept();
+    awaitEvent(navigation, "navigatesuccess");
     location.reload();
   });
   await step("history.go(0)", () => {
     onNavigate.fn = (e) => e.intercept();
+    awaitEvent(navigation, "navigatesuccess");
     history.go(0);
   });
   await step("back info", () => {
+    awaitEvent(window, "popstate");
     history.back();
   });
   await step("double back", () => {
@@ -146,7 +145,10 @@
   await step("traverse during ongoing", async () => {
     onNavigate.fn = (e) => {
       if (e.navigationType !== "traverse")
-        e.intercept({ handler: () => new Promise((r) => setTimeout(r, 10)) });
+        e.intercept({
+          handler: () =>
+            new Promise((r) => e.signal.addEventListener("abort", r)),
+        });
     };
     navigation
       .navigate("/slow2")

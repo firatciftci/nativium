@@ -4,6 +4,7 @@ import { afterAll, expect, inject, it } from "vitest";
 import * as events from "#web/events";
 import { launch } from "@nativium/core/headless";
 import Counter from "./fixtures/Counter.ts";
+import { installSettle } from "./fixtures/navigation-settle.ts";
 
 const browser = await chromium.connect(inject("chromium"));
 Reflect.set(globalThis, "AbortController", events.AbortController);
@@ -28,10 +29,12 @@ async function compare(name: string): Promise<void> {
     }),
   );
   await page.goto("http://localhost/");
+  await page.evaluate(installSettle);
   const expected: unknown = await page.evaluate(source);
   await page.close();
   const app = launch(Counter, { url: "http://localhost/" });
   try {
+    installSettle();
     expect(JSON.parse(String(await evaluate(source)))).toEqual(
       JSON.parse(String(expected)),
     );

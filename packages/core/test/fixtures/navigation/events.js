@@ -2,9 +2,6 @@
   const log = [];
   const rel = (u) => (u == null ? u : String(u).replace(location.origin, ""));
   const tick = () => new Promise((r) => setTimeout(r, 0));
-  const settle = async () => {
-    for (let i = 0; i < 5; i++) await tick();
-  };
   const keys = new Map();
   const keyName = (k) => {
     if (k == null || k === "") return k;
@@ -228,7 +225,10 @@
     onNavigate.fn = (e) => push({ backEvent: e.navigationType });
     watch("b", navigation.back({ info: "b" }));
   });
-  await step("history.back", () => history.back());
+  await step("history.back", () => {
+    awaitEvent(window, "popstate");
+    history.back();
+  });
   await step("forward", () => watch("f", navigation.forward()));
   await step("traverseTo first", () =>
     watch(
@@ -466,6 +466,7 @@
     f.innerHTML = '<input name="q" value="v">';
     document.body.append(f);
     onNavigate.fn = (e) => e.intercept();
+    awaitEvent(navigation, "navigatesuccess");
     f.requestSubmit();
     f.remove();
   });
@@ -477,6 +478,7 @@
     f.innerHTML = '<input name="q" value="w">';
     document.body.append(f);
     onNavigate.fn = (e) => e.intercept();
+    awaitEvent(navigation, "navigatesuccess");
     f.requestSubmit();
     f.remove();
   });

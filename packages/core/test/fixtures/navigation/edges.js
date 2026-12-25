@@ -2,9 +2,6 @@
   const log = [];
   const rel = (u) => (u == null ? u : String(u).replace(location.origin, ""));
   const tick = () => new Promise((r) => setTimeout(r, 0));
-  const settle = async () => {
-    for (let i = 0; i < 5; i++) await tick();
-  };
   const err = (e) => (e == null ? e : { name: e.name, message: e.message });
   let current = "";
   const push = (x) => log.push(current + ": " + JSON.stringify(x));
