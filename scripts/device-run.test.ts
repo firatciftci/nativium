@@ -21,6 +21,7 @@ import {
   classify,
   devAppFolders,
   forwardedEnv,
+  holdBuildSlot,
   jobCommand,
   jobsOf,
   leasedCommand,
@@ -569,6 +570,74 @@ it("submits each device's shard as a scheduler device job that leases that devic
   } finally {
     vi.unstubAllEnvs();
   }
+});
+
+it("runs the build Mac's emulator as a job in that Mac's one build slot, and tells the job which emulator it holds", () => {
+  const steps = [{ suite: "typing", args: [] }];
+  const command = jobCommand("sn-android-serok", steps, false);
+  expect(command.slice(0, 8)).toEqual([
+    "run",
+    "--class",
+    "device",
+    "--dim",
+    "role=build",
+    "--here",
+    "--mem",
+    "7300",
+  ]);
+  expect(command).not.toContain("--device");
+  expect(command.slice(command.indexOf("--"))).toEqual([
+    "--",
+    "node",
+    "scripts/device-run.ts",
+    "--leased",
+    "--on",
+    "sn-android-serok",
+  ]);
+  const single = leasedCommand("sn-android-serok", ["true"]);
+  expect(single.slice(3, 8)).toEqual([
+    "--dim",
+    "role=build",
+    "--here",
+    "--mem",
+    "7300",
+  ]);
+  expect(single.slice(single.indexOf("--"))).toEqual([
+    "--",
+    "node",
+    "scripts/device-run.ts",
+    "--leased",
+    "--on",
+    "sn-android-serok",
+    "--",
+    "true",
+  ]);
+});
+
+it("holds the build Mac's emulator only inside a job, whose cleanup stops it whatever ends the job, and uses an adb server of its own", () => {
+  const home = mkdtempSync(path.join(os.tmpdir(), "slot-home-"));
+  mkdirSync(path.join(home, ".config/nativium"), { recursive: true });
+  writeFileSync(
+    path.join(home, ".config/nativium/emu-sn-android-serok.env"),
+    "PORT=5676\n",
+  );
+  const cleanup = path.join(home, "cleanup");
+  const outside: NodeJS.ProcessEnv = {};
+  holdBuildSlot("sn-android-serok", outside, home);
+  expect(outside).toEqual({});
+  const other = { NATIVIUM_JOB_CLEANUP: cleanup };
+  holdBuildSlot("sn-android", other, home);
+  expect(other).toEqual({ NATIVIUM_JOB_CLEANUP: cleanup });
+  const inside: NodeJS.ProcessEnv = {
+    NATIVIUM_JOB_CLEANUP: cleanup,
+    NATIVIUM_SCHEDULER_DEVICES: "",
+  };
+  holdBuildSlot("sn-android-serok", inside, home);
+  expect(inside.NATIVIUM_SCHEDULER_DEVICES).toBe("sn-android-serok");
+  expect(inside.ANDROID_ADB_SERVER_PORT).toBe("15037");
+  expect(readFileSync(cleanup, "utf8")).toBe(
+    `'${path.join(home, ".local/bin/sn-emu-run")}' stop sn-android-serok\n`,
+  );
 });
 
 it("refuses to run suites outside a scheduler job that leases exactly one device", () => {

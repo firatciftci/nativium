@@ -38,7 +38,9 @@ import {
 } from "./device-keys.ts";
 import {
   bootSimulator,
+  BUILD_SLOT,
   checkToolchain,
+  localEmulator,
   prepare,
   resolveDevice,
   simulatorName,
@@ -716,6 +718,20 @@ export function releasePhone(
   appendFileSync(cleanup, releaseLines(adb, serial, keep[name] ?? []));
 }
 
+export function holdBuildSlot(
+  name: string,
+  env: NodeJS.ProcessEnv = process.env,
+  home = os.homedir(),
+): void {
+  const slot = BUILD_SLOT[name];
+  const cleanup = env.NATIVIUM_JOB_CLEANUP;
+  if (slot == null || cleanup == null) return;
+  env.NATIVIUM_SCHEDULER_DEVICES = name;
+  env.ANDROID_ADB_SERVER_PORT = slot.adbPort;
+  const local = localEmulator(name, home);
+  if (local != null) appendFileSync(cleanup, `${local.stop}\n`);
+}
+
 class LeaseFailure extends Error {}
 
 function isBlack(frame: Buffer): boolean {
@@ -854,7 +870,7 @@ async function leaseDevice(): Promise<string | undefined> {
   process.stdout.write(
     `device: ${name} ${isAndroid ? "booted" : "cloned and booted"} in ${Math.round((Date.now() - prepared) / 1000)} s\n`,
   );
-  registerDevice({ udid, serial });
+  if (BUILD_SLOT[name] == null) registerDevice({ udid, serial });
   if (isAndroid && isBootFirst)
     buildAndroidApps(name, emulatorFootprint(name, serial ?? ""));
   const found = await checkToolchain(name, device, udid);
@@ -1101,6 +1117,18 @@ export function seriesCheckout(head: string): string {
   return `${path.basename(root)}-series-${head.slice(0, 12)}`;
 }
 
+function placeOf(device: string): Array<string> {
+  return BUILD_SLOT[device] == null
+    ? ["--device", device]
+    : ["--dim", "role=build"];
+}
+
+function leasedFlags(device: string): Array<string> {
+  return BUILD_SLOT[device] == null
+    ? ["--leased"]
+    : ["--leased", "--on", device];
+}
+
 export function jobCommand(
   device: string,
   steps: Array<Step>,
@@ -1125,8 +1153,7 @@ export function jobCommand(
     "run",
     "--class",
     "device",
-    "--device",
-    device,
+    ...placeOf(device),
     ...(checkout == null ? ["--here"] : ["--checkout", checkout]),
     ...(commit == null ? [] : ["--commit", commit]),
     "--mem",
@@ -1151,7 +1178,7 @@ export function jobCommand(
     "--",
     "node",
     "scripts/device-run.ts",
-    "--leased",
+    ...leasedFlags(device),
     ...(isControl ? ["--control"] : []),
   ];
 }
@@ -1193,8 +1220,7 @@ export function leasedCommand(
     "run",
     "--class",
     "device",
-    "--device",
-    device,
+    ...placeOf(device),
     "--here",
     "--mem",
     String(DEVICE_MEMORY[platformOf(device)]),
@@ -1205,7 +1231,7 @@ export function leasedCommand(
     "--",
     "node",
     "scripts/device-run.ts",
-    "--leased",
+    ...leasedFlags(device),
     "--",
     ...command,
   ];
@@ -1510,8 +1536,10 @@ if (import.meta.main) {
       repeat: { type: "string", default: "1" },
     },
   });
-  if (values.leased) process.exitCode = await runLeased(values.control, extra);
-  else if (positionals[0] === "run") {
+  if (values.leased) {
+    holdBuildSlot(values.on);
+    process.exitCode = await runLeased(values.control, extra);
+  } else if (positionals[0] === "run") {
     const ran = spawnSync(
       process.execPath,
       [scheduler, ...leasedCommand(values.on, extra)],

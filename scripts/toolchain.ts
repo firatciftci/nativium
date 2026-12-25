@@ -21,6 +21,10 @@ const PROVEN: Record<string, Record<string, string>> = {
   "sn-ios-2": IOS_27,
   "sn-android": ANDROID_37,
   "sn-android-2": ANDROID_37,
+  "sn-android-serok": {
+    ...ANDROID_37,
+    image: ANDROID_37.image.replace("x86_64/emu64xa", "arm64/emu64a"),
+  },
 };
 
 function read(command: string, args: Array<string>, timeout = 60_000): string {

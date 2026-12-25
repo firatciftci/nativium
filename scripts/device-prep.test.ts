@@ -21,6 +21,21 @@ it("finds an emulator this host boots with its own systemd unit by the port its 
   expect(localEmulator("sn-android", home)).toBeNull();
 });
 
+it("starts and stops the build Mac's emulator with that Mac's own script, on the port its file names", () => {
+  const home = mkdtempSync(path.join(os.tmpdir(), "emu-home-"));
+  mkdirSync(path.join(home, ".config/nativium"), { recursive: true });
+  writeFileSync(
+    path.join(home, ".config/nativium/emu-sn-android-serok.env"),
+    "PORT=5676\n",
+  );
+  const script = path.join(home, ".local/bin/sn-emu-run");
+  expect(localEmulator("sn-android-serok", home)).toEqual({
+    serial: "emulator-5676",
+    start: [script, "start", "sn-android-serok"],
+    stop: `'${script}' stop sn-android-serok`,
+  });
+});
+
 it("ends as infrastructure when the emulator's unit won't start, quoting what the start command said", async () => {
   const failed = bootLocal("sn-android", "emulator-5998", {
     start: ["sh", "-c", "echo 'Failed to connect to bus' >&2; exit 1"],

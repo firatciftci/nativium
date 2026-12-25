@@ -29,6 +29,9 @@ export const SSH = [
   "ConnectTimeout=10",
 ];
 const BOOT_SECONDS = 300;
+export const BUILD_SLOT: Record<string, { adbPort: string }> = {
+  "sn-android-serok": { adbPort: "15037" },
+};
 
 export function output(file: string, list: Array<string>): string {
   try {
@@ -115,6 +118,14 @@ export function localEmulator(
 ): { serial: string; start: Array<string>; stop: string } | null {
   const serial = unitSerials(home).get(name);
   if (serial == null) return null;
+  if (BUILD_SLOT[name] != null) {
+    const script = path.join(home, ".local/bin/sn-emu-run");
+    return {
+      serial,
+      start: [script, "start", name],
+      stop: `'${script}' stop ${name}`,
+    };
+  }
   const service = `nativium-emu@${name}`;
   return {
     serial,
