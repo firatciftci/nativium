@@ -162,6 +162,7 @@ import {
   MouseEvent,
   operations,
   PointerEvent,
+  releaseListening,
   report,
   resetActivation,
   scroll,
@@ -1634,6 +1635,7 @@ export function frameRootOf(owner: SNDocument): number | undefined {
 
 function closeFrame(owner: SNDocument): void {
   frameHosts.delete(owner);
+  releaseListening(owner);
   for (const child of documentNodes(owner))
     if (child instanceof SNElement) bridge.emit(OP.remove, slots(child).nodeId);
 }
@@ -11756,6 +11758,7 @@ export function emulateTyping(
 export function clear(): void {
   focus.element = null;
   resetActivation();
+  releaseListening(globalThis);
   for (const child of nodesOf(body)) {
     detach(child);
     bridge.emit(OP.remove, slots(child).nodeId);

@@ -10,6 +10,8 @@ import {
   DOMException,
   Event,
   EventTarget,
+  keepWhileListening,
+  LISTENER_CHANGED,
   withEventHandlers,
 } from "#web/events";
 import { idl, slotted } from "#web/idl";
@@ -221,6 +223,10 @@ export class PermissionStatus extends EventTarget {
         "Failed to construct 'PermissionStatus': Illegal constructor",
       );
     statuses.slots.set(this, slot);
+  }
+
+  override [LISTENER_CHANGED](type: string): void {
+    if (type === "change") keepWhileListening(globalThis, this, type);
   }
 
   get name(): string {

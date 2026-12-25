@@ -487,6 +487,23 @@ export function hasListeners(target: object, type: string): boolean {
   return (registry.get(target)?.get(type)?.length ?? 0) > 0;
 }
 
+const listening = new WeakMap<object, Set<EventTarget>>();
+
+export function keepWhileListening(
+  page: object,
+  target: EventTarget,
+  type: string,
+): void {
+  const kept = listening.get(page) ?? new Set();
+  listening.set(page, kept);
+  if (hasListeners(target, type)) kept.add(target);
+  else kept.delete(target);
+}
+
+export function releaseListening(page: object): void {
+  listening.delete(page);
+}
+
 export function report(error: unknown): void {
   const handler: unknown = Reflect.get(globalThis, "reportError");
   if (typeof handler === "function") {

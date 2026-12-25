@@ -88,7 +88,9 @@ import {
   FormDataEvent,
   HashChangeEvent,
   InputEvent,
+  keepWhileListening,
   KeyboardEvent,
+  LISTENER_CHANGED,
   makePassiveByDefault,
   MediaQueryListEvent,
   MessageEvent,
@@ -291,6 +293,13 @@ class MediaQueryList extends EventTarget {
       matches: doesMediaMatch(media, owner),
       owner,
     });
+  }
+
+  override [LISTENER_CHANGED](type: string): void {
+    if (type !== "change") return;
+    const { owner } = mediaQueries.slot(this);
+    if (!isFrameGone(owner))
+      keepWhileListening(owner ?? globalThis, this, type);
   }
 
   get media(): string {
