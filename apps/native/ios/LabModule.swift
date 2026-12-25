@@ -33,7 +33,7 @@ final class LabModule: LabSpec {
   }
 
   func refuse(reason: String) throws {
-    throw DOMException.notAllowed(reason)
+    throw DOMError.notAllowed(reason)
   }
 
   func overtake() {
