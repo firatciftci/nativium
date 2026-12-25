@@ -96,7 +96,9 @@ class Bridge {
   void drain(Side side) {
     isSignaled_[index(side)] = false;
     std::unique_lock guard(lock_);
-    serve(side, guard);
+    size_t due = inboxes_[index(side)].size();
+    while (due-- > 0 && serve(side, guard)) {
+    }
   }
 
  private:
@@ -137,23 +139,21 @@ class Bridge {
   }
 
   bool serve(Side side, std::unique_lock<std::mutex>& guard) {
-    bool hasServed = false;
-    while (auto call = take(side)) {
-      auto waits = side == Side::Js ? std::exchange(waits_, nullptr) : nullptr;
-      auto runs = runs_;
-      if (call->parks) runs_ = call;
-      guard.unlock();
-      call->body();
-      if (settle) settle();
-      if (call->kind != Kind::Ask) call->body = nullptr;
-      guard.lock();
-      if (side == Side::Js) waits_ = waits;
-      if (call->parks) runs_ = runs;
-      call->isDone = true;
-      changed_.notify_all();
-      hasServed = true;
-    }
-    return hasServed;
+    auto call = take(side);
+    if (call == nullptr) return false;
+    auto waits = side == Side::Js ? std::exchange(waits_, nullptr) : nullptr;
+    auto runs = runs_;
+    if (call->parks) runs_ = call;
+    guard.unlock();
+    call->body();
+    if (settle) settle();
+    if (call->kind != Kind::Ask) call->body = nullptr;
+    guard.lock();
+    if (side == Side::Js) waits_ = waits;
+    if (call->parks) runs_ = runs;
+    call->isDone = true;
+    changed_.notify_all();
+    return true;
   }
 
   std::array<std::atomic<pid_t>, 2> owners_{};
@@ -164,6 +164,44 @@ class Bridge {
   std::shared_ptr<Call> waits_;
   std::shared_ptr<Call> runs_;
   bool isMeasuring_ = false;
+};
+
+class Frames {
+ public:
+  Frames(std::function<void(std::function<void()>)> toUi, std::function<void()> resume)
+      : toUi_(std::move(toUi)), resume_(std::move(resume)) {}
+
+  bool isHeld() const { return isHeld_; }
+
+  bool hold() {
+    State sent = State::Sent;
+    isHeld_ = state_->compare_exchange_strong(sent, State::Wanted) || sent == State::Wanted;
+    return isHeld_;
+  }
+
+  void commit(std::function<void()> apply) {
+    isHeld_ = false;
+    *state_ = State::Sent;
+    toUi_([state = state_, resume = resume_, apply = std::move(apply)] {
+      if (state->exchange(State::Applied) == State::Wanted) resume();
+      apply();
+    });
+    for (auto& body : std::exchange(behind_, {})) toUi_(std::move(body));
+  }
+
+  void post(std::function<void()> body) {
+    if (isHeld_) behind_.push_back(std::move(body));
+    else toUi_(std::move(body));
+  }
+
+ private:
+  enum class State { Applied, Sent, Wanted };
+
+  std::function<void(std::function<void()>)> toUi_;
+  std::function<void()> resume_;
+  std::shared_ptr<std::atomic<State>> state_ = std::make_shared<std::atomic<State>>(State::Applied);
+  std::vector<std::function<void()>> behind_;
+  bool isHeld_ = false;
 };
 
 struct Event {

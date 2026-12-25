@@ -503,6 +503,8 @@ class NativeLink {
  public:
   enum class Home { Page, Worker };
 
+  std::function<void()> beforeUi;
+
 #ifdef NATIVIUM_CDP
   bool isApart = false;
 #endif
@@ -545,14 +547,14 @@ class NativeLink {
     }));
   }
 
-  void observe(jsi::Runtime& rt, size_t id, bool active, double object) {
+  void observe(jsi::Runtime& rt, size_t id, bool active, double object, bool isDirect = false) {
     if (isClosed() || id >= slots_.size()) return;
     const Slot slot = slots_[id];
     raise(rt, run(slot.runsAnywhere, [&](JNIEnv* e) {
       e->CallVoidMethod(slot.module, observe_, static_cast<jint>(slot.local), active ? JNI_TRUE : JNI_FALSE,
                         static_cast<jdouble>(object));
       return failure(e);
-    }));
+    }, isDirect));
   }
 
   double control(jsi::Runtime& rt, double target, int op) {
@@ -588,7 +590,7 @@ class NativeLink {
     return jsi::Value(static_cast<double>(base));
   }
 
-  jsi::Value call(jsi::Runtime& rt, const jsi::Value* args, size_t count) {
+  jsi::Value call(jsi::Runtime& rt, const jsi::Value* args, size_t count, bool isDirect = false) {
     auto id = static_cast<size_t>(args[0].asNumber());
     if (isClosed() || id >= slots_.size() || slots_[id].method == nullptr)
       throw jsi::JSError(rt, nativium::detail::callHost(rt, "nativeError", jsi::String::createFromAscii(rt, "NotFoundError"),
@@ -629,7 +631,7 @@ class NativeLink {
     raise(rt, run(slot.runsAnywhere, [&](JNIEnv* e) {
       result = invoke(e, slot, values, size);
       return failure(e);
-    }));
+    }, isDirect));
     switch (slot.result) {
       case 'D':
       case 'I':
@@ -677,8 +679,9 @@ class NativeLink {
   };
 
   template <typename Body>
-  std::optional<Failure> run(bool isAnywhere, Body&& body) {
+  std::optional<Failure> run(bool isAnywhere, Body&& body, bool isDirect = false) {
     if (isAnywhere) return body(env());
+    if (beforeUi && !isDirect) beforeUi();
 #ifdef NATIVIUM_CDP
     if (isApart) {
       std::optional<Failure> found;
@@ -1940,6 +1943,7 @@ struct Host {
   bool fontsMoved = false;
   bool printing = false;
   uint64_t committed = 0;
+  std::unique_ptr<threads::Frames> outgoing;
   std::unique_ptr<NativeLink> link;
   std::shared_ptr<Chunk> scratch;
   uint32_t fontGeneration = 0;
@@ -2042,7 +2046,7 @@ struct Host {
   }
 
   void post(jmethodID method, auto... args) {
-    threads::toUi([page = renderer, method, args = std::make_tuple(std::move(args)...)] {
+    outgoing->post([page = renderer, method, args = std::make_tuple(std::move(args)...)] {
       if (!page->isOpen) return;
       JNIEnv* e = page->env();
       e->PushLocalFrame(8);
@@ -2154,7 +2158,17 @@ struct Host {
     flush();
   }
 
-  void flush() {
+  void release() {
+    if (outgoing->isHeld()) flush(true);
+  }
+
+  template <typename Body>
+  auto withUi(Body&& body) {
+    release();
+    return threads::withUi(std::forward<Body>(body));
+  }
+
+  void flush(bool isNeeded = false) {
     if (syncing) {
       again = true;
       return;
@@ -2164,14 +2178,14 @@ struct Host {
       again = false;
       if (pending) syncFonts();
       bool hasChanges = pending;
-      if (hasChanges || playsTracks) {
+      if ((hasChanges || playsTracks) && (isNeeded || !outgoing->hold())) {
         std::unique_ptr<SnCommit, ReleaseCommit> frame(sn_core_commit(core(), hasChanges, playsTracks));
         pending = false;
-        threads::toUi([page = renderer, commit = Commit{++committed, std::move(frame), hasChanges, printing, movedFonts()}]() mutable {
+        outgoing->commit(threads::shared([page = renderer, commit = Commit{++committed, std::move(frame), hasChanges, printing, movedFonts()}]() mutable {
           page->apply(std::move(commit));
-        });
+        }));
       }
-    } while (again || pending);
+    } while (again || (pending && !outgoing->isHeld()));
     syncing = false;
     wake();
   }
@@ -2253,6 +2267,11 @@ struct Host {
   }
 
   std::optional<std::u16string> ask(jsi::Runtime& rt, jmethodID method, auto... args) {
+    release();
+    return askAtOnce(rt, method, std::move(args)...);
+  }
+
+  std::optional<std::u16string> askAtOnce(jsi::Runtime& rt, jmethodID method, auto... args) {
     bool failed = false;
     std::optional<std::u16string> answer = threads::withUi([&]() -> std::optional<std::u16string> {
       JNIEnv* e = env();
@@ -2274,7 +2293,7 @@ struct Host {
 
   jsi::Value layout(jsi::Runtime& rt) {
     std::vector<double> values;
-    std::vector<uint32_t> ids = threads::withUi([this] { return renderer->ids(); });
+    std::vector<uint32_t> ids = withUi([this] { return renderer->ids(); });
     values.reserve(ids.size() * 5);
     float rect[4];
     for (uint32_t id : ids) {
@@ -2642,14 +2661,14 @@ struct Host {
       return jsi::Value::undefined();
     }));
     bridge.setProperty(rt, "loadLazyImages", hostFunction("loadLazyImages", 0, [this](jsi::Runtime&, const jsi::Value&, const jsi::Value*, size_t) {
-      threads::toUi([page = renderer] { page->loadLazyImages(); });
+      outgoing->post([page = renderer] { page->loadLazyImages(); });
       flush();
       return jsi::Value::undefined();
     }));
     bridge.setProperty(rt, "endPrint", hostFunction("endPrint", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
       printing = true;
       pending = true;
-      flush();
+      flush(true);
       SnFloats geometry = sn_core_page_geometry(core());
       std::vector<float> pages(geometry.ptr, geometry.ptr + geometry.len);
       SnIds ids = sn_core_page_repeats(core());
@@ -2669,7 +2688,7 @@ struct Host {
         for (const SnStr& part : {margin.text, margin.font.family, margin.font.features}) strings.push_back(utf16(part.ptr, part.len));
       }
       std::u16string title = utf16(reinterpret_cast<const uint8_t*>(printTitle.data()), printTitle.size());
-      bool hasFailed = threads::withUi([&] {
+      bool hasFailed = withUi([&] {
         JNIEnv* e = env();
         e->PushLocalFrame(8);
         e->CallVoidMethod(owner, printPages, java(e, pages), java(e, repeats), java(e, scoped), java(e, title), java(e, margins), java(e, strings));
@@ -2713,7 +2732,7 @@ struct Host {
       return link->call(rt, args, count);
     }));
     bridge.setProperty(rt, "nativeCallDirect", hostFunction("nativeCallDirect", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
-      return link->call(rt, args, count);
+      return link->call(rt, args, count, true);
     }));
     bridge.setProperty(rt, "nativeModule", hostFunction("nativeModule", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t) {
       return link->bind(rt, args);
@@ -2723,9 +2742,9 @@ struct Host {
       link->scratch(rt, scratch->data(), scratch->size());
       return jsi::Value(rt, jsi::ArrayBuffer(rt, scratch));
     }));
-    for (const char* name : {"nativeObserve", "nativeObserveDirect"})
-      bridge.setProperty(rt, name, hostFunction(name, 3, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t) {
-        link->observe(rt, static_cast<size_t>(args[0].asNumber()), args[1].getBool(), args[2].asNumber());
+    for (bool isDirect : {false, true})
+      bridge.setProperty(rt, isDirect ? "nativeObserveDirect" : "nativeObserve", hostFunction("nativeObserve", 3, [this, isDirect](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t) {
+        link->observe(rt, static_cast<size_t>(args[0].asNumber()), args[1].getBool(), args[2].asNumber(), isDirect);
         return jsi::Value::undefined();
       }));
     bridge.setProperty(rt, "nativeControl", hostFunction("nativeControl", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t) {
@@ -2812,7 +2831,7 @@ struct Host {
       auto text = [&](size_t at) { return args[at].asString(rt).utf16(rt); };
       std::optional<std::u16string> answer;
       try {
-        answer = ask(rt, dialog, static_cast<jint>(args[0].asNumber()), text(1), text(2), text(3));
+        answer = askAtOnce(rt, dialog, static_cast<jint>(args[0].asNumber()), text(1), text(2), text(3));
       } catch (...) {
         dialogOpen = false;
         throw;
@@ -3688,6 +3707,14 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
   nativeObserve = env->GetMethodID(moduleType, "nativeObserve", "(IZD)V");
   env->DeleteLocalRef(moduleType);
   host->link = std::make_unique<NativeLink>(env, owner, nativeObserve, NativeLink::Home::Page, &page->isOpen);
+  host->link->beforeUi = [host] { host->release(); };
+  host->outgoing = std::make_unique<threads::Frames>(
+      [](std::function<void()> body) { threads::toUi(std::move(body)); },
+      [page = std::weak_ptr(page)] {
+        threads::toJs([page = page.lock()] {
+          if (page != nullptr && page->isOpen && page->host->outgoing->isHeld()) page->host->sync(false);
+        });
+      });
   host->fetches = std::make_shared<BlockingFetch>(env, owner);
 #ifdef NATIVIUM_CDP
   host->inspected = env->GetMethodID(env->GetObjectClass(owner), "inspected", "(I[B)V");

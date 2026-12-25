@@ -146,15 +146,17 @@ static void interrupted() {
 }
 
 static void reading() {
-  std::atomic<bool> isPinged = false;
-  task([&] {
-    bridge.withUi([&] {
-      std::thread([&] {
-        bridge.post(Side::Js, [&] { isPinged = true; }, Kind::Post, false);
-      }).join();
+  static std::atomic<bool> isPinged = false, isRead = false;
+  task([] {
+    bridge.withUi([] {
+      std::thread([] {
+        bridge.post(Side::Js, [] { isPinged = true; }, Kind::Post, false);
+        bridge.withJs([] { isRead = true; }, false);
+      }).detach();
       auto until = Clock::now() + milliseconds(1000);
-      while (!isPinged && Clock::now() < until) sleep(1);
+      while (!(isPinged && isRead) && Clock::now() < until) sleep(1);
       expect(isPinged, "a call that runs no page code waited for the page's task");
+      expect(isRead, "an accessibility read waited for the page's task");
     });
   });
 }
@@ -166,6 +168,146 @@ static void measuring() {
   });
   expect(!hasRun, "a native measurement ran page code");
   expect(bridge.withJs([&] { hasRun = true; }) && hasRun, "JavaScript stayed out of reach after a measurement");
+}
+
+static void fair() {
+  std::atomic<bool> isOver = false, isDue = false, isAsked = false;
+  std::function<void()> frame = [&] {
+    if (isOver) return;
+    isAsked = false;
+    bridge.post(Side::Ui, [&] {
+      js(frame);
+      isAsked = true;
+    });
+    while (!isAsked && !isOver) sleep(1);
+  };
+  js(frame);
+  sleep(20);
+  loopers[1].post([&] { isDue = !isOver; });
+  std::thread([&] {
+    for (int waited = 0; waited < 3000 && !isDue; ++waited) sleep(1);
+    isOver = true;
+  }).detach();
+  untilJs([&] { return isOver.load(); });
+  settled();
+  settled();
+  expect(isDue, "a message waited until the bridge was idle");
+}
+
+struct Script {
+  int made = 0;
+  int sent = 0;
+  std::atomic<int> drawn = 0;
+  std::atomic<int> waiting = 0;
+  std::atomic<int> most = 0;
+  std::atomic<int> apply = 0;
+  int called = 0;
+  std::atomic<int> arrived = 0;
+  Frames frames{[](std::function<void()> body) { bridge.post(Side::Ui, std::move(body)); }, [this] { js([this] { if (frames.isHeld()) flush(); }); }};
+
+  void flush(bool isNeeded = false) {
+    if (sent == made || (!isNeeded && frames.hold())) return;
+    most = std::max(most.load(), ++waiting);
+    frames.commit([this, shown = sent = made] {
+      --waiting;
+      sleep(apply);
+      expect(shown > drawn, "frames were drawn out of order");
+      drawn = shown;
+    });
+  }
+
+  void change() {
+    ++made;
+    flush();
+  }
+
+  void call() {
+    frames.post([this, wanted = made, place = called++] {
+      expect(drawn >= wanted, "a call passed the frame it was made after");
+      expect(arrived++ == place, "a call was lost, sent twice, or out of order");
+    });
+  }
+
+  void ask() {
+    if (frames.isHeld()) flush(true);
+    bridge.withUi([this, wanted = made] { expect(drawn == wanted, "an answer came from an older frame"); });
+  }
+
+  void finish() {
+    for (int turn = 0; turn < 3; ++turn) settled();
+    expect(drawn == made, "the last change was never drawn");
+    expect(arrived == called, "a call was lost, sent twice, or out of order");
+  }
+};
+
+static void held() {
+  static Script script;
+  script.apply = 1500;
+  std::atomic<bool> isOver = false;
+  std::atomic<int> served = 0;
+  std::function<void()> change = [&] {
+    if (isOver) return;
+    script.change();
+    script.call();
+    sleep(1);
+    loopers[1].post(change);
+  };
+  loopers[1].post(change);
+  std::thread([&] {
+    sleep(100);
+    loopers[1].post([&] { ++served; });
+    js([&] { ++served; });
+    bridge.post(Side::Js, [&] { ++served; }, Kind::Post, false);
+    std::thread([&] { bridge.withJs([&] { ++served; }, false); }).detach();
+    sleep(500);
+    expect(served == 4, "a timer, a message, a ping, or a read waited for the UI thread");
+    script.apply = 5;
+    sleep(1500);
+    isOver = true;
+  }).detach();
+  untilJs([&] { return isOver.load(); });
+  script.finish();
+  expect(script.most <= 2, "JavaScript piled up frames");
+  expect(script.made > 20, "the page hardly ran");
+  task([&] {
+    for (int step = 0; step < 23; ++step) {
+      script.change();
+      script.call();
+      if (step % 5 == 4) script.ask();
+    }
+  });
+  script.finish();
+  task([&] {
+    bridge.post(Side::Ui, [] { sleep(50); });
+    script.change();
+    script.change();
+    script.ask();
+    script.call();
+  });
+  script.finish();
+}
+
+static void prompt() {
+  std::atomic<bool> isOver = false;
+  std::function<void()> talk = [&] {
+    if (isOver) return;
+    bridge.post(Side::Ui, [] { sleep(5); });
+    sleep(2);
+    loopers[1].post(talk);
+  };
+  loopers[1].post(talk);
+  sleep(20);
+  auto began = Clock::now();
+  std::thread([&] {
+    sleep(3000);
+    isOver = true;
+  }).detach();
+  bridge.withJs([] {});
+  bool isPrompt = Clock::now() - began < milliseconds(1500);
+  untilJs([&] { return isOver.load(); });
+  settled();
+  settled();
+  expect(isPrompt, "the UI thread had its answer and went on serving JavaScript");
 }
 
 static std::string drained(Events& events, uint64_t upTo) {
@@ -196,7 +338,9 @@ static void latest() {
 }
 
 static void stress(int seconds) {
-  static std::atomic<long> drawn = 0, committed = 0, asked = 0, posted = 0, ran = 0;
+  static Script script;
+  static std::mt19937 jsRandom(2);
+  static std::atomic<long> committed = 0, asked = 0, posted = 0, ran = 0;
   static int depth = 0;
   static bool isTask = false;
   static std::array<int, 64> core{};
@@ -225,11 +369,10 @@ static void stress(int seconds) {
     page([] {
       bridge.withUi([] { ask(1); });
       bridge.measure([] { expect(!bridge.withJs([] {}), "a native measurement called into JavaScript"); });
-      long order = ++committed;
-      bridge.post(Side::Ui, [order] {
-        expect(order == drawn + 1, "frames were drawn out of order");
-        drawn = order;
-      });
+      ++committed;
+      script.change();
+      script.call();
+      if (jsRandom() % 3 == 0) script.ask();
     });
     isTask = false;
     if (!isOver) loopers[1].post(loop);
@@ -251,10 +394,9 @@ static void stress(int seconds) {
     untilJs([&] { return turns++ > 2; });
   }
   isOver = true;
-  settled();
-  settled();
+  script.finish();
   expect(posted == ran, "a posted event was lost");
-  std::printf("stress: %ld frames, %ld answers, %ld events\n", drawn.load(), asked.load(), ran.load());
+  std::printf("stress: %ld frames, %ld answers, %ld events\n", committed.load(), asked.load(), ran.load());
 }
 
 int main(int, char** argv) {
@@ -275,7 +417,7 @@ int main(int, char** argv) {
     }
     fail("the two threads wait for each other");
   }).detach();
-  for (auto body : {order, waiting, nested, interrupted, reading, measuring, latest}) {
+  for (auto body : {order, waiting, nested, interrupted, reading, measuring, fair, held, prompt, latest}) {
     body();
     ++step;
   }
