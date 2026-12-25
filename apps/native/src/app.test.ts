@@ -332,7 +332,7 @@ it("runs a worker-enabled spec in a worker and refuses one that isn't", async ()
     if (app.text(byClass(app, "hashed")) !== "Hashed hashing") break;
   }
   expect(app.text(byClass(app, "hashed"))).toBe(
-    "Hashed main | worker 242 cfd26861 progress 2 lab NotSupportedError offered 242 124750",
+    "Hashed main | worker 242 cfd26861 progress 2 order 1 2 1 2 3 3 lab NotSupportedError offered 242 124750",
   );
   await app.destroy();
 });

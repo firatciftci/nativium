@@ -8,6 +8,16 @@ final class HasherModule: HasherSpec {
 
   func offer(values: [Double]) throws -> [Double] { (emitOffered(values) ?? []).reversed() }
 
+  func overtake() throws {
+    let raised = DispatchSemaphore(value: 0)
+    DispatchQueue.global().async {
+      for done in 1...2 { self.emitProgress(HasherProgressDetail(done: Double(done))) }
+      raised.signal()
+    }
+    raised.wait()
+    emitProgress(HasherProgressDetail(done: 3))
+  }
+
   @concurrent func digest(data: Data) async throws -> String {
     var hash: UInt32 = 0x811C_9DC5
     let half = (data.count + 1) / 2

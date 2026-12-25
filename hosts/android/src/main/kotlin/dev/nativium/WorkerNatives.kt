@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 
 internal class WorkerNatives(view: NativiumView, private val link: Long) : NativeSink {
   private val modules = NativeModules(view, this, Dispatchers.Default, isWorker = true)
+  private val home = Thread.currentThread()
   private var isClosed = false
 
   @Keep
@@ -47,7 +48,9 @@ internal class WorkerNatives(view: NativiumView, private val link: Long) : Nativ
     deliver(true, stream, state, result, name, message)
 
   override fun emitSpec(id: Int, data: ByteArray?, target: Double): ByteArray? =
-    synchronized(this) { if (isClosed) null else nativeEmit(link, id, data) }
+    if (Thread.currentThread() === home) emit(id, data) else synchronized(this) { emit(id, data) }
+
+  private fun emit(id: Int, data: ByteArray?): ByteArray? = if (isClosed) null else nativeEmit(link, id, data)
 
   override fun postSpec(id: Int, data: ByteArray?, target: Double) {
     emitSpec(id, data, target)

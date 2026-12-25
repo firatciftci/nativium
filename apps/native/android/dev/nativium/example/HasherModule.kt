@@ -10,6 +10,13 @@ class HasherModule : HasherSpec() {
 
   override fun offer(values: List<Double>): List<Double> = (emitOffered(values) ?: emptyList()).reversed()
 
+  override fun overtake() {
+    kotlin.concurrent.thread {
+      for (done in 1..2) emitProgress(HasherProgressDetail(done = done.toDouble()))
+    }.join()
+    emitProgress(HasherProgressDetail(done = 3.0))
+  }
+
   override suspend fun digest(data: ByteArray): String {
     var hash = 0x811C9DC5.toInt()
     val half = (data.size + 1) / 2

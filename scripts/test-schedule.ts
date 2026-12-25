@@ -50,6 +50,7 @@ const MAC = [
   "packages/core/test/webrtc-state-order.test.ts",
   "packages/core/test/webrtc-close-release.test.ts",
   "packages/core/test/runtime-teardown.test.ts",
+  "scripts/worker-port.test.ts",
 ];
 export const OPT_IN = new Map([
   [

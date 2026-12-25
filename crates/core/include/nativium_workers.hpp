@@ -31,6 +31,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -475,17 +476,67 @@ class WorkerPort {
   }
 
   std::optional<std::vector<uint8_t>> emit(uint32_t slot, double object, const uint8_t *bytes, size_t length) {
-    if (std::this_thread::get_id() == thread_ && runtime_ != nullptr) return emitHere(*runtime_, slot, object, bytes, length);
-    std::optional<std::vector<uint8_t>> data;
-    if (bytes != nullptr) data.emplace(bytes, bytes + length);
-    post([this, slot, object, data = std::move(data)](facebook::jsi::Runtime &rt) {
-      emitHere(rt, slot, object, data ? data->data() : nullptr, data ? data->size() : 0);
+    if (std::this_thread::get_id() == thread_ && runtime_ != nullptr) {
+      if (!runRaised(*runtime_, sourceOf(slot, object))) return std::nullopt;
+      return emitHere(*runtime_, slot, object, bytes, length);
+    }
+    auto event = std::make_shared<Raised>(Raised{slot, object, std::nullopt, 0});
+    if (bytes != nullptr) event->data.emplace(bytes, bytes + length);
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!post_) return std::nullopt;
+    Source source = sourceOf(slot, object);
+    event->number = ++lastRaised_;
+    raised_[source].push_back(event);
+    post_([this, source, event](facebook::jsi::Runtime &rt) {
+      if (take(source, event->number) != nullptr) emitRaised(rt, *event);
     });
     return std::nullopt;
   }
 
  private:
   friend class Worker;
+
+  struct Raised {
+    uint32_t slot;
+    double object;
+    std::optional<std::vector<uint8_t>> data;
+    uint64_t number;
+  };
+  using Source = std::pair<uint32_t, double>;
+
+  Source sourceOf(uint32_t slot, double object) const {
+    auto next = bases_.upper_bound(slot);
+    return {next == bases_.begin() ? 0 : *std::prev(next), object};
+  }
+
+  std::shared_ptr<Raised> take(const Source &source, uint64_t last) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto found = raised_.find(source);
+    if (found == raised_.end() || found->second.front()->number > last) return nullptr;
+    std::shared_ptr<Raised> event = std::move(found->second.front());
+    found->second.pop_front();
+    if (found->second.empty()) raised_.erase(found);
+    return event;
+  }
+
+  bool runRaised(facebook::jsi::Runtime &rt, const Source &source) {
+    uint64_t last;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (raised_.count(source) == 0) return true;
+      last = lastRaised_;
+    }
+    while (!isStopping_()) {
+      auto event = take(source, last);
+      if (event == nullptr) return true;
+      emitRaised(rt, *event);
+    }
+    return false;
+  }
+
+  void emitRaised(facebook::jsi::Runtime &rt, const Raised &event) {
+    emitHere(rt, event.slot, event.object, event.data ? event.data->data() : nullptr, event.data ? event.data->size() : 0);
+  }
 
   std::optional<std::vector<uint8_t>> emitHere(facebook::jsi::Runtime &rt, uint32_t slot, double object,
                                                const uint8_t *bytes, size_t length) {
@@ -497,11 +548,14 @@ class WorkerPort {
       size_t size = std::min(static_cast<size_t>(result.getNumber()), scratch_->size());
       return std::vector<uint8_t>(scratch_->data(), scratch_->data() + size);
     } catch (const jsi::JSError &error) {
+      if (isStopping_()) return std::nullopt;
       try {
         detail::callHost(rt, "uncaught", jsi::Value(rt, error.value()));
       } catch (const jsi::JSIException &) {
+        isStopping_();
       }
     } catch (const jsi::JSIException &) {
+      isStopping_();
     }
     return std::nullopt;
   }
@@ -509,10 +563,15 @@ class WorkerPort {
   void detach() {
     std::lock_guard<std::mutex> lock(mutex_);
     post_ = nullptr;
+    raised_.clear();
   }
 
   std::mutex mutex_;
   std::function<void(Task)> post_;
+  std::function<bool()> isStopping_;
+  std::map<Source, std::deque<std::shared_ptr<Raised>>> raised_;
+  uint64_t lastRaised_ = 0;
+  std::set<uint32_t> bases_;
   std::thread::id thread_;
   facebook::jsi::Runtime *runtime_ = nullptr;
   std::shared_ptr<detail::Scratch> scratch_;
@@ -568,6 +627,7 @@ class Worker {
     {
       std::lock_guard<std::mutex> lock(mutex_);
       stopping_ = true;
+      terminated_ = true;
       if (active_ != nullptr) active_->asyncTriggerTimeout();
     }
     wakeup_.notify_all();
@@ -614,6 +674,12 @@ class Worker {
 
   bool isStopping() {
     std::lock_guard<std::mutex> lock(mutex_);
+    return stopping_;
+  }
+
+  bool isStoppingInside() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (terminated_ && active_ != nullptr) active_->asyncTriggerTimeout();
     return stopping_;
   }
 
@@ -840,6 +906,7 @@ class Worker {
     port_->thread_ = std::this_thread::get_id();
     port_->runtime_ = &rt;
     port_->post_ = [this](WorkerPort::Task task) { post(std::move(task)); };
+    port_->isStopping_ = [this] { return isStoppingInside(); };
     if (platform_->native) {
       auto native = platform_->native(port_);
       std::lock_guard<std::mutex> lock(nativeLock_);
@@ -847,7 +914,12 @@ class Worker {
     }
     if (native_ == nullptr) return;
     host.setProperty(rt, "nativeModule", detail::hostFunction(rt, "nativeModule", 2, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t) {
-      return native_->bind(rt, args);
+      jsi::Value base = native_->bind(rt, args);
+      if (base.isNumber()) {
+        std::lock_guard<std::mutex> lock(port_->mutex_);
+        port_->bases_.insert(static_cast<uint32_t>(base.getNumber()));
+      }
+      return base;
     }));
     host.setProperty(rt, "nativeCall", detail::function(rt, "nativeCall", 1, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
       if (count == 0) throw jsi::JSError(rt, "nativeCall takes a slot");
@@ -941,6 +1013,7 @@ class Worker {
   bool woken_ = false;
   bool stopping_ = false;
   bool closed_ = false;
+  bool terminated_ = false;
   facebook::hermes::HermesRuntime *active_ = nullptr;
   std::map<uint32_t, Timer> timers_;
   uint32_t nextTimer_ = 0;

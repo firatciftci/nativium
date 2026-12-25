@@ -2,6 +2,7 @@ import type { WebModule } from "@nativium/core/native";
 import type { Hasher } from "./hasher.native.ts";
 
 const listeners = new Set<(detail: { done: number }) => void>();
+const raised: Array<number> = [];
 const offers = new Set<(values: Array<number>) => unknown>();
 
 export default {
@@ -27,6 +28,12 @@ export default {
     let answer: Array<number> = [];
     for (const offer of offers) answer = offer(values) as Array<number>;
     return answer.toReversed();
+  },
+  overtake: () => {
+    raised.push(1, 2);
+    for (let done = raised.shift(); done != null; done = raised.shift())
+      for (const emit of listeners) emit({ done });
+    for (const emit of listeners) emit({ done: 3 });
   },
   observe: (type, emit) => {
     const set: Set<(detail: never) => unknown> =

@@ -12,6 +12,8 @@ export interface Hasher {
   /** Raises `offered` with the numbers, and returns what the listener answered, backward. */
   offer(values: Array<number>): Array<number>;
   offered: Event<Array<number>, Array<number>>;
+  /** Raises `progress` with 1 and 2 on another thread, and then with 3 on the thread that called it. */
+  overtake(): void;
   /** Fires once per half of the bytes hashed. */
   progress: Event<{ done: number }>;
 }

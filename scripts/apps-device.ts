@@ -1854,7 +1854,7 @@ const APPS: Record<string, App> = {
                 '[...document.querySelectorAll("button")].find((button) => button.textContent === "Hash").click()',
               ],
               text(".hashed"),
-              "Hashed main | worker 242 cfd26861 progress 2 lab NotSupportedError offered 242 124750",
+              "Hashed main | worker 242 cfd26861 progress 2 order 1 2 1 2 3 3 lab NotSupportedError offered 242 124750",
             ),
             ...(platform === "ios"
               ? [

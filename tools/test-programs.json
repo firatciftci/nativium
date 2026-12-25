@@ -54,5 +54,9 @@
   },
   "scripts/packed-app.test.ts": {
     "tar": "unpacks the tarballs pnpm pack wrote into the test's temporary folder, and reads no other file"
+  },
+  "scripts/worker-port.test.ts": {
+    "clang++": "compiles the worker port's test program, and the test reads every source in the repository that the compiler lists",
+    "worker-port": "the program the test compiles, which reads no file"
   }
 }

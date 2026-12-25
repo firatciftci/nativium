@@ -8,6 +8,13 @@ async function hash(values: Array<number>): Promise<string> {
   });
   const digest = await Hasher.digest(new Uint8Array(values));
   stop();
+  const order: Array<number> = [];
+  const unhear = Hasher.on("progress", ({ done }) => {
+    order.push(done);
+    if (order.length === 1) Hasher.overtake();
+  });
+  Hasher.overtake();
+  unhear();
   let refused = "allowed";
   try {
     Lab.weigh([]);
@@ -21,7 +28,7 @@ async function hash(values: Array<number>): Promise<string> {
   ]);
   const offered = Hasher.offer(values);
   unoffer();
-  return `${Hasher.thread} ${Hasher.sum(values)} ${digest} progress ${progress} lab ${refused} offered ${offered.join(" ")}`;
+  return `${Hasher.thread} ${Hasher.sum(values)} ${digest} progress ${progress} order ${order.join(" ")} lab ${refused} offered ${offered.join(" ")}`;
 }
 
 addEventListener("message", (event: MessageEvent<Array<number>>) => {
