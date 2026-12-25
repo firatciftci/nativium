@@ -11,6 +11,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - The Service Worker standard forbids redirects only for the first script. Chromium also refuses them for `importScripts()` and for module imports, with "ServiceWorker script evaluation failed" and "ServiceWorker cannot be started", so we do too.
 - `register()` rejects with `SecurityError` and `update()` with `TypeError`, with one message, as in Chromium.
 - In the iOS notification extension, `fetch()` now follows redirects in the shared code, as it does everywhere else, instead of in `URLSession`.
+
 ### 2026-12-22: A sandboxed frame is isolated as in Chromium, and one loader fetches every frame's page
 
 - A frame whose sandbox leaves out `allow-same-origin` is a web view, whatever its content. Its shell carries the app's enforced content security policies, so a `srcdoc` keeps them. With `allow-same-origin`, the engine renders the frame and enforces the other flags itself (`dom/sandbox.ts`).
@@ -4722,13 +4723,10 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - In `packages/vite/src/loopback.ts`, the loopback mirror's error handler closes the mirror on any error, so an `EADDRINUSE` on its port fails silently and the mirror just isn't there.
 - Because `scripts/pack.ts` packs only the packages in `SOURCES` (core, vite, svelte, sveltekit, ui, cli, and create), it leaves out the astro, next, nuxt, push, react-router, and tanstack-start integrations.
 - The Linux part of the fast suite leaves a nuxt-vite temp folder behind in `TMPDIR`.
-- On Android, text fields pass no autofill hints, so `autocomplete="one-time-code"` (and every other `autocomplete` value) never reaches the Android autofill framework. Chrome on Android offers SMS codes and saved values there, and `hosts/android/src/main/kotlin/dev/nativium/TextField.kt` has no `autocomplete` option.
 - On Android at 2.625x, when an `image-rendering: pixelated` image's box sits at a fractional device-pixel position, the image samples its texels one device pixel off from Chromium, because the views snap to device pixels while Chromium samples from the unsnapped origin. The device-paint probes place pixelated images on whole device pixels.
 - On Android at 2.625x, the edge of an overflow clip with rounded corners at a fractional device-pixel position covers one more pixel column than in Chromium, which snaps the clip rectangle to device pixels. Snapping each edge from the box's unsnapped position moved the edge the wrong way on the emulator, so the cause is still open. The device-paint probe for `overflow-clip-margin` sits on whole device pixels.
 - On Android at 2.625x, an inside `list-style-image` gradient marker in a 16px sans-serif list draws one device column narrower than Chrome on the emulator (18 columns against 19), while its height matches. Both size the marker from half the rounded font ascent, so the cause is still open. The device-paint probe for `list-style-image` keeps only the PNG marker, while the oracle fixture covers gradient markers.
-- On Karger, `packages/core/test/file-system-chromium.test.ts` sometimes ends with an unhandled `InvalidStateError: the file was already closed` after its worker probe passes, which fails `pnpm fast` even though every test passed. It happened in two of three runs on 2026-12-14.
 - Stack traces of an async function that has resumed after an `await` lack V8's `at async` lines for the functions awaiting it. Adding them takes two parts: a walk of the Promise reactions from C++ when the error is created (the walk reads the Promise class's private fields through Hermes's own private-field accessors), and a debug-info table from generator states to `await` locations (bytecode 105). The coordinator put it last in the Hermes track order, with the design in the track handoff.
-- On native, `document.querySelectorAll("style")` and `document.styleSheets` don't list CSS that a module imports, because that CSS reaches the core through `addStyle` without a DOM node. On the web, Vite adds a `<style>` or `<link>` element for the same import.
 - On the headless host, a WebAssembly GC object still accepts private fields, because it is a Node V8 proxy, and V8 has no way to mark a proxy as opaque. The `exported-object` WPT file differs from Chromium there.
 - On a revoked callable proxy, `new` throws `TypeError: Function is not a constructor` in Hermes, where V8 throws `Cannot perform 'construct' on a proxy that has been revoked`, because Hermes decides whether a proxy can construct from its target, which revocation clears.
 - On the headless host, `import()` in code passed to `eval` or `new Function` goes to Node and fails, because the `import()` rewrite covers only the scripts the host runs. Node 26.14 hands such a call to a `vm` callback only with `--experimental-vm-modules`, which would put that flag and its warning on every app's headless tests. Revisit when Node drops the flag.
@@ -4736,7 +4734,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - The web device fails to start when the dev server restarts during its first `goto`.
 - `apps/kit/src/routes.test.ts` flakes now and then in its Navigation API case under load.
 - In an initial `about:blank` frame, a fragment navigation loads a new document and adds a navigation entry, while Chromium keeps the initial document and its empty list of entries.
-- The core sizes `font-family: monospace` from the 16px default, while Chromium and Safari use 13px for the generic `monospace` family when the size comes from `medium`.
 - `getClientRects()` on a collapsed range in text with preserved newlines returns the end of the first line for every offset after the first newline, while Chromium returns the caret's own line and x.
 
 - A focused `<body>` in a `designMode` document draws a focus ring both in the app's document and in a frame, while Chromium computes `outline-style: none` for it (a focused `contenteditable` element keeps its `auto` ring in both).
@@ -4749,7 +4746,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - A runtime error in a script-inserted inline script reports the document's URL as the `error` event's `filename`, while Chromium reports an empty string.
 - Hermes accepts `({ ...a, } = b)`, which V8 rejects.
 - On Android, `Intl.NumberFormat` with `currencyDisplay: "name"` in `tr` prints `2,00 Euro`, while Chrome prints `€2,00 Euro`. Chrome's ICU4C fills in the currency pattern's symbol for the long-name format, while Android's ICU4J throws an `AssertionError` on that same format, so the host falls back to the plain `{0} {1}` pattern.
-- `navigator.userAgent` and `navigator.platform` aren't shaped like the phone browsers' (`Mozilla/5.0 (ios) Nativium` and `ios`).
 - Chrome 145 on Android doesn't expose `HTMLElement.autocorrect`, while desktop Chromium and Safari do. Both profiles keep it, because the API oracle follows desktop Chromium.
 - An absolutely positioned element with `display: contents` gets a box in the core, while Chromium keeps it as `contents` and lays its children out in flow.
 - When a point lands on the part of a block beside a float that the float doesn't cover, hit testing returns the parent instead of the block, while Chromium hits the block across its full width.
@@ -4757,16 +4753,13 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - Since the core doesn't zoom, `touch-action: pinch-zoom` changes nothing.
 - On devices, `scripts/webrtc/device.ts` runs each WPT file in the app's own realm, so an `<iframe src=".">` (as in the `sframe-transform` files) loads the dev app and makes the next file end in a harness error; those files stay out of the WebRTC subset until each one runs in a fresh frame.
 - If the first draw of an `<img>` happens before its bytes are decoded, it draws nothing, because the canvas decodes images itself instead of sharing the host's decoded image.
-- `alpha: false`, `fontStretch`, and `fontVariantCaps` on a canvas context are stored but don't change the drawing. On Android, `toDataURL("image/jpeg", 1)` keeps 4:2:0 chroma subsampling, while Chrome switches to 4:4:4 at that quality.
-- `<track>` subtitles, `textTracks`, `navigator.mediaSession`, and `preload="none"` aren't implemented, and on iOS a video ignores `object-position`.
+- `alpha: false` on a canvas context is stored but doesn't change the drawing. On Android, `toDataURL("image/jpeg", 1)` keeps 4:2:0 chroma subsampling, while Chrome switches to 4:4:4 at that quality.
 - On Android, these haven't been checked on an emulator: `onCreateWindow`, third-party cookies, the shell's `loadDataWithBaseURL` origin, finger taps and typing into the web view, `evaluate`, and `containerTitle`.
 - The iOS iframe follow-ups compile but haven't run on a simulator: `SNTouches` taps into the web view, typing into the web view's first responder, and the frame's accessibility label.
 - Because only debug builds compile in `SNTouches`, `drive tap` on an iframe falls back to the core's hit test in a release `--driver` build on iOS, so in-frame controls can be tapped only in debug builds.
 - Swipe gestures with a real screen reader are untested, because VoiceOver can't run in the iOS Simulator and `adb input` events bypass TalkBack's touch exploration on API 37. The `reader` op walks the order that the platform hands to the screen reader. `verify` checks that order against the document, but nothing drives the screen reader's own gestures.
 - On iOS, a text field's placeholder shrinks at the largest text sizes.
 - In dev, an app outside the repo needs `server.fs.allow` to load `@nativium/core` from the workspace.
-- Nuke's memory cache on iOS keeps its default limit (768 MB on the simulator).
-- When any rule depends on an ancestor's state (such as `:hover` or `:focus-within` on an ancestor), a state change restyles every ancestor's whole subtree.
 - `nativium drive` reads a negative number argument as an option unless it comes after `--`.
 - The `back` driver op returns as soon as `popstate` fires, without waiting for SvelteKit to finish the navigation, while `goto` waits.
 - SvelteKit's router handling of GET forms is untested on native.
@@ -4778,20 +4771,16 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - On iOS, a `transform` or `opacity` animation runs on the main thread when its element has a CPU filter or a backdrop filter, and a `transform` animation does too when the element or its parent has `transform-style: preserve-3d`.
 - In a release build, resizing the feed app with 1,000 posts from 390 to 393 pt costs about 9.5 ms of core time, while Chromium lays out the same tree in 7.4 ms. Of that, layout takes about 3.1 ms, patching the render list 2.5 ms, the host frame diff 2.4 ms, and the accessibility bounds 1.4 ms (these only run while a screen reader is on). Because every box changes width on a resize, the diff still rebuilds each changed node in full. The next step is a path that updates only the size of a node the host already has.
 - On Android, a view with an outer box shadow and opacity below 1 applies its opacity to each child separately instead of as a group, so overlapping children show through each other while the view fades.
-- On native, `document.fonts` holds only the faces that come from `@font-face` rules: the `FontFace` constructor throws a `TypeError`. `add()` accepts only faces that are already in the set.
-- The core ignores images in `content` and `@counter-style` rules.
+- The core ignores images in `@counter-style` rules.
 - `elementFromPoint` 4px to the right of an outside disc marker with a 40px font returns the list item, while Chromium returns the list.
 - The win32 bindings don't run the oracle or the `dom`, `keys`, and `date-locales` suites (see the Windows bindings decision). The other six bindings have passed the headless and oracle suites: darwin-x64 under Rosetta, the gnu bindings on AlmaLinux 8 (glibc 2.28), and the musl bindings on Alpine. The one exception is the ar-EG case of `date-locales.test.ts` on Linux, which launches Linux's own Chromium. That Chromium puts right-to-left marks in the Arabic date placeholders. The rest of the Linux suites drove Chromium on a Mac through Playwright's `run-server`, because Chromium on Linux measures text with other fonts and scrolls a different distance for Space.
 - The `.ipa` export with `--team` is untested.
 - The host's R8 keep rules cover the JNI entry points found so far; a class that R8 strips by mistake only shows up as a crash at runtime.
 - Once, right after the dev app connected, an iOS `verify` screenshot showed the previous frame blended into the new one.
 - Every Vite start logs "no Svelte config found", because the web build's `vite-plugin-svelte` still looks for `svelte.config.js`.
-- The driver's selectors can't reach into shadow roots.
 - Selected text in a rotated, skewed, or scaled element draws its highlight as each piece's axis-aligned bounding box, and draws its `::selection` text without the transform.
 - A long press that opens a Tier 2 context menu fires no `contextmenu` event, because the host claims the press and the renderer skips the event.
-- SVG `<text>` takes only solid colors for `fill` and `stroke` (its stroke ignores dashes, caps, and joins).
-- On Hermes, `Object.isSealed` returns `false` for a proxy whose target is sealed, so a module namespace object doesn't report itself as sealed.
-- On Android, in a release build, a Compose native view that the first render creates throws `Cannot locate windowRecomposer`, because `onCreate` runs the app before the root view is attached (the Slider in `apps/native`).
+- The stroke of SVG `<text>` ignores dashes, caps, and joins.
 - Cloning or transferring an `OffscreenCanvas` throws errors with different messages than Chromium's.
 - In the headless host, a global `var name` in a classic script doesn't go through the `window.name` setter the way it does in Chromium: after `var name = {}`, `name` is still an object in the main window, and `window.name` stays empty in a frame.
 - When a part dispatches an event from JS (from a timer or a host callback), microtasks run only after the last listener returns, while Chromium runs them after each listener, because it calls each listener with an empty stack. A probe that awaits in one listener and records in the next sees a different order.
