@@ -68,11 +68,11 @@ function crateFolders(checkout: string): {
   bindings: Map<string, Array<string>>;
 } {
   const metadata = JSON.parse(
-    execFileSync("cargo", ["metadata", "--format-version", "1", "--offline"], {
-      cwd: checkout,
-      encoding: "utf8",
-      maxBuffer: 256 * 1024 * 1024,
-    }),
+    execFileSync(
+      "cargo",
+      ["metadata", "--quiet", "--format-version", "1", "--offline"],
+      { cwd: checkout, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 },
+    ),
   ) as {
     packages: Array<{
       id: string;
