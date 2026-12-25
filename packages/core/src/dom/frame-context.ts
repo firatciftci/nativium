@@ -49,7 +49,7 @@ import { renderDocument } from "./document-members.ts";
 import { frameMembers, newDocument } from "./documents.ts";
 import { childFrames } from "./frame.ts";
 import { isIndex } from "./lists.ts";
-import { windowLocation } from "./location-holder.ts";
+import { windowDocument, windowLocation } from "./location-holder.ts";
 import { frameNavigable } from "./navigation.ts";
 import { openWindow } from "./popup.ts";
 import { printDocument, registerFrameWindow } from "./print.ts";
@@ -57,12 +57,18 @@ import {
   addRealm,
   delayLoad,
   documentLoads,
-  documentRealms,
   incumbentWindow,
   schedulers,
+  setDocumentRealm,
   setWindowProxy,
 } from "./realms.ts";
-import { hasFlag, isOpaque, sandboxOf, setSandbox } from "./sandbox.ts";
+import {
+  canNavigatePopup,
+  hasFlag,
+  isOpaque,
+  sandboxOf,
+  setSandbox,
+} from "./sandbox.ts";
 import { clearSelection } from "./selection.ts";
 import { matchMediaIn, WINDOW_EVENTS, windowInterface } from "./window.ts";
 
@@ -141,8 +147,13 @@ export function addressOf(element: SNElement): URL | null {
   return URL.parse(src, element.baseURI);
 }
 
+function viewOf(owner: SNDocument): object | null {
+  const context = contexts.get(owner);
+  return context?.document === owner ? context.view : null;
+}
+
 export function windowOf(owner: SNDocument): unknown {
-  return owner === document ? globalThis : owner.defaultView;
+  return owner === document ? globalThis : viewOf(owner);
 }
 
 function forwarded(frame: FrameWindow, name: string): PropertyDescriptor {
@@ -210,10 +221,11 @@ function realmWindow(frame: FrameWindow): object | null {
     schedulers(global, generations.get(frame) ?? (() => 0)),
   );
   for (const name of [...OWN, ...EVENT_TARGET])
-    descriptors[name] = forwarded(frame, name);
+    if (name !== "document") descriptors[name] = forwarded(frame, name);
   descriptors.origin = replaceable(global, "origin", () => frame.origin);
   Object.defineProperties(global, descriptors);
   windowLocation.install(global, () => frame.location);
+  windowDocument.install(global, () => frame.document);
   installRealmRuntime(global);
   installToString(global);
   const type = windowInterface(() => frame.document);
@@ -481,12 +493,14 @@ export function coveredWindow(facade: object, proxy: object | null): object {
   if (realms?.createWindowProxy == null) return facade;
   if (proxy == null) return realms.createWindowProxy(standIn(facade));
   realms.setWindowProxyTarget?.(proxy, standIn(facade));
-  windowLocation.hold(proxy, () => {
-    throw new DOMException(
-      `Failed to read a named property 'location' from 'Window': Blocked a frame with origin "${appOrigin()}" from accessing a cross-origin frame.`,
-      "SecurityError",
-    );
-  });
+  const members = { location: windowLocation, document: windowDocument };
+  for (const [name, member] of Object.entries(members))
+    member.hold(proxy, () => {
+      throw new DOMException(
+        `Failed to read a named property '${name}' from 'Window': Blocked a frame with origin "${appOrigin()}" from accessing a cross-origin frame.`,
+        "SecurityError",
+      );
+    });
   return proxy;
 }
 
@@ -554,8 +568,12 @@ export class FrameContext {
       leave: (url, initiator, commit, unload, source, body) => {
         this.navigate(url, initiator, commit, unload, source, body);
       },
-      isOpenedBy: (source) =>
-        auxiliary?.opener != null && auxiliary.opener === windowOf(source),
+      isPopupFor: (source) =>
+        auxiliary != null &&
+        canNavigatePopup(
+          sandboxOf(source),
+          auxiliary.opener != null && auxiliary.opener === windowOf(source),
+        ),
       isInitial: () => this.isInitial,
       isLoaded: () => this.isComplete,
     });
@@ -621,7 +639,7 @@ export class FrameContext {
     if (this.window == null) return;
     setFrameWindow(owner, this.window);
     if (this.window.global !== this.window)
-      documentRealms.set(owner, this.window.global);
+      setDocumentRealm(owner, this.window.global);
     this.coverWith(isOpaque(sandboxOf(owner)) ? this.cover() : null);
   }
 
@@ -783,6 +801,7 @@ export class FrameContext {
     }
     realmHost()?.setWindowProxyTarget?.(proxy, window.global);
     windowLocation.hold(proxy, () => this.frame.view().location);
+    windowDocument.hold(proxy, () => this.document);
   }
 
   get view(): object | null {
@@ -881,12 +900,7 @@ export function frameWindowOf(owner: SNDocument): FrameWindow | null {
   return context?.document === owner ? context.window : null;
 }
 
-frameMembers.defaultView = {
-  get: (owner) => {
-    const context = contexts.get(owner);
-    return context?.document === owner ? context.view : null;
-  },
-};
+frameMembers.defaultView = { get: viewOf };
 frameMembers.referrer = { get: (owner) => referrers.get(owner) ?? "" };
 frameMembers.getSelection = {
   value: (owner) =>

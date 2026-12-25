@@ -4,6 +4,7 @@ import {
   addStyle,
   beforeFlush,
   document,
+  documentURL,
   frameRootOf,
   interfaces,
   readAttribute,
@@ -392,7 +393,7 @@ function importSheet(rule: cssom.CSSImportRule): CSSStyleSheet | null {
   state.isParsed = false;
   state.isOriginClean =
     url.startsWith("data:") ||
-    new URL(url).origin === new URL(document.URL).origin;
+    new URL(url).origin === new URL(documentURL(document)).origin;
   importSheets.set(rule, sheet);
   return sheet;
 }
@@ -1264,7 +1265,8 @@ function ownedSheet(
   state.isParsed = false;
   state.scopes.add(scope);
   if (href != null && !href.startsWith("data:"))
-    state.isOriginClean = new URL(href).origin === new URL(document.URL).origin;
+    state.isOriginClean =
+      new URL(href).origin === new URL(documentURL(document)).origin;
   describe(sheet, element);
   return sheet;
 }

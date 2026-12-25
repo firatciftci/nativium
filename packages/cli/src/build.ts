@@ -1,10 +1,11 @@
-import type { BuildManifest } from "@nativium/core/internal/build";
+import type { BuildManifest, CallerTable } from "@nativium/core/internal/build";
 import type { AppConfig } from "@nativium/core/internal/specs";
 import type { Build, NativeApi } from "@nativium/vite/integration";
 import type { PluginOption } from "vite";
 import remapping from "@jridgewell/remapping";
 import {
   BUILD_MANIFEST,
+  CALLERS_PATH,
   PART_FAMILIES,
   PARTS_PATH,
   REALM_PATH,
@@ -12,6 +13,7 @@ import {
 } from "@nativium/core/internal/build";
 import { RELEASE_DRIVER, RELEASE_PLATFORM } from "@nativium/core/internal/dev";
 import { nativeApi } from "@nativium/vite/integration";
+import { APP_FILES } from "@nativium/vite/internal/chunks";
 import { findIntegrations } from "@nativium/vite/internal/integrations";
 import { WEB_OUT_DIR } from "@nativium/vite/internal/plugins";
 import {
@@ -31,6 +33,7 @@ import type { Linked } from "./link.ts";
 import type { WebApp } from "./manifest.ts";
 import type { Updates } from "./updates.ts";
 import { buildAndroid } from "./android.ts";
+import { appStarts, CODE_IDS_SETUP, codeId, registerCode } from "./callers.ts";
 import { hermesc, HERMESC_FLAGS } from "./engine.ts";
 import { DEV_APP, run } from "./hosts.ts";
 import { buildIos } from "./ios.ts";
@@ -163,8 +166,12 @@ export function sharedNumber(version: string, build: number): string | null {
 const FIRST_VERSION = "1.0.0";
 const WORKERS = "__nativium/workers.json";
 const CHUNKS = "__nativium/chunks";
+const MAIN = "main.js";
 
-function compileFile(source: string, flags: Array<string>): void {
+function compileFile(
+  source: string,
+  flags: Array<string>,
+): { compiled: string; composed: string } | null {
   const output = source.replace(/\.m?js$/, ".hbc");
   run(
     hermesc(),
@@ -177,22 +184,22 @@ function compileFile(source: string, flags: Array<string>): void {
     ],
     path.dirname(source),
   );
-  if (!existsSync(`${source}.map`)) return;
+  if (!existsSync(`${source}.map`)) return null;
   const jsMap = readFileSync(`${source}.map`, "utf8");
-  const composed = remapping(
-    readFileSync(`${output}.map`, "utf8"),
-    (file, { depth }) =>
-      depth === 1 && path.basename(file) === path.basename(source)
-        ? jsMap
-        : null,
-  );
-  writeFileSync(`${output}.map`, composed.toString());
+  const compiled = readFileSync(`${output}.map`, "utf8");
+  const composed = remapping(compiled, (file, { depth }) =>
+    depth === 1 && path.basename(file) === path.basename(source) ? jsMap : null,
+  ).toString();
+  writeFileSync(`${output}.map`, composed);
+  return { compiled, composed };
 }
 
-function prepend(bundle: string, code: string): void {
-  const main = path.join(bundle, "main.js");
-  writeFileSync(main, `"use strict";${code}\n${readFileSync(main, "utf8")}`);
-  const map = `${main}.map`;
+function prepend(script: string, code: string): void {
+  writeFileSync(
+    script,
+    `"use strict";${code}\n${readFileSync(script, "utf8")}`,
+  );
+  const map = `${script}.map`;
   if (!existsSync(map)) return;
   const json = JSON.parse(readFileSync(map, "utf8")) as { mappings: string };
   writeFileSync(
@@ -201,12 +208,53 @@ function prepend(bundle: string, code: string): void {
   );
 }
 
-export function compile(bundle: string): void {
-  compileFile(path.join(bundle, "main.js"), []);
+function compileScripts(bundle: string): void {
   const chunks = path.join(bundle, CHUNKS);
-  if (existsSync(chunks))
-    for (const file of readdirSync(chunks))
-      if (file.endsWith(".js")) compileFile(path.join(chunks, file), []);
+  const scripts = [
+    MAIN,
+    ...(existsSync(chunks)
+      ? readdirSync(chunks)
+          .filter((file) => file.endsWith(".js"))
+          .map((file) => `${CHUNKS}/${file}`)
+      : []),
+  ];
+  const hasFrames = existsSync(path.join(bundle, REALM_PATH));
+  const manifest = path.join(bundle, APP_FILES);
+  const appFiles = new Set(
+    existsSync(manifest)
+      ? (JSON.parse(readFileSync(manifest, "utf8")) as Array<string>)
+      : [],
+  );
+  if (hasFrames && appFiles.size === 0)
+    throw new Error(
+      `${manifest} is missing or empty, so the build can't tell the app's code from Nativium's. The \`nativium()\` plugin writes it; check that no other plugin removes or replaces it`,
+    );
+  rmSync(manifest, { force: true });
+  const callers: CallerTable = {};
+  for (const script of scripts) {
+    const file = path.join(bundle, script);
+    const id = codeId(readFileSync(file, "utf8"));
+    if (hasFrames)
+      prepend(
+        file,
+        `${script === MAIN ? CODE_IDS_SETUP : ""}${registerCode(script, id)}`,
+      );
+    const maps = compileFile(file, []);
+    if (hasFrames && maps != null)
+      callers[script] = [
+        id,
+        appStarts(maps.compiled, maps.composed, path.dirname(file), appFiles),
+      ];
+  }
+  if (hasFrames)
+    writeFileSync(
+      path.join(bundle, CALLERS_PATH),
+      `"use strict";globalThis.__nativium.callers = ${JSON.stringify(callers)};\n`,
+    );
+}
+
+export function compile(bundle: string): void {
+  compileScripts(bundle);
   const intl = path.join(bundle, "intl.js");
   if (existsSync(intl)) compileFile(intl, []);
   const manifest = path.join(bundle, WORKERS);
@@ -429,19 +477,17 @@ async function bundle(
             },
           ],
   });
+  const main = path.join(bundle, MAIN);
   prepend(
-    bundle,
+    main,
     `globalThis[Symbol.for("nativium.families")] = ${JSON.stringify(linked.families)};`,
   );
   if (start != null)
     prepend(
-      bundle,
+      main,
       `globalThis.${ROUTES} = ${JSON.stringify(await prerender(built, start))};`,
     );
-  appendFileSync(
-    path.join(bundle, "main.js"),
-    '\n;globalThis[Symbol.for("nativium.started")]?.();\n',
-  );
+  appendFileSync(main, '\n;globalThis[Symbol.for("nativium.started")]?.();\n');
   removeUnlinked(bundle, linked.families);
   if (hasBytecode) compile(bundle);
   writeBundleManifest(bundle, runtimeVersion(linked));

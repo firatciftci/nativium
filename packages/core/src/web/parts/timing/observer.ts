@@ -1,4 +1,5 @@
 import type { EntryRecord } from "#web/performance";
+import { held } from "#web/callback-realms";
 import { DOMException, missingArguments, report } from "#web/events";
 import { idl, slotted } from "#web/idl";
 import { bufferOf, clock, timeline } from "#web/performance";
@@ -216,7 +217,7 @@ export class PerformanceObserver {
         "Failed to construct 'PerformanceObserver': parameter 1 is not of type 'Function'.",
       );
     observers.slots.set(this, {
-      callback: callback as (...args: Array<unknown>) => unknown,
+      callback: held(callback as (...args: Array<unknown>) => unknown),
       mode: null,
       types: new Set(),
       threshold: 104,

@@ -1,4 +1,5 @@
 import type { Host } from "#host";
+import { held } from "./callback-realms.ts";
 
 type Frame = ReadonlyMap<object, unknown>;
 export type PromiseJobCallbacks = NonNullable<Host["setPromiseJobCallbacks"]>;
@@ -42,15 +43,18 @@ function watch(): void {
   if (typeof microtask !== "function") return;
   Reflect.defineProperty(globalThis, "queueMicrotask", {
     value: function queueMicrotask(callback: unknown): void {
-      const frame = state.frame;
+      const { frame } = state;
+      if (typeof callback !== "function") {
+        Reflect.apply(microtask, globalThis, [callback]);
+        return;
+      }
+      const run = held(callback as () => unknown);
       Reflect.apply(microtask, globalThis, [
-        frame === EMPTY || typeof callback !== "function"
-          ? callback
-          : () => {
-              inFrame(frame, () => {
-                Reflect.apply(callback, undefined, []);
-              });
-            },
+        () => {
+          inFrame(frame, () => {
+            Reflect.apply(run, undefined, []);
+          });
+        },
       ]);
     },
     writable: true,

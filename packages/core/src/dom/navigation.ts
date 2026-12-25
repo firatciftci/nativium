@@ -8,6 +8,7 @@ import {
   autofocusDelegate,
   blurFocus,
   document,
+  documentURL,
   focusTo,
   frameHostOf,
   indicatedElement,
@@ -16,6 +17,7 @@ import {
   ownerOf,
   scheduleFlush,
   scrollToFragment,
+  setDocumentURL,
   setFragmentTarget,
 } from "#renderer";
 import { leaveApp } from "#web/auth";
@@ -53,13 +55,20 @@ import { beforeActivation, isPrerendering } from "#web/prerender";
 import { urlChanged } from "#web/rendering";
 import Storage from "#web/storage.native";
 import type { SavedFormState } from "./form-state.ts";
-import { callingDocuments } from "./callers.ts";
+import { callingDocuments, owningDocuments } from "./callers.ts";
 import { policiesOf, sourceOf } from "./csp.ts";
 import { wasDiscarded } from "./discarded.ts";
-import { setDocumentURL } from "./documents.ts";
 import { restoreFormState, saveFormState } from "./form-state.ts";
 import { unheldFrame } from "./frame-hold.ts";
-import { incumbentGlobal } from "./realms.ts";
+import {
+  currentRealm,
+  documentRealms,
+  Doubted,
+  incumbentGlobal,
+  isIncumbentDoubted,
+  realmDocument,
+  registration,
+} from "./realms.ts";
 import { canNavigateTop, sandboxOf, sandboxWithin } from "./sandbox.ts";
 import {
   carryTransition,
@@ -121,7 +130,7 @@ export type NavigableHost = {
     source: string | null,
     body: BodyInit | null,
   ) => void;
-  isOpenedBy: (source: SNDocument) => boolean;
+  isPopupFor: (source: SNDocument) => boolean;
   isInitial: () => boolean;
   isLoaded: () => boolean;
 };
@@ -181,9 +190,7 @@ function withoutHash(url: URL): string {
 
 function incumbentDocument(): SNDocument | null {
   const global = incumbentGlobal();
-  if (global === globalThis) return document;
-  const found: unknown = Reflect.get(global, "document");
-  return found instanceof Object ? (found as SNDocument) : null;
+  return global === globalThis ? document : realmDocument(global);
 }
 
 function isWithin(owner: SNDocument, ancestor: SNDocument): boolean {
@@ -207,7 +214,7 @@ function canNavigate(
   if (source == null || sandbox == null) return true;
   if (target.isTop) return canNavigateTop(sandbox, userActivation.isActive);
   return (
-    canReach(target.host.document(), source) || target.host.isOpenedBy(source)
+    canReach(target.host.document(), source) || target.host.isPopupFor(source)
   );
 }
 
@@ -273,23 +280,52 @@ function combinedSource(owners: Iterable<SNDocument>): Source | null {
   return { ...first, policies, sandbox };
 }
 
+function framedDocuments(): Array<SNDocument> {
+  return Array.from(openFrames, ({ host }) => host.document());
+}
+
+function currentCallers(
+  incumbent: SNDocument,
+): ReturnType<typeof callingDocuments> {
+  if (openFrames.size === 0) return { nearest: [incumbent], isCertain: true };
+  return callingDocuments(
+    framedDocuments(),
+    isIncumbentDoubted() ? null : incumbent,
+  );
+}
+
+registration.realmOf = (callback) => {
+  if (openFrames.size === 0 && currentRealm() == null) return null;
+  const incumbent = incumbentDocument();
+  const framed = new Set(framedDocuments());
+  if (incumbent != null && incumbent !== document) framed.add(incumbent);
+  const owners = owningDocuments(callback, [...framed]);
+  if (owners !== "engine") {
+    const [owner] = owners?.length === 1 ? owners : [];
+    if (owner == null) return new Doubted(incumbentGlobal());
+    return documentRealms.get(owner) ?? null;
+  }
+  if (incumbent == null) return new Doubted(null);
+  const { nearest, isCertain } = currentCallers(incumbent);
+  const [caller = incumbent] = nearest?.length === 1 ? nearest : [];
+  const global = documentRealms.get(caller) ?? globalThis;
+  return isCertain && nearest?.length === 1 ? global : new Doubted(global);
+};
+
 export function navigatingSource(
   url: URL,
   action: string,
   isAllowed: (source: SNDocument) => boolean,
-  isAllowedInDoubt = false,
 ): Source | null {
   const incumbent = incumbentDocument();
   if (incumbent == null) return null;
-  const framed = Array.from(openFrames, ({ host }) => host.document());
-  const { nearest, isCertain } =
-    framed.length === 0
-      ? { nearest: [incumbent], isCertain: true }
-      : callingDocuments(framed);
+  const { nearest, isCertain } = currentCallers(incumbent);
   const callers = isCertain ? nearest : null;
   const [caller = incumbent] = nearest?.length === 1 ? nearest : [];
-  if ((nearest == null && isAllowedInDoubt) || isAllowed(caller))
-    return combinedSource(new Set(callers ?? [incumbent, document, ...framed]));
+  if (isAllowed(caller))
+    return combinedSource(
+      new Set(callers ?? [incumbent, document, ...framedDocuments()]),
+    );
   throw new DOMException(
     `Failed to ${action}: The current window does not have permission to navigate the target frame to '${url.href}'.`,
     "SecurityError",
@@ -380,7 +416,10 @@ class SessionHistory {
     if (entry != null) return entry;
     if (!this.isTop) {
       const owner = this.host.document();
-      return { ...this.fresh(new URL(owner.URL)), initiator: sourceOf(owner) };
+      return {
+        ...this.fresh(new URL(documentURL(owner))),
+        initiator: sourceOf(owner),
+      };
     }
     entry = this.fresh(initialURL());
     this.entries[this.index] = entry;
@@ -2643,7 +2682,7 @@ const session = new SessionHistory(
       fireOnWindow(event);
     },
     leave: () => {},
-    isOpenedBy: () => false,
+    isPopupFor: () => false,
     isInitial: () => false,
     isLoaded: () => true,
   },

@@ -1,4 +1,5 @@
 import type { TaskPriority } from "./events.ts";
+import { held } from "./callback-realms.ts";
 import { runClassicScript } from "./classic-script.ts";
 import { hasTrustedTypesEval, isAllowedEval, policyState } from "./csp.ts";
 import { AbortSignal, onAbort, taskPriority, TaskSignal } from "./events.ts";
@@ -245,6 +246,7 @@ function post(
       `${OPTIONS}signal' property from 'SchedulerPostTaskOptions': Failed to convert value to 'AbortSignal'.`,
     );
   if (signal?.aborted === true) return Promise.reject(signal.reason);
+  const run = held(callback as () => unknown);
   const source =
     fixed ?? (signal instanceof TaskSignal ? signal : "user-visible");
   const state: State = { priority: source, signal: signal ?? null };
@@ -256,12 +258,7 @@ function post(
       run: () => {
         task.run(state, () => {
           try {
-            settle(
-              state,
-              Reflect.apply(callback, undefined, []),
-              resolve,
-              reject,
-            );
+            settle(state, Reflect.apply(run, undefined, []), resolve, reject);
           } catch (error) {
             reject(error);
           }

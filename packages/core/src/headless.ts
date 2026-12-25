@@ -270,11 +270,13 @@ const RECEIVERS = new Map<string, number>([
 
 function nodeRealms(): Realms {
   const contexts = new WeakMap<object, vm.Context>();
+  const sources = new WeakMap<object, Array<string>>();
   return {
     create: () => {
       const context = vm.createContext();
       const global = vm.runInContext("globalThis", context) as object;
       contexts.set(global, context);
+      sources.set(global, []);
       promiseRealms.set(
         vm.runInContext("Promise.prototype", context) as object,
         global,
@@ -284,8 +286,11 @@ function nodeRealms(): Realms {
     evaluate: (global, source, url) => {
       const context = contexts.get(global);
       if (context == null) throw new TypeError("not the global of a realm");
+      sources.get(global)?.push(source);
       return vm.runInContext(source, context, { filename: url }) as unknown;
     },
+    hasSource: (global, text) =>
+      sources.get(global)?.some((source) => source.includes(text)) === true,
     createWindowProxy: (global) => {
       const state: WindowProxyState = { global, proxy: null };
       const handler: ProxyHandler<object> = {};
@@ -757,8 +762,8 @@ class Headless {
       JSON.parse(this.core.animations('{"op":"time"}')) as { now: number }
     ).now;
     this.core.animations(JSON.stringify({ op: "clock", time: this.time }));
-    installWindow();
     routeStringTimers();
+    installWindow();
     setDeclaredPolicies([
       ...(contentSecurityPolicy == null
         ? []

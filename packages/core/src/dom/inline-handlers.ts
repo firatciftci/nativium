@@ -1,6 +1,7 @@
 import type { SNElement } from "#renderer";
 import {
   document,
+  documentURL,
   during,
   ownerOf,
   scriptContext,
@@ -167,7 +168,7 @@ function compile(
     isWindow && name === "onerror"
       ? ERROR_PARAMETERS
       : [slots(element).namespaceURI === SVG_NAMESPACE ? "evt" : "event"];
-  const url = ownerOf(element).URL;
+  const url = documentURL(ownerOf(element));
   const factory = factoryOf(realm, url, name, parameters, body);
   if (factory == null) return null;
   const handler = factory(resolver(element, realm));

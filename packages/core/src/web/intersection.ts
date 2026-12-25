@@ -1,5 +1,6 @@
 import type { SNDocument } from "#renderer";
 import { html, nativeHost, onLayout, slots, SNElement } from "#renderer";
+import { held } from "./callback-realms.ts";
 import { DOMException } from "./events.ts";
 import { DOMRectReadOnly } from "./geometry.ts";
 import { idl, slotted } from "./idl.ts";
@@ -270,7 +271,7 @@ function check(observer: IntersectionObserver): void {
 export class IntersectionObserver {
   constructor(callback: Callback, options: Options = {}) {
     intersections.slots.set(this, {
-      callback,
+      callback: held(callback),
       targets: new Map(),
       records: [],
       margins: parseMargins(options.rootMargin ?? "", "rootMargin"),

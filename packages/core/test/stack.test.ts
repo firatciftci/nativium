@@ -3,6 +3,7 @@ import { afterAll, expect, inject, it } from "vitest";
 import {
   callersInDevelopment,
   callersInRelease,
+  ownersInDevelopment,
   UNSURE,
 } from "./fixtures/callers-hermes.ts";
 import { hasVM, printInVM } from "./fixtures/hermes-vm.ts";
@@ -191,5 +192,21 @@ it.skipIf(!hasVM)(
       "job go": "frame",
     });
     expect(await callersInRelease()).toEqual(UNSURE);
+  },
+);
+
+it.skipIf(!hasVM)(
+  "knows whose script a function comes from in a development build, bound or not",
+  async () => {
+    expect(await ownersInDevelopment()).toEqual([
+      "engine",
+      "engine",
+      "engine",
+      "app",
+      "app",
+      "frame",
+      "frame",
+      null,
+    ]);
   },
 );

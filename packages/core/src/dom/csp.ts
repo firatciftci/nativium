@@ -4,7 +4,10 @@ import type { Parent, Source } from "#web/load";
 import { nativeHost } from "#connection";
 import {
   document,
+  documentBaseURI,
+  documentURL,
   isConnectedAnywhere,
+  nodeTree,
   ownerOf,
   policyHooks,
   readAttribute,
@@ -27,7 +30,7 @@ import { dispatch } from "#web/events";
 import { appOrigin, engine } from "#web/load";
 import { trustedString, trustedValueOf } from "#web/trusted-types";
 import { treeHooks } from "./lists.ts";
-import { incumbentGlobal } from "./realms.ts";
+import { incumbentGlobal, realmDocument } from "./realms.ts";
 import { isOpaque, sandboxOf } from "./sandbox.ts";
 import { nonceOf, setNonce } from "./svg-dom.ts";
 
@@ -50,8 +53,8 @@ function create(
 ): PolicyList {
   return {
     policies,
-    url: () => owner.URL,
-    self: () => self ?? owner.URL,
+    url: () => documentURL(owner),
+    self: () => self ?? documentURL(owner),
     referrer: () => owner.referrer,
     deliver: (event, target) => {
       const isElementTarget =
@@ -86,9 +89,10 @@ export function setPolicies(
 export function sourceOf(owner: SNDocument): Source {
   const { policies, self } = policiesOf(owner);
   const sandbox = sandboxOf(owner);
-  const address = owner.URL.startsWith("about:") ? owner.baseURI : owner.URL;
+  const url = documentURL(owner);
+  const address = url.startsWith("about:") ? documentBaseURI(owner) : url;
   return {
-    url: owner.URL,
+    url,
     origin: isOpaque(sandbox) ? "null" : appOrigin(),
     referrer: address.split("#", 1)[0] ?? "",
     policies: [...policies],
@@ -103,10 +107,7 @@ export function parentOf(owner: SNDocument): Parent {
 }
 
 export function currentPolicies(): PolicyList {
-  const global = incumbentGlobal();
-  if (global === globalThis) return policiesOf(document);
-  const owner: unknown = Reflect.get(global, "document");
-  return policiesOf(owner instanceof Object ? (owner as SNDocument) : document);
+  return policiesOf(realmDocument(incumbentGlobal()) ?? document);
 }
 
 function publishLoadPolicy(): void {
@@ -123,15 +124,15 @@ export function setDeclaredPolicies(declared: Array<DeclaredPolicy>): void {
 }
 
 function applyMeta(meta: SNElement): void {
-  const parent = meta.parentNode;
+  const parent = nodeTree.parent(meta);
   if (
     !(parent instanceof SNElement) ||
     slots(parent).tag !== "head" ||
     applied.has(meta)
   )
     return;
-  const owner = meta.ownerDocument;
-  if (owner?.head == null || parent !== owner.head) return;
+  const owner = ownerOf(meta);
+  if (parent !== owner.head) return;
   const equiv = readAttribute(meta, "http-equiv")?.toLowerCase();
   const content = readAttribute(meta, "content");
   if (equiv !== "content-security-policy" || content == null) return;
@@ -198,10 +199,7 @@ function generatedCode(
   original: unknown,
 ): string | { error: string } | undefined {
   if (source === undefined) return undefined;
-  const owner: unknown = Reflect.get(global, "document");
-  const list = policiesOf(
-    owner instanceof Object ? (owner as SNDocument) : document,
-  );
+  const list = policiesOf(realmDocument(global) ?? document);
   const isFunction = Array.isArray(original);
   const values: Array<unknown> = isFunction ? original : [original];
   const isTrusted =
@@ -218,7 +216,7 @@ function generatedCode(
 }
 
 export function installPolicies(): void {
-  engine.address = () => document.URL;
+  engine.address = () => documentURL(document);
   nativeHost()?.setCodeGenerationCallback?.(generatedCode);
   publishLoadPolicy();
   policyState.current = currentPolicies;

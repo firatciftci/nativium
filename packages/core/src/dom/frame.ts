@@ -41,7 +41,12 @@ import type { Target, Unshown } from "./frame-context.ts";
 import type { Sandbox } from "./sandbox.ts";
 import type { DOMTokenList } from "./token-list.ts";
 import { metaPolicies, parentOf, sourceOf } from "./csp.ts";
-import { addressOf, coveredWindow, FrameContext } from "./frame-context.ts";
+import {
+  addressOf,
+  coveredWindow,
+  FrameContext,
+  windowOf,
+} from "./frame-context.ts";
 import { shell } from "./frame-shell.ts";
 import { decode, encode } from "./frame-wire.ts";
 import { treeHooks } from "./lists.ts";
@@ -296,11 +301,8 @@ class Frame {
   ): void {
     const url = new URL(address, document.URL);
     const owner = ownerOf(this.element);
-    const initiator = navigatingSource(
-      url,
-      action,
-      (source) => canReach(owner, source),
-      true,
+    const initiator = navigatingSource(url, action, (source) =>
+      canReach(owner, source),
     );
     if (this.local != null) {
       this.local.frame.assign(url.href, isReplacing ? "replace" : "auto");
@@ -726,7 +728,7 @@ export function documentTree(
 ): Array<SNDocument> {
   found.push(owner);
   for (const frame of childFrames(owner)) {
-    const inner = Reflect.get(frame, "contentDocument") as SNDocument | null;
+    const inner = frames.get(frame)?.contentDocument;
     if (inner != null) documentTree(inner, found);
   }
   return found;
@@ -811,8 +813,7 @@ function putIndex(global: object, index: number, value: unknown): void {
 }
 
 function syncIndices(owner: SNDocument): void {
-  const global: unknown =
-    owner === document ? globalThis : Reflect.get(owner, "defaultView");
+  const global = windowOf(owner);
   if (typeof global !== "object" || global == null) return;
   ownIndices(global);
   const order = childFrames(owner);

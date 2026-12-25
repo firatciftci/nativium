@@ -14,6 +14,7 @@ import {
   didBeginFrame,
   didRequestClose,
   document,
+  documentURL,
   elementById,
   flush,
   frameHostOf,
@@ -47,6 +48,7 @@ import {
   audioSessionInterfaces,
   installAudioSession,
 } from "#web/audio-session";
+import { callbackRealms, held } from "#web/callback-realms";
 import {
   ClipboardEvent,
   Clipboard as ClipboardInterface,
@@ -184,7 +186,7 @@ import { installFonts } from "./fonts.ts";
 import { frameHold } from "./frame-hold.ts";
 import { childFrames, installFrames, postMessage } from "./frame.ts";
 import { installIdleCallbacks } from "./idle.ts";
-import { windowLocation } from "./location-holder.ts";
+import { windowDocument, windowLocation } from "./location-holder.ts";
 import { installMedia, mediaWindowGlobals } from "./media.ts";
 import { MutationObserver, MutationRecord } from "./mutation.ts";
 import {
@@ -504,7 +506,7 @@ function checkResize(observer: ResizeObserver): void {
 
 class ResizeObserver {
   constructor(callback: ResizeCallback) {
-    resizes.slots.set(this, { callback, sizes: new Map() });
+    resizes.slots.set(this, { callback: held(callback), sizes: new Map() });
   }
 
   disconnect(): void {
@@ -978,18 +980,21 @@ const pendingFrames = new Set<number>();
 function beginFrame(
   frame: (callback: FrameRequestCallback) => number,
   callback: FrameRequestCallback,
+  registrar: object | null,
 ): number {
-  const handle = frame(function held(time) {
+  const handle = frame(function begin(time) {
     if (frameHold.isHeld) {
-      frameHold.moved.set(handle, frame(held));
+      frameHold.moved.set(handle, frame(begin));
       return;
     }
     frameHold.moved.delete(handle);
     pendingFrames.delete(handle);
     const run = (): void => {
-      runScript("FrameRequestCallback", "user-callback", callback, [
-        relativeTime(time),
-      ]);
+      callbackRealms.run(callback, registrar, () =>
+        runScript("FrameRequestCallback", "user-callback", callback, [
+          relativeTime(time),
+        ]),
+      );
     };
     if (didBeginFrame()) queueMicrotask(run);
     else run();
@@ -1017,14 +1022,15 @@ function installFrameRequests(): void {
   const started = new Map<number, number>();
   let next = 0x40_00_00_00;
   const startingFrame = (callback: FrameRequestCallback): number => {
-    if (!isPrerendering()) return beginFrame(frame, callback);
+    const registrar = callbackRealms.registering(callback);
+    if (!isPrerendering()) return beginFrame(frame, callback, registrar);
     next += 1;
     const id = next;
     waiting.set(
       id,
       whenActivated(() => {
         waiting.delete(id);
-        started.set(id, beginFrame(frame, callback));
+        started.set(id, beginFrame(frame, callback, registrar));
       }),
     );
     return id;
@@ -1121,7 +1127,7 @@ export function installWindow(): void {
   Object.defineProperties(globalThis, {
     origin: replaceable(globalThis, "origin", () => {
       try {
-        return new URL(document.URL).origin;
+        return new URL(documentURL(document)).origin;
       } catch {
         return "null";
       }
@@ -1138,11 +1144,11 @@ export function installWindow(): void {
   lastOrientation.angle = orientation();
   lastScreen.size = screenSize();
   getter("orientation", orientation);
-  define("document", document);
+  windowDocument.install(globalThis, () => document);
   windowLocation.install(globalThis, () => location);
   define("SharedWorker", SharedWorker);
   define("history", history);
-  const cookies = installCookieStore(() => document.URL);
+  const cookies = installCookieStore(() => documentURL(document));
   Object.defineProperties(globalThis, {
     cookieStore: {
       get: cookies.cookieStore,

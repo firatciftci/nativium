@@ -1,5 +1,5 @@
 import { profile } from "#profile";
-import { document } from "#renderer";
+import { document, documentURL } from "#renderer";
 import Credentials from "#web/credentials.native";
 import { DOMException, userActivation } from "#web/events";
 import {
@@ -88,7 +88,7 @@ const KEY = new KeyBuilder().byte(0x60).string("fedcm").build();
 
 function appOrigin(): string {
   try {
-    return new URL(document.URL).origin;
+    return new URL(documentURL(document)).origin;
   } catch {
     return "null";
   }
@@ -478,7 +478,7 @@ function providerOf(value: Dictionary, index: number): Provider {
     throw new TypeError(
       "Failed to execute 'get' on 'CredentialsContainer': Missing the provider's clientId.",
     );
-  const configURL = URL.parse(String(value.configURL), document.URL);
+  const configURL = URL.parse(String(value.configURL), documentURL(document));
   if (configURL == null)
     throw new DOMException(
       `Provider ${index + 1} information is incomplete.`,
@@ -672,7 +672,7 @@ async function run(request: Pending): Promise<IdentityCredential> {
     throw fail();
   if (isGoogle(providers) && providers[0] != null)
     return fromGoogle(providers[0], mediation);
-  const rp = new URL(document.URL);
+  const rp = new URL(documentURL(document));
   const stored = await saved();
   if (mediation === "silent" && !hasShared(providers, stored.shared, rp))
     throw fail();
@@ -707,10 +707,13 @@ export class IdentityCredential extends Credential {
     reader.required(options, owner, "accountHint", []);
     reader.required(options, "IdentityProviderConfig", "configURL", []);
     reader.required(options, "IdentityProviderConfig", "clientId", []);
-    const configURL = URL.parse(String(options.configURL), document.URL);
+    const configURL = URL.parse(
+      String(options.configURL),
+      documentURL(document),
+    );
     if (configURL == null || !isTrustworthy(configURL))
       throw fail(DISCONNECT_ERROR);
-    const rp = new URL(document.URL);
+    const rp = new URL(documentURL(document));
     const config = await orElse(configOf(configURL, rp), null);
     if (config?.disconnect == null) throw fail(DISCONNECT_ERROR);
     const answer = await orElse(

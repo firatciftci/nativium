@@ -4,7 +4,12 @@ import type { HandlerTransform } from "./handler-transform.ts";
 import type { ModuleTransform } from "./module-transform.ts";
 import type { ScriptAnalysis } from "./script-parser.ts";
 import type { SyntaxFailure } from "./syntax-error.ts";
-import { REALM_HANDOFF, REALM_PATH, withImports } from "./runtime-path.ts";
+import {
+  CALLERS_PATH,
+  REALM_HANDOFF,
+  REALM_PATH,
+  withImports,
+} from "./runtime-path.ts";
 
 export const PARSER_PATH = "/__nativium/script-parser.js";
 
@@ -20,6 +25,11 @@ export type ScriptTools = {
   ) => HandlerTransform;
 };
 
+export type CallerTable = Record<
+  string,
+  [id: string, starts: Array<number>] | undefined
+>;
+
 export type Realms = {
   create: () => object | null;
   evaluate: (
@@ -31,6 +41,7 @@ export type Realms = {
   createWindowProxy?: (global: object) => object;
   setWindowProxyTarget?: (proxy: object, global: object) => void;
   standIn?: (facade: object) => object;
+  hasSource?: (global: object, text: string) => boolean;
 };
 
 export const scriptHost: {
@@ -51,10 +62,13 @@ export function setParserURL(url: string): void {
   state.parser = url;
 }
 
-function parserURL(): string {
-  if (state.parser != null) return state.parser;
+function internalURL(path: string): string {
   const location = Reflect.get(globalThis, "location") as Location | undefined;
-  return new URL(PARSER_PATH, host().baseURL ?? location?.href).href;
+  return new URL(path, host().baseURL ?? location?.href).href;
+}
+
+function parserURL(): string {
+  return state.parser ?? internalURL(PARSER_PATH);
 }
 
 function nativeHost(): Host | undefined {
@@ -82,7 +96,10 @@ const scripts = new WeakMap<object, Set<string>>();
 const claimedNames = new Set<string>();
 
 export function hasRunIn(global: object, url: string): boolean {
-  return scripts.get(global)?.has(url) === true;
+  return (
+    scripts.get(global)?.has(url) === true ||
+    (global === globalThis && nativeHost()?.appScripts?.has(url) === true)
+  );
 }
 
 export function isClaimed(url: string): boolean {
@@ -214,8 +231,14 @@ export function installRealmRuntime(scope: object): void {
     value: { intl: typeof installed === "string" },
     configurable: true,
   });
-  const location = Reflect.get(globalThis, "location") as Location | undefined;
-  load(new URL(REALM_PATH, host().baseURL ?? location?.href).href, scope);
+  load(internalURL(REALM_PATH), scope);
+}
+
+export function callerTable(): CallerTable | null {
+  const native = nativeHost();
+  if (native == null) return null;
+  if (native.callers == null) native.load?.(internalURL(CALLERS_PATH));
+  return native.callers ?? null;
 }
 
 nativeHost()?.setSyntaxErrorCallback?.(

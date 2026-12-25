@@ -1,8 +1,10 @@
+import { callbackRealms } from "#web/callback-realms";
 import { idl } from "#web/idl";
 import { runScript } from "#web/rendering";
 
 type Request = {
   callback: (...args: Array<unknown>) => unknown;
+  registrar: object | null;
   timer: ReturnType<typeof setTimeout> | null;
   due: number;
 };
@@ -68,9 +70,10 @@ function invoke(request: Request, at: number, didTimeout: boolean): void {
   const deadline = new IdleDeadline(INTERNAL);
   deadlines.set(deadline, { at, didTimeout });
   try {
-    runScript("IdleRequestCallback", "user-callback", request.callback, [
-      deadline,
-    ]);
+    const { callback, registrar } = request;
+    callbackRealms.run(callback, registrar, () =>
+      runScript("IdleRequestCallback", "user-callback", callback, [deadline]),
+    );
   } catch (error) {
     report(error);
   }
@@ -134,6 +137,7 @@ function requestIdleCallback(...args: Array<unknown>): number {
   const handle = period.next;
   const request: Request = {
     callback: callback as Request["callback"],
+    registrar: callbackRealms.registering(callback),
     timer: null,
     due: timeout > 0 ? performance.now() + timeout : Infinity,
   };

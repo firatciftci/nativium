@@ -1,3 +1,4 @@
+import { callbackRealms } from "./callback-realms.ts";
 import { idl, illegal, newOperatorError, slotted } from "./idl.ts";
 
 export function invokeOn(
@@ -459,6 +460,7 @@ type Listener = {
   capture: boolean;
   passive: boolean;
   isRemoved: boolean;
+  registrar: object | null;
 };
 
 const registry = new WeakMap<object, Map<string, Array<Listener>>>();
@@ -525,11 +527,11 @@ const handlerCallbacks = new WeakSet<object>();
 
 export const currentEvent: { value: Event | undefined } = { value: undefined };
 
-export const callbackRealms = {
-  run: <T>(_callback: object, run: () => T): T => run(),
-};
-
-function call(callback: Callback, owner: object, event: Event): void {
+function call(
+  { callback, registrar }: Listener,
+  owner: object,
+  event: Event,
+): void {
   const previous = currentEvent.value;
   currentEvent.value = event;
   try {
@@ -537,7 +539,7 @@ function call(callback: Callback, owner: object, event: Event): void {
       callback.call(owner, event);
     else
       operations.during("", () => {
-        callbackRealms.run(callback, () => {
+        callbackRealms.run(callback, registrar, () => {
           if (typeof callback === "function") callback.call(owner, event);
           else callback.handleEvent(event);
         });
@@ -578,7 +580,7 @@ function invoke(
         listener,
       );
     slot.isPassive = listener.passive;
-    call(listener.callback, owner, event);
+    call(listener, owner, event);
     slot.isPassive = false;
     if (slot.isImmediateStopped) return;
   }
@@ -592,7 +594,11 @@ export class LazyHandler {
   }
 }
 
-type HandlerState = { value: unknown; callback: Callback | null };
+type HandlerState = {
+  value: unknown;
+  callback: Callback | null;
+  registrar: object | null;
+};
 
 const handlerStates = new WeakMap<object, Map<string, HandlerState>>();
 const handlerTargets = new WeakMap<object, EventTarget>();
@@ -617,6 +623,7 @@ function runHandler(owner: object, name: string, event: Event): void {
   const value = getHandler(owner, name);
   if (typeof value !== "function") return;
   const handler = value as (...args: Array<unknown>) => unknown;
+  const registrar = handlerStates.get(owner)?.get(name)?.registrar ?? null;
   if (
     name === "onerror" &&
     owner === globalThis &&
@@ -624,7 +631,7 @@ function runHandler(owner: object, name: string, event: Event): void {
   ) {
     const { message, filename, lineno, colno, error } = event;
     const result = operations.during("", () =>
-      callbackRealms.run(handler, () =>
+      callbackRealms.run(handler, registrar, () =>
         Reflect.apply(handler, owner, [
           message,
           filename,
@@ -638,7 +645,7 @@ function runHandler(owner: object, name: string, event: Event): void {
     return;
   }
   const result = operations.during("", () =>
-    callbackRealms.run(handler, () =>
+    callbackRealms.run(handler, registrar, () =>
       Reflect.apply(handler, event.currentTarget ?? owner, [event]),
     ),
   );
@@ -665,15 +672,18 @@ export function setHandler(owner: object, name: string, value: unknown): void {
     states.delete(name);
     return;
   }
+  const registrar =
+    typeof value === "function" ? callbackRealms.registering(value) : null;
   if (state != null) {
     state.value = value;
+    state.registrar = registrar;
     return;
   }
   const callback = (event: Event): void => {
     runHandler(owner, name, event);
   };
   handlerCallbacks.add(callback);
-  states.set(name, { value, callback });
+  states.set(name, { value, callback, registrar });
   if (target != null) invokeOn(target, "addEventListener", type, callback);
 }
 
@@ -764,7 +774,14 @@ export class EventTarget {
       )
     )
       return;
-    list.push({ callback, once, capture, passive, isRemoved: false });
+    list.push({
+      callback,
+      once,
+      capture,
+      passive,
+      isRemoved: false,
+      registrar: callbackRealms.registering(callback),
+    });
     listeners.set(type, list);
     signal?.addEventListener("abort", () => {
       invokeOn(this, "removeEventListener", type, callback, { capture });

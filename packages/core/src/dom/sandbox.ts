@@ -60,6 +60,13 @@ export function canNavigateTop(sandbox: Sandbox, isUser: boolean): boolean {
   );
 }
 
+export function canNavigatePopup(sandbox: Sandbox, isOpener: boolean): boolean {
+  return (
+    openedSandbox(sandbox) == null ||
+    (isOpener && hasFlag(sandbox, "allow-popups"))
+  );
+}
+
 export function canLeaveApp(
   sandbox: Sandbox,
   url: URL,

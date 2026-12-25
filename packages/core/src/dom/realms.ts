@@ -1,9 +1,19 @@
 import type { SNDocument } from "#renderer";
-import { callbackRealms } from "#web/events";
+import { callbackRealms } from "#web/callback-realms";
 import { JobVariable } from "#web/job-context";
 
 export const documentRealms = new WeakMap<SNDocument, object>();
+const realmDocuments = new WeakMap<object, SNDocument>();
 export const documentLoads = new WeakMap<SNDocument, Array<Promise<void>>>();
+
+export function setDocumentRealm(owner: SNDocument, global: object): void {
+  documentRealms.set(owner, global);
+  realmDocuments.set(global, owner);
+}
+
+export function realmDocument(global: object): SNDocument | null {
+  return realmDocuments.get(global) ?? null;
+}
 
 export function delayLoad(owner: SNDocument, run: Promise<void>): void {
   const delays = documentLoads.get(owner);
@@ -23,6 +33,18 @@ const SCHEDULERS = [
 const globals = new WeakMap<object, object>();
 const incumbent = new JobVariable<object | null>();
 
+export class Doubted {
+  readonly global: object | null;
+
+  constructor(global: object | null) {
+    this.global = global;
+  }
+}
+
+export const registration = {
+  realmOf: (_callback: unknown): object | null => null,
+};
+
 function rootOf(value: object): object {
   let current = value;
   for (;;) {
@@ -36,8 +58,17 @@ export function inRealm<T>(global: object | null, run: () => T): T {
   return incumbent.run(global, run);
 }
 
+export function currentRealm(): object | null {
+  return incumbent.get() ?? null;
+}
+
 export function incumbentGlobal(): object {
-  return incumbent.get() ?? globalThis;
+  const current = currentRealm();
+  return (current instanceof Doubted ? current.global : current) ?? globalThis;
+}
+
+export function isIncumbentDoubted(): boolean {
+  return incumbent.get() instanceof Doubted;
 }
 
 const windowProxies = new WeakMap<object, object>();
@@ -69,12 +100,14 @@ export function schedulers(
       value: {
         [name]: (callback: unknown, ...rest: Array<unknown>): unknown => {
           const scheduled = generation();
+          const registrar = callbackRealms.registering(callback);
           const id: unknown = Reflect.apply(schedule, globalThis, [
             typeof callback === "function"
               ? (...args: Array<unknown>): unknown => {
                   if (generation() === scheduled)
                     return callbackRealms.run(
                       callback,
+                      registrar,
                       (): unknown =>
                         Reflect.apply(callback, global, args) as unknown,
                     );
@@ -96,6 +129,7 @@ export function addRealm(global: object): void {
   const intrinsic: unknown = Reflect.get(global, "Object");
   if (typeof intrinsic !== "function") return;
   globals.set(Reflect.get(intrinsic, "prototype") as object, global);
-  callbackRealms.run = (callback, run) =>
-    inRealm(globals.get(rootOf(callback)) ?? null, run);
+  callbackRealms.registering = registration.realmOf;
+  callbackRealms.run = (callback, registrar, run) =>
+    inRealm(registrar ?? globals.get(rootOf(callback)) ?? null, run);
 }

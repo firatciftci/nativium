@@ -1,7 +1,11 @@
 import type { Plugin } from "vite";
+import { SOURCE_ROOT } from "@nativium/core/internal/build";
 import MagicString from "magic-string";
+import path from "node:path";
+import { normalizePath } from "vite";
 
 export const CHUNK_FILES = "__nativium/chunks/[name]-[hash].js";
+export const APP_FILES = "__nativium/app-files.json";
 const DEFINE = "__nativiumChunk";
 
 const RUNTIME = String.raw`var chunks = Object.create(null);
@@ -35,6 +39,42 @@ function requireFrom(directory) {
 }
 `;
 
+type Graph = {
+  getModuleIds: () => Iterable<string>;
+  getModuleInfo: (
+    id: string,
+  ) => {
+    importedIds: ReadonlyArray<string>;
+    dynamicallyImportedIds: ReadonlyArray<string>;
+  } | null;
+};
+
+function fileOf(id: string): string {
+  return normalizePath(id.split("?", 1)[0] ?? id);
+}
+
+function appFiles(graph: Graph): Array<string> {
+  const files = new Set<string>();
+  const pending: Array<string> = [];
+  for (const id of graph.getModuleIds()) {
+    if (!path.isAbsolute(id)) continue;
+    const file = fileOf(id);
+    files.add(file);
+    if (file.startsWith(SOURCE_ROOT)) pending.push(id);
+  }
+  const engine = new Set<string>();
+  while (pending.length > 0) {
+    const id = pending.pop();
+    if (id == null || engine.has(id) || !path.isAbsolute(id)) continue;
+    engine.add(id);
+    files.delete(fileOf(id));
+    const info = graph.getModuleInfo(id);
+    if (info != null)
+      pending.push(...info.importedIds, ...info.dynamicallyImportedIds);
+  }
+  return [...files];
+}
+
 export function nativeChunks(): Plugin {
   return {
     name: "nativium:chunks",
@@ -57,6 +97,13 @@ export function nativeChunks(): Plugin {
           )
           .append("\n});");
       return { code: code.toString(), map: code.generateMap({ hires: true }) };
+    },
+    generateBundle() {
+      this.emitFile({
+        type: "asset",
+        fileName: APP_FILES,
+        source: JSON.stringify(appFiles(this)),
+      });
     },
   };
 }

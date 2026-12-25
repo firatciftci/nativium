@@ -31,11 +31,17 @@ export {
   workerRuntime,
 } from "./script-build.ts";
 export { ROUTES, type Routes } from "./server-data.ts";
-export { PARSER_PATH } from "./web/classic-script.ts";
+export { type CallerTable, PARSER_PATH } from "./web/classic-script.ts";
+export { compiledSide } from "./web/compiled-side.ts";
 export {
   PART_FAMILIES,
   PARTS_GLOBAL,
   PARTS_PATH,
   SHARED_GLOBAL,
 } from "./web/part-loader.ts";
-export { REALM_PATH, RUNTIME_PATH } from "./web/runtime-path.ts";
+export {
+  CALLERS_PATH,
+  CODE_IDS,
+  REALM_PATH,
+  RUNTIME_PATH,
+} from "./web/runtime-path.ts";

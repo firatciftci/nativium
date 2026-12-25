@@ -5080,7 +5080,7 @@ export class SNDocument extends EventTarget {
       const view: unknown =
         this === roots().document
           ? globalThis
-          : Reflect.get(this, "defaultView");
+          : Reflect.get(SNDocument.prototype, "defaultView", this);
       return typeof view === "object" && view != null
         ? (Reflect.get(view, "location") as object | null)
         : null;
@@ -5157,12 +5157,11 @@ export class SNDocument extends EventTarget {
   }
 
   get URL(): string {
-    const location: unknown = Reflect.get(globalThis, "location");
-    return location == null ? baseURL() : String(location);
+    return documentURL(this);
   }
 
   get documentURI(): string {
-    return this.URL;
+    return documentURL(this);
   }
 
   get referrer(): string {
@@ -5197,11 +5196,11 @@ export class SNDocument extends EventTarget {
   }
 
   get cookie(): string {
-    return nativeHost()?.cookie?.(this.URL) ?? "";
+    return nativeHost()?.cookie?.(documentURL(this)) ?? "";
   }
 
   set cookie(value: unknown) {
-    nativeHost()?.setCookie?.(this.URL, String(value));
+    nativeHost()?.setCookie?.(documentURL(this), String(value));
     cookiesChanged();
   }
 
@@ -5489,12 +5488,23 @@ function baseURL(): string {
 
 const bases = watchElements("base");
 
+const addresses = new WeakMap<SNDocument, string>();
+
+export function setDocumentURL(owner: SNDocument, url: string): void {
+  addresses.set(owner, url);
+}
+
+export function documentURL(owner: SNDocument): string {
+  if (owner !== roots().document) return addresses.get(owner) ?? "about:blank";
+  const location: unknown = Reflect.get(globalThis, "location");
+  return location == null ? baseURL() : String(location);
+}
+
 export function documentBaseURI(owner = roots().document): string {
   const host = frameHosts.get(owner);
+  const own = documentURL(owner);
   const address =
-    host != null && isLocalURL(owner.URL)
-      ? documentBaseURI(ownerOf(host))
-      : owner.URL;
+    host != null && isLocalURL(own) ? documentBaseURI(ownerOf(host)) : own;
   let first: SNElement | null = null;
   for (const base of bases)
     if (
@@ -8868,7 +8878,7 @@ async function postForm(
   body: BodyInit,
   leave: (href: string) => void,
 ): Promise<void> {
-  const { origin } = new URL(document.URL);
+  const { origin } = new URL(documentURL(document));
   const page = await loadPage(action, body, (next) =>
     next.origin === action.origin ? null : next,
   );
@@ -8947,7 +8957,7 @@ function followLink(anchor: SNElement, isUser: boolean): void {
     return;
   }
   const target = slots(anchor).attributes.get("target") ?? "";
-  const here = new URL(document.URL);
+  const here = new URL(documentURL(document));
   const isDownload =
     hasAttributeOn(anchor, "download") &&
     (url.protocol === "blob:" ||

@@ -1,6 +1,8 @@
 import type { SNElement } from "#renderer";
 import type { ModuleRecord } from "#web/modules";
 import {
+  documentBaseURI,
+  documentURL,
   during,
   isMainDocumentNode,
   isParserInserted,
@@ -145,7 +147,7 @@ async function runModule(
       source,
       context,
       realm,
-      element.ownerDocument?.baseURI ?? document.baseURI,
+      documentBaseURI(ownerOf(element)),
     );
     await linkModule(record);
   } catch (error) {
@@ -268,7 +270,7 @@ function prepare(element: SNElement): void {
   pending.delete(element);
   if (!canRunScripts(ownerOf(element))) {
     logError(
-      `Blocked script execution in '${ownerOf(element).URL}' because the document's frame is sandboxed and the 'allow-scripts' permission is not set.`,
+      `Blocked script execution in '${documentURL(ownerOf(element))}' because the document's frame is sandboxed and the 'allow-scripts' permission is not set.`,
     );
     return;
   }
@@ -295,7 +297,7 @@ function prepare(element: SNElement): void {
     void fetchAndRun(element, element.src, null);
     return;
   }
-  evaluate(element, source, document.URL, null);
+  evaluate(element, source, documentURL(ownerOf(element)), null);
 }
 
 async function nextTask(): Promise<void> {
@@ -316,7 +318,7 @@ function frameImportMap(
     return;
   }
   try {
-    registerImportMap(source, owner.baseURI, modulesOf(realm));
+    registerImportMap(source, documentBaseURI(owner), modulesOf(realm));
   } catch (error) {
     report(error);
   }
@@ -355,12 +357,12 @@ function frameClassic(
     !element.hasAttribute("defer");
   const before = isBlocking ? classicChains.get(owner) : undefined;
   if (src == null && before == null) {
-    evaluate(element, source, owner.URL, realm);
+    evaluate(element, source, documentURL(owner), realm);
     return;
   }
   const run = (async () => {
     await before;
-    if (src == null) evaluate(element, source, owner.URL, realm);
+    if (src == null) evaluate(element, source, documentURL(owner), realm);
     else await fetchAndRun(element, element.src, realm);
   })();
   if (isBlocking) classicChains.set(owner, run);
@@ -373,9 +375,9 @@ function prepareInFrame(
   src: string | null,
   source: string,
 ): void {
-  const owner = element.ownerDocument;
-  const realm = owner == null ? undefined : documentRealms.get(owner);
-  if (realm == null || owner == null || element.getRootNode() !== owner) return;
+  const owner = ownerOf(element);
+  const realm = documentRealms.get(owner);
+  if (realm == null || element.getRootNode() !== owner) return;
   if (type === "importmap") frameImportMap(element, owner, realm, src, source);
   else if (type === "module") frameModule(element, owner, realm, src, source);
   else if (type === "classic" && !element.hasAttribute("nomodule"))

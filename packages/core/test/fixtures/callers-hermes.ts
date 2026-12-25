@@ -27,16 +27,20 @@ const FRAME = "http://host/frame.html";
 const APP = "http://host/src/app.ts";
 const MODULES: Record<string, string> = {
   engine: String.raw`
-import { callingDocuments } from ${JSON.stringify(source("dom/callers.ts"))};
+import { callingDocuments, owningDocuments } from ${JSON.stringify(source("dom/callers.ts"))};
 import { documentRealms } from "./realms.ts";
 import { document } from "#renderer";
 import { evaluator, rememberClaims, scriptHost } from "#web/classic-script";
 const out = [];
 const realms = new Map();
 const engine = { open: [], out };
+engine.owners = (callback) => {
+  const owners = owningDocuments(callback, engine.open);
+  return Array.isArray(owners) ? owners.map((owner) => owner.name).join(" ") : owners;
+};
 globalThis.engine = engine;
 engine.navigate = (tag) => {
-  const { nearest, isCertain } = callingDocuments(engine.open);
+  const { nearest, isCertain } = callingDocuments(engine.open, { name: "incumbent" });
   const names = nearest?.map((owner) => owner.name).sort().join(" ");
   out.push([tag, isCertain ? names : "unsure"]);
 };
@@ -59,9 +63,11 @@ HermesInternal.setCodeGenerationCallback((global, text) => {
   if (typeof text === "string") rememberClaims(text);
   return undefined;
 });`,
+  "#dev/protocol": 'export const ENGINE_URL = "nativium-dev:engine";',
   "#host": "export const host = () => ({});",
   "#renderer": 'export const document = { name: "app" };',
-  "./realms.ts": "export const documentRealms = new WeakMap();",
+  "./realms.ts":
+    "export const documentRealms = new WeakMap(); export function inRealm(_global, run) { return run(); }",
 };
 
 async function engine(): Promise<string> {
@@ -71,8 +77,7 @@ async function engine(): Promise<string> {
       {
         name: "engine",
         resolveId: (id) => {
-          if (id === "#web/classic-script")
-            return source("web/classic-script.ts");
+          if (id.startsWith("#web/")) return source(`web/${id.slice(5)}.ts`);
           return MODULES[id] != null ? `\0${id}` : null;
         },
         load: (id) => MODULES[id.slice(1)] ?? null,
@@ -153,6 +158,20 @@ export async function callersInDevelopment(isKnown: boolean): Promise<unknown> {
   const bundle = `${await engine()}
 $262.evalScript(${JSON.stringify(`(() => {${app(APP, isKnown)}})();\n//# sourceURL=${APP}`)});
 //# sourceURL=/node_modules/@nativium/core/dist/engine.js`;
+  return JSON.parse(await runInVM(bundle, FLAGS)) as unknown;
+}
+
+export async function ownersInDevelopment(): Promise<unknown> {
+  const app = `const { navigate, owners, run } = engine;
+function own() { navigate(); }
+run(null, "", "${APP}");
+const frame = engine.frame("frame");
+run(frame, "function go() { navigate(); } evaluated = eval('(function () { navigate(); })');");
+print(JSON.stringify([navigate, navigate.bind(null), Math.max, own, own.bind(null), frame.go, frame.go.bind(null), frame.evaluated].map(owners)));
+//# sourceURL=${APP}`;
+  const bundle = `${await engine()}
+$262.evalScript(${JSON.stringify(app)});
+//# sourceURL=nativium-engine.js`;
   return JSON.parse(await runInVM(bundle, FLAGS)) as unknown;
 }
 

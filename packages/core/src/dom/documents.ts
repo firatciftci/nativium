@@ -9,6 +9,7 @@ import {
   document,
   documentMode,
   documentNodes,
+  documentURL,
   doesMatch,
   frameHostOf,
   HTMLDocument,
@@ -17,6 +18,7 @@ import {
   queryAll,
   reacting,
   setDocumentMode,
+  setDocumentURL,
   setOwner,
   slots,
   SNDocument,
@@ -101,8 +103,6 @@ function frameOverride(owner: SNDocument, name: string): Override | undefined {
   return frameHostOf(owner) == null ? undefined : frameMembers[name];
 }
 
-const addresses = new WeakMap<SNDocument, string>();
-
 export function newDocument(contentType: string, url?: string): SNDocument {
   const created = Reflect.construct<[], SNDocument>(
     SNDocument,
@@ -112,12 +112,8 @@ export function newDocument(contentType: string, url?: string): SNDocument {
   const state = slots(created);
   state.contentType = contentType;
   state.visibilityState = "hidden";
-  if (url != null) addresses.set(created, url);
+  if (url != null) setDocumentURL(created, url);
   return created;
-}
-
-export function setDocumentURL(owner: SNDocument, url: string): void {
-  addresses.set(owner, url);
 }
 
 function appendTo(owner: SNDocument, node: SNChild | SNDocumentType): void {
@@ -125,7 +121,7 @@ function appendTo(owner: SNDocument, node: SNChild | SNDocumentType): void {
 }
 
 export function cloneDocument(source: SNDocument, isDeep: boolean): SNDocument {
-  const clone = newDocument(slots(source).contentType, source.URL);
+  const clone = newDocument(slots(source).contentType, documentURL(source));
   setDocumentMode(clone, documentMode(source));
   if (isDeep)
     for (const child of documentNodes(source))
@@ -307,8 +303,6 @@ const SECONDARY: Record<string, Override> = {
   head: { get: (owner) => htmlChild(rootOf(owner), ["head"]) },
   body: { get: (owner) => htmlChild(rootOf(owner), ["body", "frameset"]) },
   defaultView: { get: () => null },
-  URL: { get: (owner) => addresses.get(owner) ?? "about:blank" },
-  documentURI: { get: (owner) => addresses.get(owner) ?? "about:blank" },
   compatMode: {
     get: (owner) =>
       documentMode(owner) === "quirks" ? "BackCompat" : "CSS1Compat",

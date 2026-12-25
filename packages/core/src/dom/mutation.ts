@@ -1,5 +1,6 @@
 import type { SNNode } from "#renderer";
 import { parentOf } from "#renderer";
+import { held } from "#web/callback-realms";
 import { report } from "#web/events";
 import { idl, slotted } from "#web/idl";
 
@@ -227,7 +228,7 @@ function notify(): void {
       );
     if (taken.length === 0) continue;
     try {
-      slot.callback(taken, observer);
+      Reflect.apply(slot.callback, observer, [taken, observer]);
     } catch (error) {
       report(error);
     }
@@ -247,7 +248,7 @@ export class MutationObserver {
       );
     state.sequence += 1;
     observers.slots.set(this, {
-      callback,
+      callback: held(callback),
       records: [],
       nodes: new Set(),
       sequence: state.sequence,

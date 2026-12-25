@@ -29,6 +29,7 @@ import {
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createBuilder, normalizePath, parseSync, Visitor } from "vite";
+import { APP_FILES } from "./chunks.ts";
 import { optimizerPlugin } from "./optimizer.ts";
 import { lazyPartsModule } from "./parts.ts";
 import { buildNative } from "./top-level-await.ts";
@@ -69,7 +70,13 @@ const scriptParser = cached(async () => {
   return parser.code;
 });
 const releaseParser = cached(async () => buildScript(PARSER, releaseParts));
-const SHARED = new Set([MANIFEST_FILE, RUNTIME_FILE, PARSER_FILE, REALM_FILE]);
+const SHARED = new Set([
+  APP_FILES,
+  MANIFEST_FILE,
+  RUNTIME_FILE,
+  PARSER_FILE,
+  REALM_FILE,
+]);
 
 export function workerEntryOf(config: UserConfig): string | null {
   const plugins: Array<unknown> = [];

@@ -314,10 +314,13 @@ async function reach([other, signIn]: [string, string]): Promise<
     return frame;
   };
   const sibling = await add({ src: `${other}/plain` });
-  const sandboxed = await add({
-    srcdoc: "x",
-    sandbox: "allow-scripts allow-same-origin",
-  });
+  const sandbox = async (flags: string): Promise<HTMLIFrameElement> =>
+    add({ srcdoc: "x", sandbox: `allow-scripts allow-same-origin${flags}` });
+  const sandboxed = [
+    await sandbox(""),
+    await sandbox(" allow-popups"),
+    await sandbox(" allow-popups allow-popups-to-escape-sandbox"),
+  ];
   const plain = await add({ srcdoc: "x" });
   const pending = window.open(signIn);
   await until(() => {
@@ -343,7 +346,7 @@ async function reach([other, signIn]: [string, string]): Promise<
         try { run(); parent.results.push("allowed"); } catch (error) { parent.results.push([error.name, error.message]); }`;
     contentDocument?.body.append(script);
   };
-  run(sandboxed);
+  for (const frame of sandboxed) run(frame);
   await loadFrame(sibling, () => {
     run(plain);
   });
@@ -351,17 +354,17 @@ async function reach([other, signIn]: [string, string]): Promise<
   return results;
 }
 
-it("stops a sandboxed frame from sending on a sibling or a window it didn't open, as Chromium does", async () => {
+it("stops a sandboxed frame from sending on a sibling, and a window it didn't open unless its own windows escape the sandbox, as Chromium does", async () => {
   const signIn = `${other}/plain?client_id=app&redirect_uri=${encodeURIComponent(`${origin}/callback`)}`;
   const { expected, found } = await compare(null, reach, [other, signIn] as [
     string,
     string,
   ]);
-  expect(expected).toHaveLength(8);
-  expect(expected.slice(0, 4).every((result) => result !== "allowed")).toBe(
-    true,
-  );
-  expect(new Set(expected.slice(4))).toEqual(new Set(["allowed"]));
+  expect(
+    expected.map((result) => result === "allowed").lastIndexOf(false),
+  ).toBe(10);
+  expect(expected.indexOf("allowed")).toBe(11);
+  expect(expected).toHaveLength(16);
   expect(found).toEqual(expected);
 });
 
@@ -492,16 +495,11 @@ async function sendThroughApp(address: string): Promise<Array<unknown>> {
     document.body.append(view);
   });
   const results: Array<string> = [];
-  const send = (url: string): void => {
-    if (view.contentWindow != null) view.contentWindow.location.href = url;
-  };
-  Object.assign(globalThis, {
-    results,
-    sendView: send,
-    sendViewLater: async (url: string) => {
-      send(await Promise.resolve(url));
-    },
-  });
+  Object.assign(globalThis, { results, view });
+  const own = document.createElement("script");
+  own.textContent = `function sendView(url) { view.contentWindow.location.href = url; }
+    async function sendViewLater(url) { sendView(await Promise.resolve(url)); }`;
+  document.body.append(own);
   const out: Array<unknown> = [];
   for (const name of ["sendView", "sendViewLater"]) {
     let loads = 0;

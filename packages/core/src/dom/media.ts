@@ -19,6 +19,7 @@ import {
   watchElements,
 } from "#renderer";
 import { audioSessionMediaChanged } from "#web/audio-session";
+import { held } from "#web/callback-realms";
 import { addImageSource } from "#web/canvas-sources";
 import { isAllowedURL } from "#web/csp";
 import {
@@ -1239,7 +1240,7 @@ class Media {
 
   requestFrame(callback: (now: number, metadata: object) => void): number {
     this.nextFrameCallback += 1;
-    this.frameCallbacks.set(this.nextFrameCallback, callback);
+    this.frameCallbacks.set(this.nextFrameCallback, held(callback));
     this.scheduleFrame();
     return this.nextFrameCallback;
   }

@@ -17,6 +17,7 @@ import { FrameContext, windowOf } from "./frame-context.ts";
 import { location, navigatingSource } from "./navigation.ts";
 import {
   canLeaveApp,
+  canNavigatePopup,
   canNavigateTop,
   isOpaque,
   openedSandbox,
@@ -183,10 +184,8 @@ class Popup {
 
   private assign(address: string, action: string): void {
     const url = new URL(address, document.URL);
-    const initiator = navigatingSource(
-      url,
-      action,
-      (source) => sandboxOf(source) == null || this.isOpenedBy(source),
+    const initiator = navigatingSource(url, action, (source) =>
+      this.isPopupFor(source),
     );
     this.navigate(url, initiator);
   }
@@ -216,8 +215,8 @@ class Popup {
     });
   }
 
-  isOpenedBy(opener: SNDocument): boolean {
-    return this.opener.document === opener;
+  isPopupFor(source: SNDocument): boolean {
+    return canNavigatePopup(sandboxOf(source), this.opener.document === source);
   }
 
   navigate(url: URL, initiator: Source | null): void {
@@ -267,7 +266,7 @@ function canOpen(
   return (
     sandbox.has("allow-popups") &&
     name.toLowerCase() !== "_parent" &&
-    (existing == null || existing.isOpenedBy(opener))
+    (existing == null || existing.isPopupFor(opener))
   );
 }
 

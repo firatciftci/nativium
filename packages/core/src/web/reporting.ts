@@ -1,3 +1,4 @@
+import { held } from "./callback-realms.ts";
 import { idl, slotted } from "./idl.ts";
 
 const INTERNAL = Symbol("reporting");
@@ -207,7 +208,7 @@ export class ReportingObserver {
     const dictionary = options ?? {};
     observers.slots.set(this, {
       context: contextOf(reportingHooks.owner()),
-      callback: callback as ReportingCallback,
+      callback: held(callback as ReportingCallback),
       types: typesOf(dictionary),
       isBuffered: Boolean(Reflect.get(dictionary, "buffered")),
       queue: [],

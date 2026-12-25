@@ -211,6 +211,8 @@ async function didRunWithURL(
     url,
   );
   if (typeof run !== "function") return false;
+  native.appScripts ??= new Set();
+  native.appScripts.add(url);
   await (Reflect.apply(
     run,
     undefined,

@@ -8,6 +8,7 @@ import {
   descendants,
   document,
   documentNodes,
+  documentURL,
   hitElements,
   insertIntoDocument,
   isConnectedAnywhere,
@@ -225,7 +226,7 @@ export class PermissionsPolicy {
 
 function ownOrigin(): string {
   try {
-    return new URL(document.URL).origin;
+    return new URL(documentURL(document)).origin;
   } catch {
     return "null";
   }

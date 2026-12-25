@@ -7,6 +7,7 @@ import type {
   ScriptRecord,
   SoftRecord,
 } from "./performance.ts";
+import { callbackRealms } from "./callback-realms.ts";
 import { timedDispatch } from "./events.ts";
 import {
   clock,
@@ -134,6 +135,8 @@ export function setTimingCore(send: Send): void {
   enable();
 }
 
+const timedTimers = new WeakSet();
+
 export function installRenderTiming(options: {
   element: (id: number) => object | undefined;
   nextNode: () => number;
@@ -144,14 +147,17 @@ export function installRenderTiming(options: {
   timedDispatch.begin = beginEvent;
   for (const name of ["setTimeout", "setInterval"]) {
     const native: unknown = Reflect.get(globalThis, name);
-    if (typeof native !== "function") continue;
+    if (typeof native !== "function" || timedTimers.has(native)) continue;
     const invoker = `TimerHandler:${name}`;
     const wrapped = {
       [name](handler: unknown, ...rest: Array<unknown>): unknown {
+        const registrar = callbackRealms.registering(handler);
         const callback =
           typeof handler === "function"
             ? (...args: Array<unknown>): unknown =>
-                runScript(invoker, "user-callback", handler, args)
+                callbackRealms.run(handler, registrar, () =>
+                  runScript(invoker, "user-callback", handler, args),
+                )
             : handler;
         return Reflect.apply(native, globalThis, [callback, ...rest]);
       },
@@ -161,6 +167,7 @@ export function installRenderTiming(options: {
       writable: true,
       configurable: true,
     });
+    if (wrapped != null) timedTimers.add(wrapped);
   }
   enable();
 }

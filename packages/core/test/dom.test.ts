@@ -311,7 +311,9 @@ function ownProperties(
 }
 
 const web: typeof globalThis = Object.assign(
-  Object.create(globalThis) as typeof globalThis,
+  Object.create(globalThis, {
+    document: { value: document },
+  }) as typeof globalThis,
   {
     AbortController,
     AbortSignal,
