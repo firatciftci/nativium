@@ -133,16 +133,16 @@
     a.click();
     a.remove();
   });
-  await step("reload during ongoing", async () => {
+  await step("reload during ongoing", () => {
     onNavigate.fn = (e) =>
       e.intercept({ handler: () => new Promise((r) => setTimeout(r, 10)) });
     navigation
       .navigate("/slow")
       .finished.catch((e) => push({ slowErr: err(e) }));
     navigation.reload().finished.then(() => push({ reloaded: true }));
-    await new Promise((r) => setTimeout(r, 30));
   });
-  await step("traverse during ongoing", async () => {
+  await step("traverse during ongoing", () => {
+    awaitEvent(window, "popstate");
     onNavigate.fn = (e) => {
       if (e.navigationType !== "traverse")
         e.intercept({
@@ -157,7 +157,6 @@
       () => push({ backed: rel(location.href) }),
       (e) => push({ backErr: err(e) }),
     );
-    await new Promise((r) => setTimeout(r, 30));
   });
   await step("onnavigate handler", () => {
     navigation.onnavigate = (e) => {

@@ -301,7 +301,6 @@
     watch("a1", navigation.navigate("/first"));
     await tick();
     watch("a2", navigation.navigate("/second"));
-    await new Promise((r) => setTimeout(r, 50));
   });
   await step("abort by pushState", async () => {
     onNavigate.fn = (e) => {
@@ -311,7 +310,6 @@
     watch("ap", navigation.navigate("/slow"));
     await tick();
     history.pushState(null, "", "/ps-during");
-    await new Promise((r) => setTimeout(r, 50));
   });
   await step("errors", async () => {
     const tryIt = async (name, fn) => {

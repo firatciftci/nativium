@@ -312,7 +312,6 @@
     watch("pa1", navigation.navigate("/pa1"));
     await tick();
     watch("pa2", navigation.navigate("/pa2"));
-    await new Promise((r) => setTimeout(r, 30));
   });
   await step("dispose on replace", () => {
     const old = navigation.currentEntry;
