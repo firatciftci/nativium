@@ -325,7 +325,12 @@ function isSelfMatch(url: URL, self: URL | null): boolean {
   );
 }
 
-function isSourceMatch(source: string, url: URL, self: URL | null): boolean {
+function isSourceMatch(
+  source: string,
+  url: URL,
+  self: URL | null,
+  isRedirected: boolean,
+): boolean {
   const lower = source.toLowerCase();
   if (lower === "'self'") return isSelfMatch(url, self);
   if (lower === "*")
@@ -346,7 +351,7 @@ function isSourceMatch(source: string, url: URL, self: URL | null): boolean {
   return (
     isHostMatch(host, url.hostname) &&
     isPortMatch(port, url) &&
-    isPathMatch(path, url)
+    (isRedirected || isPathMatch(path, url))
   );
 }
 
@@ -366,9 +371,10 @@ function isURLAllowed(
   directive: Directive,
   url: URL,
   self: URL | null,
+  isRedirected = false,
 ): boolean {
   for (const source of directive.sources)
-    if (isSourceMatch(source, url, self)) return true;
+    if (isSourceMatch(source, url, self, isRedirected)) return true;
   return false;
 }
 
@@ -420,6 +426,56 @@ function effectiveDirective(policy: Policy, name: string): Directive | null {
     if (directive != null) return directive;
   }
   return null;
+}
+
+function isFrameable(frameOptions: string): boolean {
+  const options = new Set(
+    frameOptions
+      .split(",")
+      .map((option) => trimmed(option, ASCII_WHITESPACE).toLowerCase()),
+  );
+  if (options.size > 1)
+    return ["deny", "allowall", "sameorigin"].every(
+      (option) => !options.has(option),
+    );
+  return !options.has("deny");
+}
+
+export function framingRefusal(
+  policies: Array<Policy>,
+  frameOptions: string | null,
+  page: URL,
+  isRedirected: boolean,
+  origin: string,
+): string | null {
+  const ancestor = parseURL(origin);
+  const directives: Array<Directive> = [];
+  for (const { disposition, directives: declared } of policies) {
+    const directive = declared.get("frame-ancestors");
+    if (directive != null && disposition === "enforce")
+      directives.push(directive);
+  }
+  for (const directive of directives)
+    if (
+      ancestor == null ||
+      !isURLAllowed(directive, ancestor, page, isRedirected)
+    )
+      return `Framing '${page.href}' violates the following Content Security Policy directive: "${directive.text}". The request has been blocked.`;
+  return frameOptions == null ||
+    directives.length > 0 ||
+    isFrameable(frameOptions)
+    ? null
+    : `Refused to display '${page.href}' in a frame because it set 'X-Frame-Options' to '${frameOptions}'.`;
+}
+
+export function sandboxFlags(policies: Array<Policy>): Array<string> {
+  const flags: Array<string> = [];
+  for (const { disposition, directives } of policies) {
+    const directive = directives.get("sandbox");
+    if (directive != null && disposition === "enforce")
+      flags.push(directive.sources.join(" "));
+  }
+  return flags;
 }
 
 export function loadPolicy(list: PolicyList, names: Array<string>): string {

@@ -30,7 +30,12 @@ import {
   missingArguments,
   trust,
 } from "./events.ts";
-import { redirectTargetOf, Request, Response } from "./fetch.ts";
+import {
+  receivedHeaders,
+  redirectTargetOf,
+  Request,
+  Response,
+} from "./fetch.ts";
 import { idl, illegal, slotted } from "./idl.ts";
 import {
   Notification,
@@ -344,6 +349,7 @@ async function respond(
           status: value.status,
           statusText: value.statusText,
           headers: [...value.headers],
+          received: receivedHeaders(value),
           body,
           url: value.url,
           redirected: value.redirected,

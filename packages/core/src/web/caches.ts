@@ -1,6 +1,12 @@
 import type { DataStore, StoreOp } from "./data-store.ts";
 import { successor } from "./data-store.ts";
-import { Request, Response, setResponse } from "./fetch.ts";
+import {
+  receivedHeaders,
+  Request,
+  Response,
+  setReceivedHeaders,
+  setResponse,
+} from "./fetch.ts";
 import { idl, slotted } from "./idl.ts";
 import { KeyBuilder, KeyReader } from "./keys.ts";
 
@@ -19,6 +25,7 @@ type Item = {
   status: number;
   statusText: string;
   headers: Array<[string, string]>;
+  received: Array<[string, string]> | null;
   responseURL: string;
   redirected: boolean;
   hasBody: boolean;
@@ -174,6 +181,7 @@ class CacheCore {
       statusText: item.statusText,
       headers: item.headers,
     });
+    setReceivedHeaders(response, item.received);
     return setResponse(response, {
       url: item.responseURL,
       redirected: item.redirected,
@@ -201,6 +209,7 @@ class CacheCore {
         status: response.status,
         statusText: response.statusText,
         headers: [...response.headers.entries()],
+        received: receivedHeaders(response),
         responseURL: response.url,
         redirected: response.redirected,
         hasBody:
@@ -538,6 +547,7 @@ export async function toWire(value: unknown): Promise<unknown> {
       value.url,
       value.redirected,
       value.type,
+      receivedHeaders(value),
     ],
   };
 }
@@ -560,12 +570,14 @@ export function fromWire(value: unknown): unknown {
   }
   const response = wired(value, "response");
   if (response == null) return value;
-  const [body, status, statusText, headers, url, redirected, type] = response;
+  const [body, status, statusText, headers, url, redirected, type, received] =
+    response;
   const out = new Response(body as ArrayBuffer | null, {
     status: Number(status),
     statusText: String(statusText),
     headers: headers as Array<[string, string]>,
   });
+  setReceivedHeaders(out, received as Array<[string, string]> | null);
   return setResponse(out, {
     url: String(url),
     redirected: redirected === true,

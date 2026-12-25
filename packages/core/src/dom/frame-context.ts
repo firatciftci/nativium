@@ -22,6 +22,7 @@ import {
   slots,
 } from "#renderer";
 import { installRealmRuntime, realmHost } from "#web/classic-script";
+import { framingRefusal, sandboxFlags } from "#web/csp";
 import { dialogs, whileUnloading } from "#web/dialogs";
 import {
   beforeUnloadEvent,
@@ -44,6 +45,7 @@ import { isPrerendering } from "#web/prerender";
 import { documentStorage } from "#web/storage";
 import type { FrameNavigable } from "./navigation.ts";
 import type { Sandbox } from "./sandbox.ts";
+import { policiesOf as documentPolicies } from "./csp.ts";
 import { renderDocument } from "./document-members.ts";
 import { frameMembers, newDocument } from "./documents.ts";
 import { childFrames } from "./frame.ts";
@@ -60,7 +62,13 @@ import {
   schedulers,
   setWindowProxy,
 } from "./realms.ts";
-import { hasFlag, isOpaque, sandboxOf, setSandbox } from "./sandbox.ts";
+import {
+  hasFlag,
+  isOpaque,
+  sandboxOf,
+  sandboxWithin,
+  setSandbox,
+} from "./sandbox.ts";
 import { clearSelection } from "./selection.ts";
 import { matchMediaIn, WINDOW_EVENTS, windowInterface } from "./window.ts";
 
@@ -122,6 +130,8 @@ type Auxiliary = {
   isClosed: () => boolean;
   close: () => void;
 };
+
+type LoadedPage = Extract<Page, { kind: "page" }>;
 
 const contexts = new WeakMap<SNDocument, FrameContext>();
 const generations = new WeakMap<object, () => number>();
@@ -653,18 +663,38 @@ export class FrameContext {
   }
 
   private async page(url: URL, source: string | null): Promise<Page> {
+    const local: Page = {
+      kind: "page",
+      url,
+      isRedirected: false,
+      markup: "",
+      policies: [],
+      frameOptions: null,
+    };
     if (url.href === "about:srcdoc")
       return {
-        kind: "page",
-        url,
+        ...local,
         markup: source ?? this.element.getAttribute("srcdoc") ?? "",
       };
-    if (url.protocol === "about:") return { kind: "page", url, markup: "" };
+    if (url.protocol === "about:") return local;
     try {
       return await loadPage(url);
     } catch {
-      return { kind: "page", url, markup: "" };
+      return local;
     }
+  }
+
+  private isRefused(page: LoadedPage): boolean {
+    if (this.auxiliary != null) return false;
+    const refusal = framingRefusal(
+      page.policies,
+      page.frameOptions,
+      page.url,
+      page.isRedirected,
+      appOrigin(),
+    );
+    if (refusal != null) logError(refusal);
+    return refusal != null;
   }
 
   private navigate(
@@ -694,8 +724,23 @@ export class FrameContext {
           this.open(page.url.href, sandbox);
           return;
         }
+        if (this.isRefused(page)) {
+          this.open("about:blank", new Set());
+          return;
+        }
+        let served = sandbox;
+        for (const flags of sandboxFlags(page.policies))
+          served = sandboxWithin(served, flags);
+        if (isOpaque(served)) {
+          if (this.auxiliary == null) this.open(page.url.href, served);
+          else
+            console.warn(
+              `'${page.url.href}' isn't shown, because its Content-Security-Policy header sandboxes it without 'allow-same-origin', and Nativium can't isolate a page in a new window yet.`,
+            );
+          return;
+        }
         if (unload === "later") beforeUnload();
-        this.replace(page.url, page.markup, sandbox, () => {
+        this.replace(page, served, () => {
           commit(page.url);
         });
       }, 0);
@@ -703,8 +748,7 @@ export class FrameContext {
   }
 
   private replace(
-    url: URL,
-    markup: string,
+    { url, markup, policies }: LoadedPage,
     sandbox: Sandbox,
     commit: () => void,
   ): void {
@@ -721,6 +765,7 @@ export class FrameContext {
     slots(next).visibilityState = slots(document).visibilityState;
     this.attach(next);
     this.document = next;
+    documentPolicies(next).policies.push(...policies);
     setReadyState(next, "loading");
     scriptable(() => {
       renderDocument(next, markup);

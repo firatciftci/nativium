@@ -42,21 +42,24 @@ function parentDocument(owner: SNDocument): SNDocument | null {
   return host == null ? null : ownerOf(host);
 }
 
+function policySource(owner: SNDocument): SNDocument | null {
+  return isLocalURL(owner.URL) || owner.URL.startsWith("blob:")
+    ? parentDocument(owner)
+    : null;
+}
+
 function selfURL(owner: SNDocument): string {
-  const parent = parentDocument(owner);
-  return parent != null && isLocalURL(owner.URL) ? selfURL(parent) : owner.URL;
+  const source = policySource(owner);
+  return source == null ? owner.URL : selfURL(source);
 }
 
 function create(owner: SNDocument): PolicyList {
-  const parent = parentDocument(owner);
-  const inherited =
-    parent == null
-      ? owner === document
-        ? declaredPolicies(state.declared)
-        : []
-      : [...policiesOf(parent).policies];
+  const source = policySource(owner);
   return {
-    policies: inherited,
+    policies:
+      owner === document
+        ? declaredPolicies(state.declared)
+        : [...(source == null ? [] : policiesOf(source).policies)],
     url: () => owner.URL,
     self: () => selfURL(owner),
     referrer: () => owner.referrer,

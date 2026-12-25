@@ -941,6 +941,21 @@ export function manualRedirect(
   return response;
 }
 
+const receivedLists = new WeakMap<object, Array<[string, string]>>();
+
+export function receivedHeaders(
+  response: object,
+): Array<[string, string]> | null {
+  return receivedLists.get(response) ?? null;
+}
+
+export function setReceivedHeaders(
+  response: Response,
+  headers: Array<[string, string]> | null,
+): void {
+  if (headers != null) receivedLists.set(response, headers);
+}
+
 export function setResponse(
   response: Response,
   fields: Partial<Pick<ResponseSlot, "status" | "type" | "url" | "redirected">>,
@@ -1084,6 +1099,7 @@ export class Response {
     });
     const target = redirectTargetOf(this);
     if (target != null) redirectTargets.set(copy, target);
+    setReceivedHeaders(copy, receivedHeaders(this));
     return setResponse(copy, {
       status: slot.status,
       type: slot.type,
@@ -1741,7 +1757,14 @@ function responseOf(fetched: Fetched): Response {
     redirected: !isOpaque && urlList.length > 1,
   });
   if (type === "opaque") return response;
-  if (type === "opaqueredirect")
+  if (type === "cors")
+    setReceivedHeaders(
+      response,
+      [...wire.headers].filter(
+        ([name]) => !FORBIDDEN_RESPONSE_HEADERS.has(name),
+      ),
+    );
+  else if (type === "opaqueredirect")
     manualRedirect(response, wire.status, wire.headers.get("location"));
   const url = new URL(urlList.at(-1) ?? "");
   url.hash = "";

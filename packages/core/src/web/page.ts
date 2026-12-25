@@ -1,8 +1,16 @@
-import { internalFetch } from "./csp.ts";
-import { redirectTargetOf } from "./fetch.ts";
+import type { Disposition, Policy } from "./csp.ts";
+import { internalFetch, parsePolicies } from "./csp.ts";
+import { receivedHeaders, redirectTargetOf } from "./fetch.ts";
 
 export type Page =
-  | { kind: "page"; url: URL; markup: string }
+  | {
+      kind: "page";
+      url: URL;
+      isRedirected: boolean;
+      markup: string;
+      policies: Array<Policy>;
+      frameOptions: string | null;
+    }
   | { kind: "departure"; url: URL; isBodyLost: boolean };
 
 const MAX_REDIRECTS = 20;
@@ -69,6 +77,17 @@ export function markupOf(
   return `<!doctype html><meta name="color-scheme" content="light dark"><body><pre style="word-wrap: break-word; white-space: pre-wrap;">\n${escaped}</pre></body>`;
 }
 
+const POLICY_HEADERS: Array<[string, Disposition]> = [
+  ["content-security-policy", "enforce"],
+  ["content-security-policy-report-only", "report"],
+];
+
+function policiesOf(headers: Headers): Array<Policy> {
+  return POLICY_HEADERS.flatMap(([name, disposition]) =>
+    parsePolicies(headers.get(name) ?? "", disposition, false),
+  );
+}
+
 async function shownMarkup(url: URL, response: Response): Promise<string> {
   const type = response.headers.get("content-type") ?? "";
   const markup = markupOf(
@@ -96,8 +115,19 @@ export async function loadPage(
       redirect: "manual",
     });
     const target = redirectTargetOf(response);
-    if (target == null)
-      return { kind: "page", url, markup: await shownMarkup(url, response) };
+    if (target == null) {
+      const headers = new Headers(
+        receivedHeaders(response) ?? response.headers,
+      );
+      return {
+        kind: "page",
+        url,
+        isRedirected: hop > 0,
+        markup: await shownMarkup(url, response),
+        policies: policiesOf(headers),
+        frameOptions: headers.get("x-frame-options"),
+      };
+    }
     const next = new URL(target.location, url);
     if (next.hash === "") next.hash = url.hash;
     if (UNSAFE_PROTOCOLS.has(next.protocol))

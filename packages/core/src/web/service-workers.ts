@@ -47,6 +47,7 @@ import {
   manualRedirect,
   Response,
   serviceFetch,
+  setReceivedHeaders,
   setResponse,
 } from "./fetch.ts";
 import { idl, slotted } from "./idl.ts";
@@ -113,6 +114,7 @@ export type FetchAnswer =
       status: number;
       statusText: string;
       headers: Array<[string, string]>;
+      received: Array<[string, string]> | null;
       body: ArrayBuffer | null;
       url: string;
       redirected: boolean;
@@ -1164,6 +1166,7 @@ async function handleFetch(request: Request): Promise<Response | null> {
     redirected: answer.redirected,
     type: redirect == null ? "basic" : "opaqueredirect",
   });
+  setReceivedHeaders(response, answer.received);
   return redirect == null
     ? response
     : manualRedirect(response, redirect.status, redirect.location);
