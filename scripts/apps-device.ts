@@ -543,7 +543,11 @@ function bringToFront(id: string): void {
 
 function returnToApp(): void {
   const listed = simctl(["spawn", udid ?? "", "launchctl", "list"]);
-  bringToFront(/UIKitApplication:(dev\.nativium[^[]*)/.exec(listed)?.[1] ?? "");
+  bringToFront(
+    /UIKitApplication:((?:dev\.nativium|com\.example)\.[^[]*)/.exec(
+      listed,
+    )?.[1] ?? "",
+  );
 }
 
 const KINDS: Array<Dialog> = ["alert", "confirm", "prompt"];

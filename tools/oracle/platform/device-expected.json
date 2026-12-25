@@ -14,7 +14,6 @@
     "ui/android-menu-twin-a11y",
     "ui/android-navigation-bar-twin-a11y",
     "ui/android-picker-confirm-label",
-    "ui/apps-lab-menu-ios",
     "ui/hidden-toolbar-a11y",
     "ui/ios-color-sheet-height",
     "ui/ios-details-summary-a11y",
@@ -46,23 +45,6 @@
           "item": "ui/lab-a11y-nondeterministic",
           "bug": "the Sort by select's selected option is an unnamed View where Chrome names it Newest",
           "differences": ["+   > View \"\"", "-   > View \"Newest\" [selected]"]
-        }
-      }
-    },
-    "apps": {
-      "ios": {
-        "lab": {
-          "item": "ui/apps-lab-menu-ios",
-          "bug": "picking a menu item with keepopen closes the nv-menu, in dev and in release",
-          "differences": [
-            "document.querySelector(\"nv-menu[for=options]\").open: wanted true, got false",
-            "step 16 of 42 failed",
-            "lab dev FAILED",
-            "document.querySelector(\"nv-menu[for=options]\").open: wanted true, got false",
-            "step 16 of 42 failed",
-            "lab release checks FAILED",
-            "lab release FAILED"
-          ]
         }
       }
     },

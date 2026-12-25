@@ -20,6 +20,11 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - An app's own Gradle project has no such file, because its dependencies are the app's to choose. Gradle's Java toolchain downloads, which our builds don't use, aren't covered either.
 - We check checksums and not signatures: a signature says who published a file, but the checksum already fixes which file it is.
 - Prior art checked: Gradle's dependency verification is built for this, and AndroidX checks its own build with it, signatures included. Dawn pins depot_tools by commit in its `DEPS`.
+### 2026-12-25: On iOS, a menu is closed as soon as it starts to close
+
+- Prior art checked: UIKit calls `contextMenuInteraction(_:willEndFor:animator:)` when a menu starts to close and runs the animator's completions when its animation ends. On the iOS 27.3 simulator the animation takes 1.6 s.
+- The host counted a menu as open until that animation ended. A menu opened again before then was ignored, and when the first one's animation ended, `nv-menu` got a `dismissed` event and closed. So picking an item and tapping the trigger again within 1.6 s showed nothing.
+- A menu now counts as closed when it starts to close, whether by a pick, a tap outside, or `close()`, as on Android. A menu opened while the last one is still closing gets its own button, because UIKit is still using the old one.
 
 ### 2026-12-25: A release build never picks the debug key by itself
 
