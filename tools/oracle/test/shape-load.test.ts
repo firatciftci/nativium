@@ -137,13 +137,13 @@ it(
         );
       const chromium = await chromiumLines();
 
-      vi.stubGlobal("location", new URL(page.url()));
       vi.stubGlobal("fetch", async (input: URL) =>
         input.pathname.startsWith("/open/")
           ? new Response(TRIANGLE)
           : Promise.reject(new TypeError("Failed to fetch")),
       );
       const app = await renderFixture(FIXTURE, {
+        url: page.url(),
         viewport: oracle.viewport,
         cssImages: (wanted) => (wanted === url ? TRIANGLE : undefined),
       });

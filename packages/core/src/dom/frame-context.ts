@@ -50,6 +50,7 @@ import { renderDocument } from "./document-members.ts";
 import { frameMembers, newDocument } from "./documents.ts";
 import { childFrames } from "./frame.ts";
 import { isIndex } from "./lists.ts";
+import { windowLocation } from "./location-holder.ts";
 import { frameNavigable, referrerOf } from "./navigation.ts";
 import { openWindow } from "./popup.ts";
 import { printDocument, registerFrameWindow } from "./print.ts";
@@ -249,6 +250,7 @@ function realmWindow(frame: FrameWindow): object | null {
     descriptors[name] = forwarded(frame, name);
   descriptors.origin = replaceable(global, "origin", () => frame.origin);
   Object.defineProperties(global, descriptors);
+  windowLocation.install(global, () => frame.location);
   installRealmRuntime(global);
   installToString(global);
   const type = windowInterface(() => frame.document);
@@ -587,8 +589,10 @@ export class FrameContext {
       realms.setWindowProxyTarget == null
     )
       return window;
-    if (this.proxy == null) this.proxy = realms.createWindowProxy(global);
-    else realms.setWindowProxyTarget(this.proxy, global);
+    if (this.proxy == null) {
+      this.proxy = realms.createWindowProxy(global);
+      windowLocation.hold(this.proxy, () => this.frame.view().location);
+    } else realms.setWindowProxyTarget(this.proxy, global);
     setWindowProxy(global, this.proxy);
     Object.defineProperty(global, "globalThis", {
       value: this.proxy,

@@ -266,6 +266,8 @@ async (section, variant) => {
       };
       const NAVIGATIONS = {
         href: "top.location.href = URL",
+        whole: "top.location = URL",
+        document: "top.document.location = URL",
         assign: "top.location.assign(URL)",
         replace: "top.location.replace(URL)",
         hash: "top.location.hash = 'moved'",

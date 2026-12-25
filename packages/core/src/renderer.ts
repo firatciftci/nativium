@@ -51,6 +51,7 @@ import {
   treeChanged,
   treeHooks,
 } from "./dom/lists.ts";
+import { documentLocation } from "./dom/location-holder.ts";
 import {
   keepObserving,
   queueAttribute,
@@ -5066,20 +5067,16 @@ export class SNDocument extends EventTarget {
   constructor() {
     super();
     states.set(this, new DocumentSlots());
-    Object.defineProperty(this, "location", {
-      enumerable: true,
-      get: (): unknown => {
-        if (this === roots().document)
-          return Reflect.get(globalThis, "location");
-        const view: unknown = Reflect.get(this, "defaultView");
-        return typeof view === "object" && view != null
-          ? Reflect.get(view, "location")
-          : null;
-      },
-      set: (value: unknown) => {
-        Reflect.set(globalThis, "location", value);
-      },
+    documentLocation.hold(this, () => {
+      const view: unknown =
+        this === roots().document
+          ? globalThis
+          : Reflect.get(this, "defaultView");
+      return typeof view === "object" && view != null
+        ? (Reflect.get(view, "location") as object | null)
+        : null;
     });
+    Object.defineProperty(this, "location", documentLocation.descriptor);
   }
 
   get visibilityState(): "visible" | "hidden" {

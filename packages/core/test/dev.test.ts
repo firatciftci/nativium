@@ -448,6 +448,45 @@ it("navigates through location with the goto, back, and url ops", async () => {
   });
 });
 
+it("navigates when an app assigns to location, self.location, or document.location", async () => {
+  const assigner = new HeadlessHost(url, { name: "assigner" });
+  onTestFinished(() => {
+    assigner.close();
+  });
+  await assigner.start();
+  await until(async () => (await text(".count", "assigner")) === "0");
+  for (const target of [
+    "globalThis.location",
+    "location",
+    "self.location",
+    "document.location",
+  ]) {
+    const hash = `#${target}`;
+    assigner.evaluate(`${target} = ${JSON.stringify(hash)}`);
+    expect(assigner.evaluate("location.hash")).toBe(hash);
+  }
+  expect(
+    assigner.evaluate(
+      'Object.getOwnPropertyDescriptor(globalThis, "location").get.call(undefined) === location',
+    ),
+  ).toBe(true);
+  expect(() =>
+    assigner.evaluate(
+      'Object.getOwnPropertyDescriptor(globalThis, "location").get.call({})',
+    ),
+  ).toThrow("Illegal invocation");
+  assigner.evaluate("globalThis.wasHere = true");
+  assigner.evaluate('window.location = "/settings?tab=3"');
+  await until(
+    async () =>
+      assigner.evaluate("globalThis.wasHere") == null &&
+      (await text(".count", "assigner")) === "0",
+  );
+  expect(assigner.evaluate("location.href")).toBe(
+    new URL("/settings?tab=3", url).href,
+  );
+});
+
 it("keeps the URL when a full reload restarts the app", async () => {
   const devices = ["headless", "second"];
   for (const target of devices)

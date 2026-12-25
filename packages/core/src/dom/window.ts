@@ -184,6 +184,7 @@ import { installFonts } from "./fonts.ts";
 import { frameHold } from "./frame-hold.ts";
 import { childFrames, installFrames, postMessage } from "./frame.ts";
 import { installIdleCallbacks } from "./idle.ts";
+import { windowLocation } from "./location-holder.ts";
 import { installMedia, mediaWindowGlobals } from "./media.ts";
 import { MutationObserver, MutationRecord } from "./mutation.ts";
 import {
@@ -1138,7 +1139,7 @@ export function installWindow(): void {
   lastScreen.size = screenSize();
   getter("orientation", orientation);
   define("document", document);
-  define("location", location);
+  windowLocation.install(globalThis, () => location);
   define("SharedWorker", SharedWorker);
   define("history", history);
   const cookies = installCookieStore(() => document.URL);
