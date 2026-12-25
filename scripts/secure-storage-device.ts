@@ -395,6 +395,25 @@ try {
     }
     await settled('secureStorage.delete("token")');
     check("a deleted value is gone", await get(), null);
+    check(
+      "writes that aren't awaited keep their order",
+      await evaluate(
+        `(async () => {
+          const large = "a".repeat(200_000);
+          let wrong = 0;
+          for (let round = 0; round < 50; round++) {
+            void secureStorage.set("order", large);
+            void secureStorage.set("order", "newer");
+            if ((await secureStorage.get("order")) !== "newer") wrong++;
+            void secureStorage.set("order", large);
+            await secureStorage.delete("order");
+            if ((await secureStorage.get("order")) !== null) wrong++;
+          }
+          return wrong;
+        })()`,
+      ),
+      0,
+    );
   } finally {
     await dev.close();
   }

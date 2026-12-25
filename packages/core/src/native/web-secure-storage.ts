@@ -2,6 +2,7 @@ import type {
   SecureStorageGetOptions,
   SecureStorageSetOptions,
 } from "./secure-storage.ts";
+import { WriteQueue } from "./write-queue.ts";
 
 export type {
   SecureStorageGetOptions,
@@ -37,6 +38,7 @@ async function open(): Promise<IDBDatabase> {
 export class SecureStorage {
   #database: Promise<IDBDatabase> | null = null;
   #key: Promise<CryptoKey> | null = null;
+  readonly #writes = new WriteQueue();
 
   async #store(
     name: string,
@@ -94,6 +96,8 @@ export class SecureStorage {
     options?: SecureStorageGetOptions,
   ): Promise<string | null> {
     void options?.prompt;
+    const writes = this.#writes.pending(key);
+    if (writes != null) await writes;
     const store = await this.#store(VALUES, "readonly");
     const sealed = (await settled(store.get(key))) as Sealed | undefined;
     if (sealed == null) return null;
@@ -115,19 +119,23 @@ export class SecureStorage {
         "this browser can't require authentication to read a value",
         "NotSupportedError",
       );
-    const iv = crypto.getRandomValues(new Uint8Array(12));
-    const data = await crypto.subtle.encrypt(
-      { name: "AES-GCM", iv },
-      await this.#cryptoKey(),
-      new TextEncoder().encode(value),
-    );
-    const store = await this.#store(VALUES, "readwrite");
-    await settled(store.put({ iv, data } satisfies Sealed, key));
+    await this.#writes.add(key, async () => {
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const data = await crypto.subtle.encrypt(
+        { name: "AES-GCM", iv },
+        await this.#cryptoKey(),
+        new TextEncoder().encode(value),
+      );
+      const store = await this.#store(VALUES, "readwrite");
+      await settled(store.put({ iv, data } satisfies Sealed, key));
+    });
   }
 
   async delete(key: string): Promise<void> {
-    const store = await this.#store(VALUES, "readwrite");
-    await settled(store.delete(key));
+    await this.#writes.add(key, async () => {
+      const store = await this.#store(VALUES, "readwrite");
+      await settled(store.delete(key));
+    });
   }
 }
 

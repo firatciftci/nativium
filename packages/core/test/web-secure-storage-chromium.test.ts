@@ -51,6 +51,29 @@ afterAll(async () => {
   await browser.close();
 });
 
+it("runs writes to one key that aren't awaited in the order they were called", async () => {
+  await open();
+  const got = await page.evaluate(async () => {
+    const { secureStorage } = Reflect.get(globalThis, "storage") as {
+      secureStorage: SecureStorage;
+    };
+    const large = "a".repeat(20_000_000);
+    void secureStorage.set("order", large);
+    void secureStorage.set("order", "newer");
+    const newer = await secureStorage.get("order");
+    void secureStorage.set("order", large);
+    void secureStorage.delete("order");
+    const deleted = await secureStorage.get("order");
+    await new Promise((resolve) => {
+      setTimeout(resolve, 500);
+    });
+    return [newer, deleted, await secureStorage.get("order")].map(
+      (value) => value?.slice(0, 5) ?? null,
+    );
+  });
+  expect(got).toEqual(["newer", null, null]);
+});
+
 it("keeps encrypted values in IndexedDB under a key that can't be exported", async () => {
   await open();
   const first = await page.evaluate(async () => {
