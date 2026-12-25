@@ -16,6 +16,12 @@ import * as capture from "#web/parts/capture";
 import * as webaudio from "#web/parts/webaudio";
 import * as webrtc from "#web/parts/webrtc";
 import type { WptResult } from "./wasm-wpt.ts";
+import {
+  completeReference,
+  oursLimit,
+  referenceLimit,
+  wptIncomplete,
+} from "./oracle-reference.ts";
 import { shardOf } from "./shard.ts";
 import { wptDifferences } from "./wasm-wpt.ts";
 import {
@@ -70,20 +76,34 @@ it.skipIf(!isReady).for(cases)(
   "wPT %s matches Chromium",
   { timeout: 150_000 },
   async (name) => {
-    const bundle = webrtcBundle(name);
-    const page = await webrtcPage(browser, context);
-    const inChromium = page.evaluate<WptResult>(bundle);
+    const reference = async (attempt: number): Promise<WptResult> => {
+      const page = await webrtcPage(browser, context);
+      try {
+        return await page.evaluate<WptResult>(
+          webrtcBundle(name, undefined, referenceLimit(attempt)),
+        );
+      } finally {
+        await page.close();
+      }
+    };
     grantActivation();
-    let results: [WptResult, WptResult];
-    try {
-      results = await Promise.all([
-        inChromium,
-        inPage(async () => vm.runInThisContext(bundle) as Promise<WptResult>),
-      ]);
-    } finally {
-      await page.close();
-    }
-    const [expected, actual] = results;
+    const [first, actual] = await Promise.all([
+      reference(1),
+      inPage(
+        async () =>
+          vm.runInThisContext(
+            webrtcBundle(name, undefined, oursLimit()),
+          ) as Promise<WptResult>,
+      ),
+    ]);
+    const expected =
+      actual.status === "timeout"
+        ? first
+        : await completeReference(
+            first,
+            async () => reference(2),
+            wptIncomplete,
+          );
     const differences = wptDifferences(
       actual,
       expected,

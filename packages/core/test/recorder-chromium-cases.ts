@@ -1,5 +1,6 @@
+import { Buffer } from "node:buffer";
 import { chromium } from "playwright-core";
-import { afterAll, describe, expect, inject } from "vitest";
+import { afterAll, describe, expect, inject, onTestFailed } from "vitest";
 import { installWindow } from "#dom/window";
 import { headlessRecorder } from "#headless-recorder";
 import { headlessTracks, trackBinding } from "#headless-tracks";
@@ -19,7 +20,12 @@ import {
   TYPES,
   wait,
 } from "./fixtures/recorder/probes.ts";
+import { completeReference, referenceBytes } from "./oracle-reference.ts";
 import { shardedIt } from "./shard.ts";
+
+function isUnplayed(played: unknown): boolean {
+  return typeof played === "string" && played.startsWith("error");
+}
 
 const it = shardedIt(3);
 
@@ -116,12 +122,37 @@ describe("mediaRecorder against Chromium", { timeout: 60_000 }, () => {
   for (const [mimeType, timeslice] of recordings)
     it(`records ${mimeType} (slice ${String(timeslice)}) that Chromium plays`, async () => {
       const ours = await recordBytes([mimeType, timeslice]);
-      const theirs = await page.evaluate(recordBytes, [
-        mimeType,
-        timeslice,
-      ] as const);
-      expect(await page.evaluate(playBytes, [ours, mimeType] as const)).toEqual(
-        await page.evaluate(playBytes, [theirs, mimeType] as const),
-      );
+      const played = await page.evaluate(playBytes, [ours, mimeType] as const);
+      const reference = async (
+        attempt: number,
+      ): Promise<{ bytes: Array<number>; played: unknown }> => {
+        const bytes = referenceBytes(
+          await page.evaluate(recordBytes, [mimeType, timeslice] as const),
+          attempt,
+        );
+        return {
+          bytes,
+          played: await page.evaluate(playBytes, [bytes, mimeType] as const),
+        };
+      };
+      const first = await reference(1);
+      const theirs = isUnplayed(played)
+        ? first
+        : await completeReference(
+            first,
+            async () => reference(2),
+            (result) =>
+              isUnplayed(result.played) ? String(result.played) : null,
+          );
+      onTestFailed(() => {
+        for (const [name, bytes] of [
+          ["ours", ours],
+          ["chromium", theirs.bytes],
+        ] as const)
+          console.warn(
+            `${mimeType} (slice ${String(timeslice)}), ${name}'s ${bytes.length} bytes in base64: ${Buffer.from(bytes).toString("base64")}`,
+          );
+      });
+      expect(played).toEqual(theirs.played);
     });
 });

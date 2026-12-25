@@ -188,6 +188,7 @@ export default antfu(
       "packages/core/test/webrtc-wpt.ts",
       "packages/core/test/webrtc-wpt-cases.ts",
       "packages/core/test/webrtc-encoded-wpt-cases.ts",
+      "packages/core/test/oracle-reference.ts",
       "packages/core/test/webaudio-wpt.ts",
       "packages/core/test/webaudio-wpt.test.ts",
       "packages/core/test/cts.test.ts",

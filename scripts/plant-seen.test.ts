@@ -1,12 +1,13 @@
 import type { Buffer } from "node:buffer";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { stripVTControlCharacters } from "node:util";
-import { afterAll, expect, it } from "vitest";
-import { PLANT_SEEN } from "./scheduler/shared.ts";
+import { afterAll, expect, it, vi } from "vitest";
+import { isPlanted as isOraclePlanted } from "#core-test/oracle-reference";
+import { isPlanted, PLANT_SEEN } from "./scheduler/shared.ts";
 
 const repo = path.resolve(import.meta.dirname, "..");
 const shared = path.join(import.meta.dirname, "scheduler", "shared.ts");
@@ -71,3 +72,28 @@ it("a run that sets NATIVIUM_SCHEDULER_PLANT fails when no isPlanted call in a p
   expect(handed.code).toBe(1);
   expect(control.code).toBe(0);
 }, 120_000);
+
+it("the oracle's copy of isPlanted, which packages/core can't import from scripts, answers and records each plant exactly as the scheduler's does", () => {
+  const plants = [
+    "x,inherited-control-run",
+    "x",
+    "y,inherited-control-run",
+    "",
+  ];
+  const answers = [isPlanted, isOraclePlanted].map((read) =>
+    plants.map((plant, index) => {
+      const seen = path.join(
+        root,
+        `seen-${read === isPlanted ? "scheduler" : "oracle"}-${index}`,
+      );
+      writeFileSync(seen, "");
+      vi.stubEnv("NATIVIUM_SCHEDULER_PLANT", plant);
+      vi.stubEnv(PLANT_SEEN, seen);
+      const isOn = read("x");
+      vi.unstubAllEnvs();
+      return [isOn, readFileSync(seen, "utf8")];
+    }),
+  );
+  expect(answers[0]?.[0]).toEqual([true, "x\n"]);
+  expect(answers[1]).toEqual(answers[0]);
+});
