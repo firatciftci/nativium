@@ -20,7 +20,6 @@
     "ui/ios-meter-level-a11y",
     "ui/ios-navigation-bar-main",
     "ui/ios-picker-accessory-toolbar",
-    "ui/ios-selection-highlight",
     "ui/ios-switch-label-a11y",
     "ui/lab-a11y-nondeterministic",
     "webrtc/ios-wpt-hangs"
@@ -43,35 +42,6 @@
           "item": "ui/lab-a11y-nondeterministic",
           "bug": "the Sort by select's selected option is an unnamed View where Chrome names it Newest",
           "differences": ["+   > View \"\"", "-   > View \"Newest\" [selected]"]
-        }
-      }
-    },
-    "selection": {
-      "ios": {
-        "selected": {
-          "item": "ui/ios-selection-highlight",
-          "bug": "the selection highlight on iOS differs from Chromium's in about 40% of its pixels",
-          "differences": ["highlight differs in over 1% of pixels"]
-        },
-        "page down": {
-          "item": "ui/ios-selection-highlight",
-          "bug": "the selection highlight on iOS differs from Chromium's in about 40% of its pixels",
-          "differences": ["highlight differs in over 1% of pixels"]
-        },
-        "page right": {
-          "item": "ui/ios-selection-highlight",
-          "bug": "the selection highlight on iOS differs from Chromium's in about 40% of its pixels",
-          "differences": ["highlight differs in over 1% of pixels"]
-        },
-        "box down": {
-          "item": "ui/ios-selection-highlight",
-          "bug": "the selection highlight on iOS differs from Chromium's in about 40% of its pixels",
-          "differences": ["highlight differs in over 1% of pixels"]
-        },
-        "box right": {
-          "item": "ui/ios-selection-highlight",
-          "bug": "the selection highlight on iOS differs from Chromium's in about 40% of its pixels",
-          "differences": ["highlight differs in over 1% of pixels"]
         }
       }
     },

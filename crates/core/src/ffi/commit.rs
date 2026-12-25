@@ -10,9 +10,11 @@ use super::{
 };
 use crate::Core;
 use crate::hits::Scene;
+use crate::style::Profile;
 use crate::tree::HTML;
 use crate::values::Rgba;
 use crate::vector::{Command, DisplayList, GroupFilter, MaskImage, span};
+use crate::webkit_selection::Overlay;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub enum Reader {
@@ -66,6 +68,7 @@ pub struct Committed {
     scene: Option<Arc<Scene>>,
     requests: Vec<(u32, [f32; 2])>,
     reader: Reader,
+    selection: Overlay,
 }
 
 pub struct SnNodeData {
@@ -99,6 +102,7 @@ pub struct SnCommit {
     viewport_fit: u8,
     keyboard_mode: u8,
     theme_color: SnColor,
+    selection: Option<Overlay>,
 }
 
 unsafe impl Send for PaintPart {}
@@ -467,6 +471,7 @@ pub fn commit(
         viewport_fit: 0,
         keyboard_mode: 0,
         theme_color: Rgba::TRANSPARENT.into(),
+        selection: None,
     };
     if changes {
         frames.collect(core);
@@ -485,7 +490,7 @@ pub fn commit(
         }
         out.removed = frames.removed.clone();
         let moved = !out.nodes.is_empty() || !out.removed.is_empty();
-        if let Some(committed) = committed {
+        if let Some(committed) = committed.as_deref_mut() {
             for id in &out.removed {
                 committed.nodes.remove(id);
             }
@@ -530,6 +535,18 @@ pub fn commit(
                 repeat: track.repeat,
             })
             .collect();
+    }
+    if changes
+        && core.env().profile == Profile::Ios
+        && !core.rendering_held()
+        && !core.is_updating()
+        && let Some(committed) = committed
+    {
+        core.refresh_selection();
+        if committed.selection != core.selection_overlay {
+            committed.selection.clone_from(&core.selection_overlay);
+            out.selection = Some(committed.selection.clone());
+        }
     }
     out.viewport_fit = core.viewport_meta().fit as u8;
     out.keyboard_mode = core.keyboard_mode() as u8;
@@ -726,6 +743,38 @@ pub unsafe extern "C" fn sn_commit_keyboard_mode(commit: *const SnCommit) -> u8 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_commit_theme_color(commit: *const SnCommit) -> SnColor {
     unsafe { &*commit }.theme_color
+}
+
+#[repr(C)]
+pub struct SnSelection {
+    pub changed: bool,
+    pub container: u32,
+    pub scrollers: [u32; 2],
+    pub rects: *const [f32; 4],
+    pub count: usize,
+}
+
+/// # Safety
+/// `commit` must be live. Lists the highlight that the host draws over the page, as x, y, width,
+/// and height from the corner of `container` at scroll offset 0, or from the document's corner when
+/// that is the root element, 0. `scrollers` are the innermost ones around the selection's start and
+/// end below `container`, `UINT32_MAX` for none. Nothing `changed` on Android, whose highlight is
+/// part of the text's paint.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_commit_selection(commit: *const SnCommit) -> SnSelection {
+    let selection = unsafe { &*commit }.selection.as_ref();
+    let rects = selection.map_or(&[][..], |overlay| &overlay.rects);
+    SnSelection {
+        changed: selection.is_some(),
+        container: selection.map_or(HTML, |overlay| overlay.container),
+        scrollers: selection.map_or([crate::op::NONE; 2], |overlay| overlay.scrollers),
+        rects: if rects.is_empty() {
+            std::ptr::null()
+        } else {
+            rects.as_ptr()
+        },
+        count: rects.len(),
+    }
 }
 
 /// # Safety

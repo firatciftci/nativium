@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use crate::Core;
 use crate::layout::{Frame, Paint};
 use crate::paint;
-use crate::style::Display;
+use crate::style::{Display, Profile};
 use crate::tree::{Kind, NodeId};
 use crate::values::Rgba;
 
@@ -17,6 +17,25 @@ struct Run<'a> {
     gaps: &'a [(u32, f32)],
     width: f32,
     style_of: NodeId,
+}
+
+pub(crate) struct Cut {
+    pub frame: Frame,
+    pub index: usize,
+    pub from: usize,
+    pub to: usize,
+    pub sides: [f32; 2],
+}
+
+fn sides(from: f32, to: f32, run: f32, frame: f32) -> [f32; 2] {
+    if from.min(to) <= 0.0 && from.max(to) >= run {
+        [0.0, frame]
+    } else {
+        [
+            crate::device::floor_unit(from.min(to)),
+            crate::device::ceil_unit(f64::from(from.max(to))),
+        ]
+    }
 }
 
 impl Core {
@@ -98,18 +117,9 @@ impl Core {
         }
     }
 
-    fn part(&self, run: &Run, from: f32, to: f32) -> Option<Frame> {
-        let matrix = self.matrix(run.index, true)?;
-        let frame = &self.render[run.index].frame;
-        let height = frame.height;
-        let (left, right) = if from.min(to) <= 0.0 && from.max(to) >= run.width {
-            (0.0, frame.width)
-        } else {
-            (
-                crate::device::floor_unit(from.min(to)),
-                crate::device::ceil_unit(f64::from(from.max(to))),
-            )
-        };
+    fn part(&self, index: usize, [left, right]: [f32; 2]) -> Option<Frame> {
+        let matrix = self.matrix(index, true)?;
+        let height = self.render[index].frame.height;
         if paint::is_translation(&matrix) {
             let x = crate::device::client(matrix[6] + left);
             let y = crate::device::client(matrix[7]);
@@ -130,13 +140,20 @@ impl Core {
         })
     }
 
-    fn text_pieces(
-        &mut self,
-        node: NodeId,
-        start: u32,
-        end: u32,
-    ) -> Vec<(Frame, usize, usize, usize)> {
+    fn sides_of(&self, run: &Run, from: usize, to: usize) -> [f32; 2] {
+        let width = self.render[run.index].frame.width;
+        if from == 0 && to + 1 == run.source.len() {
+            return [0.0, width];
+        }
+        sides(self.edge(run, from), self.edge(run, to), run.width, width)
+    }
+
+    fn text_pieces(&mut self, node: NodeId, start: u32, end: u32) -> Vec<Cut> {
         self.update();
+        self.split_pieces(node, start, end)
+    }
+
+    pub(crate) fn split_pieces(&self, node: NodeId, start: u32, end: u32) -> Vec<Cut> {
         let Some((letter, units)) = self.letter_split(node) else {
             return self.run_pieces(node, start, end);
         };
@@ -162,7 +179,7 @@ impl Core {
         out
     }
 
-    fn run_pieces(&self, node: NodeId, start: u32, end: u32) -> Vec<(Frame, usize, usize, usize)> {
+    fn run_pieces(&self, node: NodeId, start: u32, end: u32) -> Vec<Cut> {
         let Some(&begin) = self.render_index.get(&node) else {
             return Vec::new();
         };
@@ -173,7 +190,13 @@ impl Core {
                 if reaches.take() == Some(index)
                     && let Some(hyphen) = self.hyphen_frame(index)
                 {
-                    out.push((hyphen, index, 0, 0));
+                    out.push(Cut {
+                        frame: hyphen,
+                        index,
+                        from: 0,
+                        to: 0,
+                        sides: [0.0, self.render[index].frame.width],
+                    });
                 }
                 continue;
             };
@@ -190,8 +213,15 @@ impl Core {
             }
             let from = run.source[..count].iter().filter(|&&at| at < start).count();
             let to = run.source[..count].iter().filter(|&&at| at < end).count();
-            if let Some(frame) = self.part(&run, self.edge(&run, from), self.edge(&run, to)) {
-                out.push((frame, run.index, from, to));
+            let sides = self.sides_of(&run, from, to);
+            if let Some(frame) = self.part(index, sides) {
+                out.push(Cut {
+                    frame,
+                    index,
+                    from,
+                    to,
+                    sides,
+                });
                 reaches = (to == count && end > last).then_some(index + 1);
             }
         }
@@ -348,8 +378,9 @@ impl Core {
             .as_deref()
             .filter(|[color, background]| color.is_some() || background.is_some());
         let mut ends_line = None;
+        let is_overlaid = self.env.profile == Profile::Ios;
         for &(id, start, end, flags) in &self.selection {
-            if id != text {
+            if id != text || is_overlaid && flags & 1 == 0 {
                 continue;
             }
             let continues = start <= last && (end > last || (end == last && flags & 2 != 0));
@@ -469,10 +500,10 @@ impl Core {
         if pieces.is_empty() && start < end {
             pieces = self.text_pieces(node, end, end);
         }
-        if pieces.iter().any(|&(_, _, from, to)| from < to) {
-            pieces.retain(|&(_, index, from, to)| from < to || self.hyphen_frame(index).is_some());
+        if pieces.iter().any(|cut| cut.from < cut.to) {
+            pieces.retain(|cut| cut.from < cut.to || self.hyphen_frame(cut.index).is_some());
         }
-        pieces.into_iter().map(|(frame, ..)| frame).collect()
+        pieces.into_iter().map(|cut| cut.frame).collect()
     }
 
     fn line_box(&self, frame: Frame, index: usize) -> Frame {
@@ -481,7 +512,7 @@ impl Core {
         };
         let Some(whole) = self
             .run(index)
-            .and_then(|run| self.part(&run, 0.0, run.width))
+            .and_then(|run| self.part(index, [0.0, run.width]))
         else {
             return frame;
         };
@@ -540,7 +571,7 @@ impl Core {
                         .runs_of(child)
                         .iter()
                         .filter(|run| !self.render[run.index].hidden)
-                        .filter_map(|run| self.part(run, 0.0, run.width))
+                        .filter_map(|run| self.part(run.index, [0.0, run.width]))
                         .collect();
                     out.extend(frames);
                 }
@@ -831,7 +862,7 @@ impl Core {
         None
     }
 
-    fn clip_of(&mut self, node: NodeId) -> Option<Frame> {
+    pub(crate) fn clip_of(&mut self, node: NodeId) -> Option<Frame> {
         let mut clip: Option<Frame> = None;
         let mut current = self.tree.get(node).and_then(|node| node.parent);
         while let Some(id) = current {
@@ -974,6 +1005,30 @@ impl Core {
                 self.update();
                 json!(self.effective_zoom(number("id") as NodeId))
             }
+            Some("pieces") if self.env.profile == Profile::Ios => {
+                let parts: Vec<[u32; 3]> = parts_of(&parsed)
+                    .into_iter()
+                    .filter_map(|part| match part[..] {
+                        [id, start, end] => Some([id as u32, start as u32, end as u32]),
+                        _ => None,
+                    })
+                    .collect();
+                let is_active = parts.first().is_some_and(|&[id, ..]| {
+                    self.selection
+                        .iter()
+                        .any(|&(node, .., flags)| node == id && flags & 1 == 0)
+                });
+                if !is_active {
+                    return json!([]).to_string();
+                }
+                self.update();
+                let before = self.selection_overlay.clone();
+                let rects = self.refresh_selection();
+                if self.selection_overlay != before {
+                    self.changes.touched.push(parts[0][0]);
+                }
+                json!([rects])
+            }
             Some("pieces") => {
                 let mut out = Vec::new();
                 for part in parts_of(&parsed) {
@@ -985,7 +1040,7 @@ impl Core {
                     let pieces: Vec<Value> = self
                         .text_pieces(id as NodeId, start as u32, end as u32)
                         .into_iter()
-                        .filter_map(|(frame, index, ..)| {
+                        .filter_map(|Cut { frame, index, .. }| {
                             let frame = self.line_box(frame, index);
                             let frame = clip.map_or(frame, |clip| intersect(frame, clip));
                             (frame.width > 0.0 && frame.height > 0.0 && !self.render[index].hidden)
@@ -1133,7 +1188,7 @@ fn parts_of(parsed: &Value) -> Vec<Vec<f64>> {
         .unwrap_or_default()
 }
 
-fn intersect(a: Frame, b: Frame) -> Frame {
+pub(crate) fn intersect(a: Frame, b: Frame) -> Frame {
     let x = a.x.max(b.x);
     let y = a.y.max(b.y);
     let right = (a.x + a.width).min(b.x + b.width);

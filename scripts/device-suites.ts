@@ -297,7 +297,7 @@ export const SUITES: Record<string, Suite> = {
     script: "scripts/device-selection.ts",
     minutes: 30,
     guards:
-      "text selection highlights and handles match Chromium on the lab's selection pages",
+      "text selection highlights match Safari and Chrome on the lab's selection pages",
     platforms: ["ios", "android"],
     reads: {
       areas: [...ENGINE, ...appAreas("apps/lab")],

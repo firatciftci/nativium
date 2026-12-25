@@ -404,6 +404,14 @@ typedef struct {
 } SnTracks;
 
 typedef struct {
+  bool changed;
+  uint32_t container;
+  uint32_t scrollers[2];
+  const float (*rects)[4];
+  size_t count;
+} SnSelection;
+
+typedef struct {
   const uint8_t *verbs;
   size_t verb_count;
   const float *points;
@@ -951,6 +959,8 @@ uint8_t sn_commit_viewport_fit(const SnCommit *commit);
 uint8_t sn_commit_keyboard_mode(const SnCommit *commit);
 
 SnColor sn_commit_theme_color(const SnCommit *commit);
+
+SnSelection sn_commit_selection(const SnCommit *commit);
 
 void sn_core_set_reader(SnCore *core, bool on);
 

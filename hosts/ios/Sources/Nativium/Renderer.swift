@@ -112,6 +112,7 @@ final class Renderer {
   let images = Images()
   let transitions = Transitions()
   let compositor = Compositor()
+  let highlight = SelectionHighlight()
   var timing = (core: 0.0, host: 0.0)
   private(set) var entries: Dictionary<UInt32, Entry> = [:]
 
@@ -135,6 +136,7 @@ final class Renderer {
   private var pins: Dictionary<UInt32, Pin> = [:]
   private var culled: Dictionary<UInt32, CGPoint> = [:]
   private var pinned: Set<UInt32> = []
+  private let tearing = NSHashTable<Scroller>.weakObjects()
   private var kept: Set<UInt32> = []
   private var proxied: Set<UInt32> = []
   private var stamp = 0
@@ -220,6 +222,8 @@ final class Renderer {
     pinned = []
     kept = []
     proxied = []
+    tearing.removeAllObjects()
+    highlight.clear()
     realized = 0
     allowed = [:]
     images.removeAll()
@@ -354,6 +358,71 @@ final class Renderer {
     return canvas
   }
 
+  func highlight(_ commit: OpaquePointer) {
+    let selection = sn_commit_selection(commit)
+    if selection.changed { highlight.show(selection) }
+    for moving in tearing.allObjects where scroller(moving.nodeID) !== moving { tearing.remove(moving) }
+    highlight.isHidden = !tearing.allObjects.isEmpty
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    seatHighlight()
+    CATransaction.commit()
+  }
+
+  func scrollBegan(_ scroller: Scroller) -> Bool {
+    guard !highlight.isEmpty,
+      highlight.scrollers.contains(where: { isBelowHighlight(scroller.nodeID, around: $0) })
+    else { return false }
+    tearing.add(scroller)
+    highlight.isHidden = true
+    return true
+  }
+
+  func scrollEnded(_ scroller: Scroller) -> Bool {
+    guard tearing.contains(scroller) else { return false }
+    tearing.remove(scroller)
+    return true
+  }
+
+  func highlightClip(in page: UIView) -> CGRect? {
+    guard let start = highlight.superview else { return nil }
+    return sequence(first: start, next: \.superview).prefix { $0 !== page && $0 !== root }
+      .filter(\.clipsToBounds)
+      .reduce(nil) { clip, view in
+        let box = view.convert(view.bounds, to: page)
+        return clip?.intersection(box) ?? box
+      }
+  }
+
+  private func isBelowHighlight(_ id: UInt32, around end: UInt32) -> Bool {
+    var current = end
+    while current != noNode, current != highlight.container {
+      if current == id { return true }
+      current = parent(of: current)
+    }
+    return false
+  }
+
+  private func seatHighlight() {
+    guard !highlight.isEmpty, let entry = entries[highlight.container == 0 ? top : highlight.container],
+      let view = entry.view
+    else {
+      highlight.removeFromSuperview()
+      return
+    }
+    let space = view.contentView
+    let above = entry.painted.reversed().prefix { pins[$0] != nil }
+      .compactMap { entries[$0]?.outer }.last { $0.superview === space }
+    let siblings = space.subviews
+    let end = above.flatMap { siblings.firstIndex(of: $0) } ?? siblings.endIndex
+    if end == 0 || siblings[end - 1] !== highlight {
+      if let above { space.insertSubview(highlight, belowSubview: above) } else { space.addSubview(highlight) }
+    }
+    let start = entry.node.id == top ? CGPoint(x: -entry.node.frame.minX, y: -entry.node.frame.minY) : .zero
+    let origin = view.childFrame(CGRect(origin: start, size: .zero)).origin
+    if highlight.frame.origin != origin { highlight.frame.origin = origin }
+  }
+
   func restore(_ id: UInt32, at offset: CGPoint) {
     guard id != 0 else { return }
     transitions.scrolled()
@@ -384,6 +453,7 @@ final class Renderer {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     cull(entry)
+    seatHighlight()
     compositor.reconcile(self)
     CATransaction.commit()
     isBusy = false
@@ -452,6 +522,7 @@ final class Renderer {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     cull(entry)
+    seatHighlight()
     compositor.reconcile(self)
     CATransaction.commit()
     isBusy = false

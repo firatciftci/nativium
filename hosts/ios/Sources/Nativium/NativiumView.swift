@@ -632,6 +632,9 @@ final class Answer<Value>: @unchecked Sendable {
         controller.setNeedsStatusBarAppearanceUpdate()
       }
     }
+    renderer.highlight(commit)
+    selectionOverlay.alpha = renderer.highlight.isHidden ? 0 : 1
+    selectionOverlay.clip = renderer.highlightClip(in: self)
     accessibility.take(commit)
     syncViewportMeta(commit)
     for index in 0..<sn_commit_scroll_count(commit) {
@@ -663,6 +666,11 @@ final class Answer<Value>: @unchecked Sendable {
         log.notice("first frame \(Self.sinceLaunch(), privacy: .public) ms, script \(started, privacy: .public) to \(ended, privacy: .public) ms")
       }
     }
+  }
+
+  private func scrollDidEnd(_ scroller: Scroller) {
+    engine?.scrollEnded(scroller.nodeID)
+    if renderer.scrollEnded(scroller) { render() }
   }
 
   func allowsLoad(_ directive: String, _ url: String) -> Bool {
@@ -1070,21 +1078,22 @@ final class Answer<Value>: @unchecked Sendable {
   public func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
     guard let scroller = scrollView as? Scroller else { return }
     settling.remove(scroller.nodeID)
+    if renderer.scrollBegan(scroller) { selectionOverlay.alpha = 0 }
   }
 
   public func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
     guard let scroller = scrollView as? Scroller, !decelerate, !settling.contains(scroller.nodeID) else { return }
-    engine?.scrollEnded(scroller.nodeID)
+    scrollDidEnd(scroller)
   }
 
   public func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
     guard let scroller = scrollView as? Scroller else { return }
-    engine?.scrollEnded(scroller.nodeID)
+    scrollDidEnd(scroller)
   }
 
   public func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
     guard let scroller = scrollView as? Scroller, settling.remove(scroller.nodeID) != nil else { return }
-    engine?.scrollEnded(scroller.nodeID)
+    scrollDidEnd(scroller)
   }
 
   private func reportable(_ scroller: Scroller) -> CGPoint {

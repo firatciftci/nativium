@@ -3,6 +3,7 @@ import type { Headless } from "@nativium/core/headless";
 import { nativeHost, document as root, wordBreaks } from "#renderer";
 import { launch } from "@nativium/core/headless";
 import { MenuView, mountView } from "@nativium/core/internal/native";
+import { mount } from "./fixtures/mount.ts";
 import TextSelection from "./fixtures/TextSelection.ts";
 
 function asDocument(value: object): Document {
@@ -206,6 +207,11 @@ it("hides the menu while a handle moves", () => {
   view.longPressAt(70, 13);
   view.dragHandle("end", [{ x: 108, y: 30 }]);
   expect(view.textSelection()?.menu).toBeNull();
+  view.dragHandle("end", [
+    { x: 108, y: 30 },
+    { x: 108, y: 30 },
+  ]);
+  expect(view.textSelection()?.menu).not.toBeNull();
 });
 
 it("copies plain text and HTML and then clears the selection", () => {
@@ -396,9 +402,7 @@ it("uses the platform's selection colors by default", () => {
   view.profile = "ios";
   view.prefer({ dark: false });
   selectText(view, "tinted", 0, 3);
-  expect(view.selectionPaint().map(({ color }) => color)).toEqual([
-    "rgba(0, 136, 255, 0.2)",
-  ]);
+  expect(view.selectionPaint()).toEqual([]);
 });
 
 it("finds words with the host's word breaker", () => {
@@ -509,4 +513,130 @@ it("paints a space for a line break the selection crosses, as Chromium does", ()
   expect(crossed).toMatchObject({ x: 68, y: box.y, width: 110 });
   selectText(view, "alpha beta gamma", 6, 16);
   expect(view.selectionPaint()[0]).toMatchObject({ x: 68, width: 100 });
+});
+
+function Paragraphs(body: HTMLElement): () => void {
+  return mount(
+    body,
+    [
+      '<p id="first">Some words wrap to the next</p>',
+      '<p id="middle">Short</p>',
+      '<div id="box"><p>One line</p><p>Two</p></div>',
+      '<p id="last">The end of it</p>',
+      '<p id="right" dir="rtl">From right</p>',
+    ],
+    `
+      p { margin: 0 0 10px; padding: 0 20px; width: 160px; font-size: 10px; line-height: 20px; }
+      #first::selection { background: red; color: lime; }
+      #middle { padding: 0 40px; }
+      #box { width: 100px; height: 40px; overflow: auto; }
+    `,
+  );
+}
+
+function Scrolled(body: HTMLElement): () => void {
+  return mount(
+    body,
+    [
+      "<p>top</p>",
+      `<div id="box">${"<p>alpha beta gamma</p>".repeat(8)}</div>`,
+    ],
+    "p { margin: 0; font-size: 10px; line-height: 20px } #box { height: 40px; overflow: auto }",
+  );
+}
+
+type Rect = [x: number, y: number, width: number, height: number];
+
+async function highlight(
+  view: Headless,
+  [from, start]: [string, number],
+  [to, end]: [string, number],
+): Promise<Array<Rect>> {
+  const range = document.createRange();
+  range.setStart(textIn(from), start);
+  range.setEnd(textIn(to), end);
+  const selection = document.getSelection();
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+  await changes();
+  return (view.textSelection()?.pieces ?? []).map((piece) => [
+    piece.x,
+    piece.y,
+    piece.width,
+    piece.height,
+  ]);
+}
+
+function textIn(selector: string): Node {
+  const text = document.querySelector(selector)?.firstChild;
+  if (text == null) throw new Error(`no text in ${selector}`);
+  return text;
+}
+
+it("fills the selection between its first and last line on iOS, as Safari does", async () => {
+  const view = launch(Paragraphs, { profile: "ios" });
+  apps.push(view);
+  expect(await highlight(view, ["#first", 5], ["#first", 9])).toEqual([
+    [78, 13, 40, 10],
+  ]);
+  expect(await highlight(view, ["#first", 5], ["#first", 20])).toEqual([
+    [78, 13, 110, 10],
+    [28, 23, 40, 20],
+  ]);
+  expect(await highlight(view, ["#first", 5], ["#last", 7])).toEqual([
+    [78, 13, 110, 10],
+    [28, 23, 180, 110],
+    [28, 133, 70, 10],
+  ]);
+  expect(await highlight(view, ["#right", 2], ["#right", 6])).toEqual([
+    [108, 163, 40, 10],
+  ]);
+});
+
+it("drops the handles and the menu once the selected text scrolls out on iOS, as Safari does", async () => {
+  const view = launch(Scrolled, { profile: "ios" });
+  apps.push(view);
+  const box = view.find((element) => element.id === "box");
+  const { y } = view.rect(box);
+  view.longPressAt(23, y + 10);
+  await changes();
+  const shown = view.textSelection();
+  expect(shown).toMatchObject({
+    handles: [
+      [8, y + 5, 10],
+      [58, y + 5, 10],
+    ],
+    menu: ["copy", "lookUp", "translate", "share"],
+  });
+  view.scroll(box, 0, 60);
+  await changes();
+  expect(document.getSelection()?.toString()).toBe("alpha");
+  expect(view.textSelection()).toBeNull();
+  view.scroll(box, 0, -60);
+  await changes();
+  expect(view.textSelection()).toEqual(shown);
+});
+
+it("keeps both handles and the menu on iOS while one end is scrolled out, as Safari does", async () => {
+  const view = launch(Scrolled, { profile: "ios" });
+  apps.push(view);
+  const box = view.find((element) => element.id === "box");
+  const { y } = view.rect(box);
+  view.longPressAt(23, y + 10);
+  await changes();
+  view.dragHandle("end", [
+    { x: 58, y: y + 10 },
+    { x: 58, y: y + 30 },
+  ]);
+  await changes();
+  view.scroll(box, 0, 20);
+  await changes();
+  expect(document.getSelection()?.toString()).toMatch(/^alpha.*alpha$/s);
+  expect(view.textSelection()).toMatchObject({
+    handles: [
+      [8, y - 15, 10],
+      [58, y - 5, 20],
+    ],
+    menu: ["copy", "lookUp", "translate", "share"],
+  });
 });

@@ -73,6 +73,7 @@ pub mod vector;
 mod view_transition;
 pub mod viewport;
 mod web_fonts;
+mod webkit_selection;
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -538,6 +539,7 @@ pub struct Core {
     highlights: Vec<(u32, NodeId, u32, u32)>,
     selection: Vec<(NodeId, u32, u32, u8)>,
     selection_colors: [[[Option<values::Rgba>; 2]; 2]; 2],
+    selection_overlay: webkit_selection::Overlay,
     render: Vec<RenderNode>,
     render_index: rustc_hash::FxHashMap<NodeId, usize>,
     main_len: usize,
@@ -663,6 +665,7 @@ impl Core {
             highlights: Vec::new(),
             selection: Vec::new(),
             selection_colors: [[[None; 2]; 2]; 2],
+            selection_overlay: webkit_selection::Overlay::default(),
             render: Vec::new(),
             render_index: rustc_hash::FxHashMap::default(),
             main_len: 0,
@@ -5621,7 +5624,7 @@ impl Core {
         ])
     }
 
-    fn ancestors(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+    pub(crate) fn ancestors(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
         std::iter::successors(self.tree.node(id).parent, |&parent| {
             self.tree.node(parent).parent
         })

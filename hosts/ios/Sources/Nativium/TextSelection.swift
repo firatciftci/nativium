@@ -40,6 +40,53 @@ private final class SelectionHandle: UIView {
   }
 }
 
+final class SelectionHighlight: UIView {
+  override static var layerClass: AnyClass { CAShapeLayer.self }
+  private(set) var container: UInt32 = 0
+  private(set) var scrollers: Array<UInt32> = []
+  private(set) var isEmpty = true
+
+  init() {
+    super.init(frame: .zero)
+    isUserInteractionEnabled = false
+    registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: SelectionHighlight, _) in view.paint() }
+  }
+
+  required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+  func show(_ selection: SnSelection) {
+    container = selection.container
+    scrollers = [selection.scrollers.0, selection.scrollers.1]
+    isEmpty = selection.count == 0
+    let path = CGMutablePath()
+    for rect in UnsafeBufferPointer(start: selection.rects, count: selection.count) {
+      path.addRect(CGRect(x: CGFloat(rect.0), y: CGFloat(rect.1), width: CGFloat(rect.2), height: CGFloat(rect.3)))
+    }
+    (layer as? CAShapeLayer)?.path = path
+  }
+
+  func clear() {
+    isEmpty = true
+    isHidden = false
+    removeFromSuperview()
+  }
+
+  override func tintColorDidChange() {
+    super.tintColorDidChange()
+    paint()
+  }
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    paint()
+  }
+
+  private func paint() {
+    (layer as? CAShapeLayer)?.fillColor =
+      tintColor.resolvedColor(with: traitCollection).withAlphaComponent(0.2).cgColor
+  }
+}
+
 private struct TranslationSheet: View {
   let text: String
   let done: () -> Void
@@ -55,6 +102,11 @@ private struct TranslationSheet: View {
 final class TextSelectionOverlay: UIView, @preconcurrency UIEditMenuInteractionDelegate {
   var module: () -> EditorHost? = { nil }
   var presenter: () -> UIViewController? = { nil }
+  var clip: CGRect? {
+    didSet { if clip != oldValue { update(shown) } }
+  }
+  private var shown: SelectionView?
+  private let ends = UIView()
   private let start = SelectionHandle(isStart: true)
   private let end = SelectionHandle(isStart: false)
   private lazy var menu = UIEditMenuInteraction(delegate: self)
@@ -72,8 +124,9 @@ final class TextSelectionOverlay: UIView, @preconcurrency UIEditMenuInteractionD
     caret.layer.cornerRadius = 1
     addSubview(caret)
     addInteraction(menu)
+    addSubview(ends)
     for handle in [start, end] {
-      addSubview(handle)
+      ends.addSubview(handle)
       handle.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(dragged(_:))))
     }
   }
@@ -85,14 +138,20 @@ final class TextSelectionOverlay: UIView, @preconcurrency UIEditMenuInteractionD
   }
 
   func handle(at point: CGPoint) -> UIView? {
-    [end, start].first { !$0.isHidden && $0.frame.contains(point) }
+    guard clip?.contains(point) ?? true else { return nil }
+    return [end, start].first { !$0.isHidden && $0.frame.contains(point) }
   }
 
   func update(_ state: SelectionView?) {
+    shown = state
+    ends.clipsToBounds = clip != nil
+    ends.frame = clip ?? bounds
+    ends.bounds.origin = ends.frame.origin
     area = .null
     for piece in state?.pieces ?? [] {
       area = area.union(CGRect(x: piece.x, y: piece.y, width: piece.width, height: piece.height))
     }
+    if let clip { area = area.intersection(clip) }
     let handles = state?.handles ?? []
     for (view, values) in zip([start, end], handles + Array(repeating: [], count: 2)) {
       guard values.count == 3 else {
@@ -107,7 +166,7 @@ final class TextSelectionOverlay: UIView, @preconcurrency UIEditMenuInteractionD
     }
     place(state?.caret)
     text = state?.text ?? ""
-    let next = state?.menu ?? []
+    let next = area.isEmpty ? [] : state?.menu ?? []
     let isChanged = next != items
     items = next
     if next.isEmpty {

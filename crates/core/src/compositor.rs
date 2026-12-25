@@ -287,6 +287,12 @@ impl Core {
         out
     }
 
+    pub(crate) fn is_composited(&self, id: NodeId) -> bool {
+        GROUPS
+            .iter()
+            .any(|&group| self.exported.contains_key(&(id, group)))
+    }
+
     fn drive(&self, id: NodeId, property: u8) -> Option<(Key, Drive)> {
         let (indices, key) = self.animation.scroll_composited(id, property)?;
         let mut driver = None;
