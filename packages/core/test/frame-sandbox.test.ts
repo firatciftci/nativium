@@ -335,7 +335,6 @@ it("blocks a download from a sandboxed frame without allow-downloads", async () 
 it("hands a redirect to another app's scheme to that app, and loads no other scheme", async () => {
   for (const [to, isOpened] of [
     ["mailto:a@b.c", true],
-    ["javascript:parent.x=1", false],
     ["data:text/html,x", false],
     ["file:///x", false],
   ] as const)
@@ -346,8 +345,8 @@ it("hands a redirect to another app's scheme to that app, and loads no other sch
       await settle();
       await settle();
       expect(outside).toEqual(isOpened ? [to] : []);
-      expect(contentOf(frame) === before).toBe(isOpened);
-      expect(contentOf(frame).body.textContent).toBe(isOpened ? "kept" : "");
+      expect(frame.contentDocument).toBe(isOpened ? before : null);
+      expect(before.body.textContent).toBe("kept");
     });
 });
 

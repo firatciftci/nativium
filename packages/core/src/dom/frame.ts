@@ -1,5 +1,6 @@
 import type { SNDocument, SNElement, SNNode } from "#renderer";
 import type { Frame as FrameSpec } from "#web/frame.native";
+import type { Verdict } from "#web/load";
 import { nativeHost } from "#connection";
 import { mountView } from "#native/view";
 import {
@@ -23,7 +24,6 @@ import {
 } from "#renderer";
 import { resolveBlobURL } from "#web/blob-url";
 import { deserialize, serializeMessage, transferList } from "#web/clone";
-import { isAllowedURL } from "#web/csp";
 import {
   dispatch,
   DOMException,
@@ -34,12 +34,14 @@ import {
 import { blobBytes } from "#web/form-data";
 import FrameView from "#web/frame.native";
 import { IntersectionObserver } from "#web/intersection";
-import { logError, open as openMessage } from "#web/messaging";
+import { admit, appOrigin, placeOf } from "#web/load";
+import { open as openMessage } from "#web/messaging";
 import { markupOf } from "#web/page";
+import type { Unshown } from "./frame-context.ts";
 import type { Sandbox } from "./sandbox.ts";
 import type { DOMTokenList } from "./token-list.ts";
-import { elementPolicies } from "./csp.ts";
-import { FrameContext, isExternalURL, isLocalFrame } from "./frame-context.ts";
+import { elementPolicies, parentOf, sourceOf } from "./csp.ts";
+import { addressOf, FrameContext } from "./frame-context.ts";
 import { shell } from "./frame-shell.ts";
 import { decode, encode } from "./frame-wire.ts";
 import { treeHooks } from "./lists.ts";
@@ -73,14 +75,6 @@ const elements = watchElements("iframe");
 const installed = { isDone: false };
 const childOrder = new Map<SNDocument, Array<SNElement>>();
 const indexed = new WeakMap<object, number>();
-
-function appOrigin(): string {
-  try {
-    return new URL(document.URL).origin;
-  } catch {
-    return "null";
-  }
-}
 
 function securityError(action: string, property: string): DOMException {
   return new DOMException(
@@ -147,25 +141,6 @@ export const postMessage = Object.defineProperties(
   { length: { value: 1 }, name: { value: "postMessage" } },
 );
 
-const frameChecks = new WeakMap<
-  SNElement,
-  { src: string; isAllowed: boolean }
->();
-
-function frameSource(element: SNElement): string {
-  const { src } = element;
-  if (src === "" || src.startsWith("about:")) return src;
-  let check = frameChecks.get(element);
-  if (check?.src !== src) {
-    check = {
-      src,
-      isAllowed: isAllowedURL(elementPolicies(element), "frame-src", src),
-    };
-    frameChecks.set(element, check);
-  }
-  return check.isAllowed ? src : "about:blank";
-}
-
 function blobMarkup(url: string): string | null {
   const blob = resolveBlobURL(url);
   return blob == null
@@ -181,7 +156,7 @@ function attributesOf(
   const out: Array<[string, string]> = [];
   if (sandbox != null) out.push(["sandbox", [...sandbox].join(" ")]);
   if (source != null) out.push(source);
-  else if (element.hasAttribute("src")) out.push(["src", frameSource(element)]);
+  else if (element.hasAttribute("src")) out.push(["src", element.src]);
   const copied = source == null ? ["srcdoc", ...COPIED] : COPIED;
   for (const name of copied) {
     const value = element.getAttribute(name);
@@ -198,8 +173,10 @@ class Frame {
   private key = "";
   private isReady = false;
   private isNear = false;
+  private isUnchecked = false;
   private local: FrameContext | null = null;
   private source: Source | null = null;
+  private refusal: Verdict | null = null;
   private sandbox: Sandbox = null;
   private requested: Sandbox | undefined;
   private hasNavigated = false;
@@ -213,15 +190,16 @@ class Frame {
   }
 
   private crossOriginWindow(): object {
+    const navigate = this.navigate.bind(this);
     const location = {
       replace: (url: string) => {
-        this.navigate(url);
+        navigate(url, true);
       },
       get href(): string {
         throw securityError("read", "href");
       },
       set href(url: string) {
-        location.replace(url);
+        navigate(url, false);
       },
     };
     const methods = {
@@ -274,7 +252,7 @@ class Frame {
       },
       set: (_, key, value) => {
         if (key !== "location") throw securityError("set", String(key));
-        this.navigate(String(value));
+        navigate(String(value), false);
         return true;
       },
     });
@@ -299,9 +277,11 @@ class Frame {
     );
   }
 
-  private navigate(url: string): void {
-    const next = new URL(url, document.URL).href;
-    this.run(`__nativium.navigate(${JSON.stringify(next)})`);
+  private navigate(address: string, isReplacing: boolean): void {
+    const { href } = new URL(address, document.URL);
+    if (this.local == null)
+      this.run(`__nativium.navigate(${JSON.stringify(href)})`);
+    else this.local.frame.assign(href, isReplacing ? "replace" : "auto");
   }
 
   private run(script: string): void {
@@ -313,8 +293,12 @@ class Frame {
     this.view.methods.run(script);
   }
 
-  private isLazy(): boolean {
-    return this.element.getAttribute("loading")?.toLowerCase() === "lazy";
+  private get isWaiting(): boolean {
+    return (
+      this.view == null &&
+      !this.isNear &&
+      this.element.getAttribute("loading")?.toLowerCase() === "lazy"
+    );
   }
 
   private observe(): void {
@@ -325,6 +309,7 @@ class Frame {
         this.isNear = true;
         this.observer?.disconnect();
         this.observer = null;
+        if (this.isUnchecked) this.check();
         this.sync();
       },
       { rootMargin: LAZY_MARGIN },
@@ -340,11 +325,33 @@ class Frame {
   }
 
   private get isLocal(): boolean {
-    return (
-      this.source == null &&
-      !isOpaque(this.sandbox) &&
-      isLocalFrame(this.element)
-    );
+    if (this.refusal != null) return true;
+    if (this.source != null || isOpaque(this.sandbox)) return false;
+    const url = this.element.hasAttribute("srcdoc")
+      ? null
+      : addressOf(this.element);
+    return url == null || placeOf(url, this.sandbox) !== "isolated";
+  }
+
+  private check(): void {
+    const { element, sandbox } = this;
+    const url = addressOf(element);
+    this.refusal = null;
+    this.isUnchecked = false;
+    if (url == null || element.hasAttribute("srcdoc") || this.isLocal) return;
+    this.isUnchecked = this.isWaiting;
+    if (this.isUnchecked) return;
+    const owner = ownerOf(element);
+    const verdict = admit({
+      kind: "frame",
+      url,
+      initiator: sourceOf(owner),
+      parent: parentOf(owner),
+      sandbox,
+      markup: "",
+      body: null,
+    });
+    if (verdict?.kind === "refused") this.refusal = verdict;
   }
 
   private begin(): boolean {
@@ -354,6 +361,7 @@ class Frame {
     this.requested = undefined;
     this.hasNavigated = true;
     this.aim(null);
+    this.check();
     return true;
   }
 
@@ -365,23 +373,23 @@ class Frame {
       (remote == null && element.hasAttribute("srcdoc"))
     )
       return;
-    const url = remote ?? frameSource(element);
+    const url = remote ?? element.src;
     const content = url.startsWith("blob:") ? blobMarkup(url) : null;
     if (content != null) this.source = ["srcdoc", content];
   }
 
-  private leave(url: string, sandbox: Sandbox): void {
-    if (isExternalURL(new URL(url))) {
-      if (url.startsWith("file:"))
-        logError(`Not allowed to load local resource: ${url}`);
-      else openOutside(url, sandbox);
+  private leave({ kind, url: { href }, sandbox }: Unshown): void {
+    if (kind === "outside") {
+      openOutside(href, sandbox);
       return;
     }
+    this.refusal = null;
+    this.isUnchecked = false;
     this.sandbox = sandbox;
     this.aim(
-      url === "about:srcdoc" && this.element.hasAttribute("srcdoc")
+      href === "about:srcdoc" && this.element.hasAttribute("srcdoc")
         ? null
-        : url,
+        : href,
     );
     this.sync();
   }
@@ -473,7 +481,7 @@ class Frame {
     const { element, source } = this;
     if (source == null ? element.hasAttribute("srcdoc") : source[0] !== "src")
       return;
-    const url = source?.[1] ?? frameSource(element);
+    const url = source?.[1] ?? element.src;
     if (url.startsWith("blob:"))
       console.warn(
         `'${url}' isn't shown, because a frame sandboxed without 'allow-same-origin' shows only HTML and text from a blob: URL that hasn't been revoked.`,
@@ -488,6 +496,7 @@ class Frame {
     this.closeLocal();
     this.destroy();
     this.requested = undefined;
+    this.refusal = null;
     this.hasNavigated = false;
     this.hasMoved = false;
   }
@@ -497,11 +506,12 @@ class Frame {
     this.local = new FrameContext(
       this.element,
       () => this.liveSandbox,
-      (url, sandbox) => {
-        this.leave(url, sandbox);
+      (verdict) => {
+        this.leave(verdict);
       },
+      () => this.window,
     );
-    this.local.start(this.sandbox);
+    this.local.start(this.sandbox, this.refusal);
   }
 
   private closeLocal(): void {
@@ -522,7 +532,7 @@ class Frame {
   }
 
   get contentDocument(): SNDocument | null {
-    return this.local?.document ?? null;
+    return this.local?.isOpaque === false ? this.local.document : null;
   }
 
   request(): void {
@@ -556,7 +566,11 @@ class Frame {
     const isNavigating = this.begin();
     if (this.isLocal) {
       if (this.local == null) this.openLocal();
-      else this.local.sync(isNavigating, this.sandbox);
+      else
+        this.local.sync(isNavigating, {
+          sandbox: this.sandbox,
+          refusal: this.refusal,
+        });
       return;
     }
     this.closeLocal();
@@ -565,7 +579,7 @@ class Frame {
       return;
     }
     if (this.view == null) {
-      if (this.isLazy() && !this.isNear) {
+      if (this.isWaiting) {
         this.observe();
         return;
       }

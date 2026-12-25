@@ -53,6 +53,11 @@
   kind: environment guard
   reason: Needs the Hermes VM from our Hermes build (pnpm hermes).
   track: hermes
+- file: packages/core/test/stack.test.ts
+  match: names the page whose script navigates from Hermes stacks
+  kind: environment guard
+  reason: Needs the Hermes VM from our Hermes build (pnpm hermes).
+  track: hermes
 
 - file: packages/core/test/wasm-wpt.test.ts
   match: it.skipIf(!hasWpt())

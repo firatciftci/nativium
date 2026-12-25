@@ -2,6 +2,7 @@ import type { AddressInfo } from "node:net";
 import { createServer } from "node:http";
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
+import type { Headless } from "@nativium/core/headless";
 import { launch } from "@nativium/core/headless";
 import Counter from "./fixtures/Counter.ts";
 
@@ -88,6 +89,18 @@ async function open(url: string): Promise<Array<string>> {
   return [...ran];
 }
 
+function isolatedURL(
+  { natives }: Headless,
+  frame: HTMLIFrameElement | null,
+): string {
+  if (frame == null) return "";
+  try {
+    return natives.frame(frame).attributes.get("src") ?? "";
+  } catch {
+    return "";
+  }
+}
+
 const CASES = ["request", "url", "clone", "cache", "made"].flatMap((answer) => [
   ...(answer === "made" ? [] : [`/${answer}`]),
   `/${answer}?to=${encodeURIComponent("/page")}`,
@@ -116,12 +129,11 @@ it(
       for (const path of CASES) {
         const ran = await open(path);
         const frame = document.querySelector("iframe");
-        const shown = frame?.contentDocument;
         const url =
-          frame == null || shown != null
-            ? (shown?.URL ?? "")
-            : (app.natives.frame(frame).attributes.get("src") ?? "");
-        found[path] = [shown?.body.textContent === "" ? "" : url, ran];
+          frame?.contentDocument == null
+            ? isolatedURL(app, frame)
+            : frame.contentDocument.URL;
+        found[path] = [url, ran];
       }
       expect(found).toEqual(expected);
       expect(found["/request?to=%2Fpage"]).toEqual([`${own}/page`, ["/page"]]);

@@ -495,12 +495,21 @@ export function loadPolicy(list: PolicyList, names: Array<string>): string {
   return lines.join("\n");
 }
 
-export function sourceLocation(): Location | null {
+function currentStack(): string {
   const limit: unknown = Reflect.get(Error, "stackTraceLimit");
   Reflect.set(Error, "stackTraceLimit", 200);
-  const stack = new Error("location").stack ?? "";
-  Reflect.set(Error, "stackTraceLimit", limit);
-  for (const line of stack.split("\n").slice(1)) {
+  try {
+    const { stack } = new Error("location") as { stack?: unknown };
+    return typeof stack === "string" ? stack : "";
+  } catch {
+    return "";
+  } finally {
+    Reflect.set(Error, "stackTraceLimit", limit);
+  }
+}
+
+export function sourceLocation(): Location | null {
+  for (const line of currentStack().split("\n").slice(1)) {
     const match = /([^\s(),]+):(\d+):(\d+)\)?$/u.exec(line.trim());
     if (match == null) continue;
     const [, file = "", lineNumber = "0", column = "0"] = match;
@@ -515,7 +524,10 @@ export function sourceLocation(): Location | null {
 }
 
 function strippedURL(url: URL, list: PolicyList, isOriginOnly = false): string {
-  if (!NETWORK.has(url.protocol)) return url.protocol.slice(0, -1);
+  if (!NETWORK.has(url.protocol))
+    return isOriginOnly && url.protocol !== "blob:"
+      ? ""
+      : url.protocol.slice(0, -1);
   const self = parseURL(list.self());
   if (isOriginOnly && self?.origin !== url.origin) return url.origin;
   const copy = new URL(url.href);
@@ -563,7 +575,9 @@ function consoleMessage(
     return `Evaluating a string as JavaScript violates the following Content Security Policy directive because 'unsafe-eval' is not an allowed source of script: "${text}".\n${outcome}`;
   const note = directive == null ? "" : fallbackNote(effective, directive);
   if (kind === "frame")
-    return `Framing '${extra}' violates the following Content Security Policy directive: "${text}". The request has been blocked.${note}\n`;
+    return isReport
+      ? `Framing '${extra}' violates the following report-only Content Security Policy directive: "${text}". The violation has been logged, but no further action has been taken.${note}\n`
+      : `Framing '${extra}' violates the following Content Security Policy directive: "${text}". The request has been blocked.${note}\n`;
   if (kind === "form")
     return `Sending form data to '${extra}' violates the following Content Security Policy directive: "${text}". The request has been blocked.\n`;
   if (kind === "base")
@@ -686,6 +700,8 @@ export type URLCheck = {
   target?: object | null;
   location?: Location | null;
   disposition?: Disposition;
+  isRedirected?: boolean;
+  policies?: Array<Policy>;
 };
 
 const URL_KINDS: Record<string, Kind> = {
@@ -713,7 +729,9 @@ export function isAllowedURL(
   href: string,
   check: URLCheck = {},
 ): boolean {
-  if (list == null || list.policies.length === 0) return true;
+  if (list == null) return true;
+  const policies = check.policies ?? list.policies;
+  if (policies.length === 0) return true;
   const url = parseURL(href);
   if (url == null) return true;
   const self = parseURL(list.self());
@@ -724,7 +742,7 @@ export function isAllowedURL(
   return isEachAllowed(
     {
       ...list,
-      policies: list.policies.filter(
+      policies: policies.filter(
         (policy) =>
           check.disposition == null || policy.disposition === check.disposition,
       ),
@@ -743,7 +761,7 @@ export function isAllowedURL(
         hasKeyword(directive, "'strict-dynamic'")
       )
         return check.isParserInserted !== true;
-      return isURLAllowed(directive, url, self);
+      return isURLAllowed(directive, url, self, check.isRedirected);
     },
     (policy, directive) => {
       const blocked = strippedURL(url, list, kind === "frame");
@@ -757,7 +775,16 @@ export function isAllowedURL(
         target: check.target ?? null,
         location,
       };
-      report(violation, consoleMessage(kind, violation, url.href));
+      const isHidden =
+        kind === "frame" && (blocked === "" || blocked === url.origin);
+      report(
+        violation,
+        consoleMessage(
+          kind,
+          violation,
+          isHidden ? (parseURL(blocked)?.href ?? "") : url.href,
+        ),
+      );
     },
   );
 }

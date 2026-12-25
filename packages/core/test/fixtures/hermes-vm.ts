@@ -21,13 +21,27 @@ const vm = path.join(
 export const hasVM =
   key !== "" && process.platform === "darwin" && existsSync(vm);
 
+export async function runInVM(
+  source: string,
+  flags: Array<string>,
+  bytecode: Array<string> | null = null,
+): Promise<string> {
+  const dir = mkdtempSync(path.join(tmpdir(), "nativium-vm-"));
+  const file = path.join(dir, "probe.js");
+  writeFileSync(file, source);
+  const compiled = path.join(dir, "probe.hbc");
+  if (bytecode != null)
+    await run(`${vm}c`, [...bytecode, `-out=${compiled}`, file]);
+  const { stdout } = await run(vm, [
+    ...flags,
+    bytecode == null ? file : compiled,
+  ]);
+  return stdout.trim();
+}
+
 export async function printInVM(
   expression: string,
   flags: Array<string>,
 ): Promise<string> {
-  const dir = mkdtempSync(path.join(tmpdir(), "nativium-vm-"));
-  const file = path.join(dir, "probe.js");
-  writeFileSync(file, `Promise.resolve(${expression}).then(print);\n`);
-  const { stdout } = await run(vm, [...flags, file]);
-  return stdout.trim();
+  return runInVM(`Promise.resolve(${expression}).then(print);\n`, flags);
 }

@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import { createServer } from "node:http";
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it, vi } from "vitest";
+import type { Headless } from "@nativium/core/headless";
 import { launch } from "@nativium/core/headless";
 import Counter from "./fixtures/Counter.ts";
 
@@ -240,6 +241,16 @@ async function isWindowClosed(path: string): Promise<boolean> {
   return isClosed;
 }
 
+function isolatedURL(
+  { natives }: Headless,
+  frame: HTMLIFrameElement | null,
+): string | undefined {
+  if (frame == null) return;
+  try {
+    return natives.frame(frame).attributes.get("src");
+  } catch {}
+}
+
 function silenced(): () => void {
   const errors = vi.spyOn(console, "error").mockReturnValue();
   const warnings = vi.spyOn(console, "warn").mockReturnValue();
@@ -284,9 +295,9 @@ it.each(WAYS)(
         const seen = await open([path, sandbox]);
         const frame = document.querySelector("iframe");
         const url =
-          frame == null || frame.contentDocument != null
-            ? frame?.contentDocument?.URL
-            : app.natives.frame(frame).attributes.get("src");
+          frame?.contentDocument == null
+            ? isolatedURL(app, frame)
+            : frame.contentDocument.URL;
         found[JSON.stringify(headers)] = [
           url?.startsWith(origin) === true,
           ...seen,

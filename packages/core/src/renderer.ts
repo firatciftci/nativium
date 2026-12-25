@@ -18,7 +18,6 @@ import type { Validity } from "./validity.ts";
 import type { EventInit } from "./web/events.ts";
 import type { FieldBox } from "./web/forms.native.ts";
 import type { DOMRectList } from "./web/geometry.ts";
-import type { Page } from "./web/page.ts";
 import type { ResourceRecord } from "./web/performance.ts";
 import { connection, nativeHost } from "./connection.ts";
 import { hostDateLocale } from "./date-locale.ts";
@@ -189,7 +188,7 @@ import Forms from "./web/forms.native.ts";
 import { DOMRect, rectList } from "./web/geometry.ts";
 import MenuView from "./web/menu.native.ts";
 import { logError } from "./web/messaging.ts";
-import { loadPage } from "./web/page.ts";
+import { isLocalURL, loadPage } from "./web/page.ts";
 import { finishImage, startImage } from "./web/performance.ts";
 import { imageLoaded, userScrolled } from "./web/rendering.ts";
 import Storage from "./web/storage.native.ts";
@@ -486,7 +485,9 @@ export type LinkNavigation = {
   formData: FormData | null;
   isUser: boolean;
   downloadRequest: string | null;
-  instead: ((leave: (href: string) => void) => InPlaceLoad | null) | null;
+  instead:
+    | ((leave: (href: string, body?: BodyInit) => void) => InPlaceLoad | null)
+    | null;
 };
 
 export const navigationHooks: {
@@ -5474,10 +5475,6 @@ export function hitElements(x: number, y: number): Array<SNElement> {
   return found;
 }
 
-export function isLocalURL(url: string): boolean {
-  return /^about:(?:blank|srcdoc)(?:[?#]|$)/.test(url);
-}
-
 function baseURL(): string {
   return nativeHost()?.url ?? nativeHost()?.baseURL ?? "about:blank";
 }
@@ -8845,7 +8842,9 @@ function formSubmitted(form: SNElement, submitter: SNElement | null): void {
       body,
     });
     if (handled != null) return handled;
-    void postForm(form, new URL(action), body, leave);
+    if (ownerOf(form) === document)
+      void postForm(form, new URL(action), body, leave);
+    else leave(action, body);
     return null;
   });
 }
@@ -8857,17 +8856,16 @@ async function postForm(
   leave: (href: string) => void,
 ): Promise<void> {
   const { origin } = new URL(document.URL);
-  const isFramed = ownerOf(form) !== document;
-  const page: Page =
-    isFramed && action.origin !== origin
-      ? { kind: "departure", url: action, isBodyLost: true }
-      : await loadPage(action, body);
-  if (page.kind === "page" || page.url.origin === origin) leave(page.url.href);
+  const page = await loadPage(action, body, (next) =>
+    next.origin === action.origin ? null : next,
+  );
+  if (page.kind === "page") leave(page.url.href);
+  else if (page.at.origin === origin) leave(page.at.href);
   else if (page.isBodyLost)
     console.warn(
-      `A form wasn't sent to '${page.url.href}', because its data can't be carried to a page outside the app.`,
+      `A form wasn't sent to '${page.at.href}', because its data can't be carried to a page outside the app.`,
     );
-  else navigationHooks.leave?.(page.url.href, form);
+  else navigationHooks.leave?.(page.at.href, form);
 }
 
 function submitNavigation(

@@ -1,5 +1,10 @@
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
+import {
+  callersInDevelopment,
+  callersInRelease,
+  UNSURE,
+} from "./fixtures/callers-hermes.ts";
 import { hasVM, printInVM } from "./fixtures/hermes-vm.ts";
 
 const PROBE = String.raw`(() => {
@@ -163,5 +168,28 @@ it.skipIf(!hasVM)(
       expect(
         await printInVM(METHOD_PROBE, [...flags, "-Xmicrotask-queue"]),
       ).toBe(expected);
+  },
+);
+
+it.skipIf(!hasVM)(
+  "names the page whose script navigates from Hermes stacks, whatever the page does to them, and isn't sure when an unknown script is on the stack or in a release build",
+  async () => {
+    expect(await callersInDevelopment(true)).toEqual({
+      ...UNSURE,
+      app: "app",
+      frame: "frame",
+      "app function": "app",
+      "function name": "frame",
+      "own Error": "frame",
+      stackTraceLimit: "frame",
+      prepareStackTrace: "frame",
+      "prepareStackTrace getter": "frame",
+      "job go": "frame",
+    });
+    expect(await callersInDevelopment(false)).toEqual({
+      ...UNSURE,
+      "job go": "frame",
+    });
+    expect(await callersInRelease()).toEqual(UNSURE);
   },
 );

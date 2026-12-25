@@ -2,6 +2,7 @@ import type { Host } from "#host";
 import type { LinkNavigation, SNDocument, SNElement } from "#renderer";
 import type { DOMStringList } from "#web/dom-string-list";
 import type { FormData } from "#web/form-data";
+import type { Source } from "#web/load";
 import { afterEntry } from "#dev/state";
 import {
   autofocusDelegate,
@@ -46,18 +47,20 @@ import {
 } from "#web/events";
 import { idl, slotted } from "#web/idl";
 import { fromCodeUnits } from "#web/keys";
+import { placeOf } from "#web/load";
 import { navigationTiming } from "#web/performance";
 import { beforeActivation, isPrerendering } from "#web/prerender";
 import { urlChanged } from "#web/rendering";
 import Storage from "#web/storage.native";
 import type { SavedFormState } from "./form-state.ts";
-import { policiesOf } from "./csp.ts";
+import { callingDocuments } from "./callers.ts";
+import { policiesOf, sourceOf } from "./csp.ts";
 import { wasDiscarded } from "./discarded.ts";
 import { setDocumentURL } from "./documents.ts";
 import { restoreFormState, saveFormState } from "./form-state.ts";
 import { unheldFrame } from "./frame-hold.ts";
 import { incumbentGlobal } from "./realms.ts";
-import { canNavigateTop, sandboxOf } from "./sandbox.ts";
+import { canNavigateTop, sandboxOf, sandboxWithin } from "./sandbox.ts";
 import {
   carryTransition,
   holdIncoming,
@@ -86,8 +89,12 @@ type Entry = {
   formState?: SavedFormState | undefined;
   source?: string | undefined;
   referrer?: string | undefined;
+  initiator?: Source | undefined;
 };
-type SavedEntry = Omit<Entry, "url" | "navigationState" | "key" | "id"> & {
+type SavedEntry = Omit<
+  Entry,
+  "url" | "navigationState" | "key" | "id" | "initiator"
+> & {
   url: string;
   navigationState?: Uint8Array | null;
   key?: string;
@@ -108,11 +115,12 @@ export type NavigableHost = {
   fire: (event: Event) => void;
   leave: (
     url: URL,
+    initiator: Source | null,
     commit: (url: URL) => void,
     unload: "fired" | "now" | "later",
     source: string | null,
+    body: BodyInit | null,
   ) => void;
-  open: (url: URL) => void;
   isOpenedBy: (source: SNDocument) => boolean;
   isInitial: () => boolean;
   isLoaded: () => boolean;
@@ -169,12 +177,6 @@ function initialURL(): URL {
 
 function withoutHash(url: URL): string {
   return url.href.split("#", 1)[0] ?? url.href;
-}
-
-export function referrerOf(owner: SNDocument | null): string {
-  if (owner == null) return "";
-  const address = owner.URL.startsWith("about:") ? owner.baseURI : owner.URL;
-  return address.split("#", 1)[0] ?? "";
 }
 
 function incumbentDocument(): SNDocument | null {
@@ -240,7 +242,7 @@ function scrollOf(owner: SessionHistory): [number, number] {
   return root == null ? [0, 0] : [root.scrollLeft, root.scrollTop];
 }
 
-function savedEntry(entry: Entry): SavedEntry {
+function savedEntry({ initiator: _, ...entry }: Entry): SavedEntry {
   return { ...entry, url: entry.url.href };
 }
 
@@ -339,7 +341,10 @@ class SessionHistory {
   get current(): Entry {
     let entry = this.entries[this.index];
     if (entry != null) return entry;
-    if (!this.isTop) return this.fresh(new URL(this.host.document().URL));
+    if (!this.isTop) {
+      const owner = this.host.document();
+      return { ...this.fresh(new URL(owner.URL)), initiator: sourceOf(owner) };
+    }
     entry = this.fresh(initialURL());
     this.entries[this.index] = entry;
     if (joint.steps.length === 0)
@@ -1383,8 +1388,9 @@ export type FrameNavigable = {
     history: History;
     location: Location;
   };
-  navigate: (url: URL, referrer: string) => void;
-  srcdoc: (source: string, referrer: string) => void;
+  navigate: (url: URL, initiator: Source) => void;
+  srcdoc: (source: string, initiator: Source) => void;
+  assign: (href: string, handling: HistoryHandling) => void;
   referrer: () => string;
   adopt: (owner: SNDocument) => void;
   close: () => void;
@@ -1401,15 +1407,18 @@ export function frameNavigable(host: NavigableHost): FrameNavigable {
     close: () => {
       openFrames.delete(owner);
     },
-    navigate: (url, referrer) => {
-      navigateTo(owner, url, { handling: "auto", referrer });
+    navigate: (url, initiator) => {
+      navigateTo(owner, url, { handling: "auto", initiator });
     },
-    srcdoc: (source, referrer) => {
+    srcdoc: (source, initiator) => {
       navigateTo(owner, new URL("about:srcdoc"), {
         handling: "auto",
         source,
-        referrer,
+        initiator,
       });
+    },
+    assign: (href, handling) => {
+      assign(owner.view, href, handling, "set the 'href' property");
     },
     referrer: () => owner.current.referrer ?? "",
   };
@@ -1642,7 +1651,7 @@ function navigateFrom(
   navigateTo(view.owner, next, {
     handling,
     tracker,
-    referrer: referrerOf(view.owner.host.document()),
+    initiator: sourceOf(view.owner.host.document()),
   });
   return resultOf(tracker);
 }
@@ -1796,6 +1805,7 @@ function commitUpdate(
     navigationState,
     scrollRestoration: previous.scrollRestoration,
     source: previous.source,
+    initiator: previous.initiator,
   };
   const disposed = owner.put(entry, type === "replace");
   updateEntries(view, type, from, disposed);
@@ -1906,19 +1916,23 @@ function leave(
   url: URL,
   type: NavigationType,
   commit: (url: URL) => void,
+  initiator: Source | null,
   isUnloadFired = false,
   source: string | null = null,
+  body: BodyInit | null = null,
 ): void {
   if (!owner.isTop) {
     const from = owner.entries.length === 0 ? null : owner.current;
     owner.host.leave(
       url,
+      initiator,
       (arrived) => {
         commit(arrived);
         startDocument(owner, type, from);
       },
       isUnloadFired ? "fired" : type === "traverse" ? "later" : "now",
       source,
+      body,
     );
     return;
   }
@@ -1958,8 +1972,9 @@ function leaveTo(
   owner: SessionHistory,
   url: URL,
   type: "push" | "replace",
+  initiator: Source | null,
   source: string | null = null,
-  referrer = "",
+  body: BodyInit | null = null,
 ): void {
   leave(
     owner,
@@ -1976,13 +1991,16 @@ function leaveTo(
           ),
           document: 0,
           source: source ?? undefined,
-          referrer,
+          referrer: initiator?.referrer ?? "",
+          initiator: owner.isTop ? undefined : (initiator ?? undefined),
         },
         type === "replace",
       );
     },
+    initiator,
     false,
     source,
+    body,
   );
 }
 
@@ -2019,8 +2037,9 @@ function reloadNavigation(
         "reload",
         (arrived) => {
           owner.current.url = arrived;
-          owner.current.referrer = referrerOf(owner.host.document());
+          owner.current.referrer = sourceOf(owner.host.document()).referrer;
         },
+        owner.current.initiator ?? null,
         false,
         owner.current.source ?? null,
       );
@@ -2033,7 +2052,7 @@ type NavigateOptions = {
   tracker?: Tracker | null;
   link?: LinkNavigation | undefined;
   source?: string;
-  referrer?: string;
+  initiator: Source | null;
 };
 
 function navigateTo(
@@ -2062,11 +2081,8 @@ function navigateTo(
     !owner.host.isInitial() &&
     withoutHash(url) === withoutHash(current) &&
     url.href.includes("#");
-  const isSameOrigin =
-    url.protocol === "about:" ||
-    url.origin ===
-      (current.protocol === "about:" ? topSession().current.url : current)
-        .origin;
+  const isLeavingApp =
+    owner.isTop && url.protocol !== "about:" && url.origin !== current.origin;
   const destination: Destination = {
     owner,
     url,
@@ -2098,13 +2114,14 @@ function navigateTo(
       ? null
       : instead != null
         ? () => {
-            const loading = instead((href) => {
+            const loading = instead((href, body) => {
               leaveTo(
                 owner,
                 new URL(href, current),
                 type,
+                options.initiator,
                 null,
-                options.referrer,
+                body,
               );
             });
             if (loading == null) return;
@@ -2114,20 +2131,23 @@ function navigateTo(
             };
             react(NativePromise.resolve(loading.done), done, done);
           }
-        : isSameOrigin
+        : !isLeavingApp
           ? () => {
               leaveTo(
                 owner,
                 url,
                 type,
+                options.initiator,
                 options.source ?? null,
-                options.referrer,
               );
             }
           : () => {
-              owner.host.open(url);
+              leaveTopPage(url);
             },
-    isStaying: instead != null || !isSameOrigin,
+    isStaying:
+      instead != null ||
+      isLeavingApp ||
+      (!owner.isTop && placeOf(url, null) === "outside"),
   });
 }
 
@@ -2212,6 +2232,7 @@ function traverse(
             target.url = arrived;
             owner.go(target, step);
           },
+          target.initiator ?? null,
           owner.isTop,
           target.source ?? null,
         );
@@ -2423,10 +2444,33 @@ function assign(
   const { owner } = view;
   const url = new URL(href, owner.host.document().baseURI);
   checkNavigation(owner, url, action);
-  navigateTo(owner, url, {
-    handling,
-    referrer: referrerOf(incumbentDocument()),
-  });
+  navigateTo(owner, url, { handling, initiator: callingSource() });
+}
+
+function callingSource(): Source | null {
+  const source = incumbentDocument();
+  if (source == null) return null;
+  const framed = Array.from(openFrames, ({ host }) => host.document());
+  const callers = framed.length === 0 ? [source] : callingDocuments(framed);
+  const owners = new Set(callers ?? [source, document, ...framed]);
+  const sources = Array.from(owners, (owner) => sourceOf(owner));
+  const [first, ...others] = sources;
+  if (first == null) return null;
+  if (sources.some(({ policies }) => policies == null))
+    return { ...first, policies: null };
+  const policies = [...(first.policies ?? [])];
+  let { sandbox } = first;
+  for (const { sandbox: flags } of others)
+    if (flags != null) sandbox = sandboxWithin(sandbox, [...flags].join(" "));
+  const added = others.flatMap((other) => other.policies ?? []);
+  for (const policy of added) {
+    const isKnown = policies.some(
+      ({ text, disposition }) =>
+        text === policy.text && disposition === policy.disposition,
+    );
+    if (!isKnown) policies.push(policy);
+  }
+  return { ...first, policies, sandbox };
 }
 
 function editURL(view: View, property: string, edit: (url: URL) => void): void {
@@ -2585,11 +2629,6 @@ const session = new SessionHistory(
       fireOnWindow(event);
     },
     leave: () => {},
-    open: (url) => {
-      leaveApp(url, (arrival) => {
-        navigateTo(session, arrival, { handling: "auto" });
-      });
-    },
     isOpenedBy: () => false,
     isInitial: () => false,
     isLoaded: () => true,
@@ -2599,6 +2638,15 @@ const session = new SessionHistory(
 
 function topSession(): SessionHistory {
   return session;
+}
+
+function leaveTopPage(url: URL): void {
+  leaveApp(url, (arrival) => {
+    navigateTo(session, arrival, {
+      handling: "auto",
+      initiator: sourceOf(document),
+    });
+  });
 }
 
 export const navigation = session.view.navigation;
@@ -2671,11 +2719,14 @@ export function installNavigation(): void {
       navigateTo(owner, url, {
         handling: "auto",
         link,
-        referrer: referrerOf(ownerOf(link.source)),
+        initiator: sourceOf(ownerOf(link.source)),
       });
   };
   navigationHooks.leave = (href, source) => {
-    navigableOf(source).host.open(new URL(href));
+    const owner = navigableOf(source);
+    const url = new URL(href);
+    if (owner.isTop) leaveTopPage(url);
+    else leaveTo(owner, url, "push", sourceOf(ownerOf(source)));
   };
   navigationHooks.focusChanged = () => {
     for (const owner of [session, ...openFrames])

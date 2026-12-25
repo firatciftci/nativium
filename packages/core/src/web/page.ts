@@ -2,16 +2,18 @@ import type { Disposition, Policy } from "./csp.ts";
 import { internalFetch, parsePolicies } from "./csp.ts";
 import { receivedHeaders, redirectTargetOf } from "./fetch.ts";
 
-export type Page =
-  | {
-      kind: "page";
-      url: URL;
-      isRedirected: boolean;
-      markup: string;
-      policies: Array<Policy>;
-      frameOptions: string | null;
-    }
-  | { kind: "departure"; url: URL; isBodyLost: boolean };
+export function isLocalURL(url: string): boolean {
+  return /^about:(?:blank|srcdoc)(?:[?#]|$)/.test(url);
+}
+
+export type ServedPage = {
+  kind: "page";
+  url: URL;
+  isRedirected: boolean;
+  markup: string;
+  policies: Array<Policy>;
+  frameOptions: string | null;
+};
 
 const MAX_REDIRECTS = 20;
 const UNSAFE_PROTOCOLS = new Set([
@@ -102,10 +104,11 @@ async function shownMarkup(url: URL, response: Response): Promise<string> {
   return markup ?? "";
 }
 
-export async function loadPage(
+export async function loadPage<Stop>(
   start: URL,
-  form: BodyInit | null = null,
-): Promise<Page> {
+  form: BodyInit | null,
+  stopAt: (next: URL, body: BodyInit | null) => Stop | null,
+): Promise<ServedPage | { kind: "stopped"; at: Stop; isBodyLost: boolean }> {
   let url = start;
   let body = form;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
@@ -131,10 +134,12 @@ export async function loadPage(
     const next = new URL(target.location, url);
     if (next.hash === "") next.hash = url.hash;
     if (UNSAFE_PROTOCOLS.has(next.protocol))
-      throw new TypeError(`'${url.href}' redirects to an unsafe URL.`);
+      throw new TypeError(`'${url.href}' redirects to an unsafe URL.`, {
+        cause: next.protocol,
+      });
     if (target.status !== 307 && target.status !== 308) body = null;
-    if (next.origin !== start.origin)
-      return { kind: "departure", url: next, isBodyLost: body != null };
+    const at = stopAt(next, body);
+    if (at != null) return { kind: "stopped", at, isBodyLost: body != null };
     url = next;
   }
   throw new TypeError(`'${start.href}' redirects too many times.`);

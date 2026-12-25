@@ -1,11 +1,10 @@
 import type { SNDocument } from "#renderer";
-import type { DeclaredPolicy, PolicyList } from "#web/csp";
+import type { DeclaredPolicy, Policy, PolicyList } from "#web/csp";
+import type { Parent, Source } from "#web/load";
 import { nativeHost } from "#connection";
 import {
   document,
-  frameHostOf,
   isConnectedAnywhere,
-  isLocalURL,
   ownerOf,
   policyHooks,
   readAttribute,
@@ -13,6 +12,7 @@ import {
   SNElement,
   watchElements,
 } from "#renderer";
+import { rememberClaims } from "#web/classic-script";
 import {
   declaredPolicies,
   evalRefusal,
@@ -24,9 +24,11 @@ import {
   policyState,
 } from "#web/csp";
 import { dispatch } from "#web/events";
+import { appOrigin, engine } from "#web/load";
 import { trustedString, trustedValueOf } from "#web/trusted-types";
 import { treeHooks } from "./lists.ts";
 import { incumbentGlobal } from "./realms.ts";
+import { isOpaque, sandboxOf } from "./sandbox.ts";
 import { nonceOf, setNonce } from "./svg-dom.ts";
 
 const DECLARED_POLICIES = [] as Array<DeclaredPolicy>;
@@ -37,31 +39,15 @@ const applied = new WeakSet<SNElement>();
 const inserted = { metas: new Set<SNElement>(), isRescan: true };
 const state = { declared: DECLARED_POLICIES };
 
-function parentDocument(owner: SNDocument): SNDocument | null {
-  const host = frameHostOf(owner);
-  return host == null ? null : ownerOf(host);
-}
-
-function policySource(owner: SNDocument): SNDocument | null {
-  return isLocalURL(owner.URL) || owner.URL.startsWith("blob:")
-    ? parentDocument(owner)
-    : null;
-}
-
-function selfURL(owner: SNDocument): string {
-  const source = policySource(owner);
-  return source == null ? owner.URL : selfURL(source);
-}
-
-function create(owner: SNDocument): PolicyList {
-  const source = policySource(owner);
+function create(
+  owner: SNDocument,
+  policies: Array<Policy>,
+  self: string | null,
+): PolicyList {
   return {
-    policies:
-      owner === document
-        ? declaredPolicies(state.declared)
-        : [...(source == null ? [] : policiesOf(source).policies)],
+    policies,
     url: () => owner.URL,
-    self: () => selfURL(owner),
+    self: () => self ?? owner.URL,
     referrer: () => owner.referrer,
     deliver: (event, target) => {
       const isElementTarget =
@@ -76,9 +62,40 @@ function create(owner: SNDocument): PolicyList {
 export function policiesOf(owner: SNDocument): PolicyList {
   const found = lists.get(owner);
   if (found != null) return found;
-  const list = create(owner);
+  const list = create(
+    owner,
+    owner === document ? declaredPolicies(state.declared) : [],
+    null,
+  );
   lists.set(owner, list);
   return list;
+}
+
+export function setPolicies(
+  owner: SNDocument,
+  policies: Array<Policy>,
+  self: string,
+): void {
+  lists.set(owner, create(owner, [...policies], self));
+}
+
+export function sourceOf(owner: SNDocument): Source {
+  const { policies, self } = policiesOf(owner);
+  const sandbox = sandboxOf(owner);
+  const address = owner.URL.startsWith("about:") ? owner.baseURI : owner.URL;
+  return {
+    url: owner.URL,
+    origin: isOpaque(sandbox) ? "null" : appOrigin(),
+    referrer: address.split("#", 1)[0] ?? "",
+    policies: [...policies],
+    self: self(),
+    sandbox,
+  };
+}
+
+export function parentOf(owner: SNDocument): Parent {
+  const list = policiesOf(owner);
+  return { list, policies: [...list.policies] };
 }
 
 export function currentPolicies(): PolicyList {
@@ -187,6 +204,7 @@ function generatedCode(
   const compiled = isFunction ? functionSource(values) : source;
   const text = isTrusted ? compiled : trustedSource(compiled, isFunction);
   if (typeof text !== "string") return text;
+  rememberClaims(text);
   const refusal =
     isTrusted && hasTrustedTypesEval(list) ? null : evalRefusal(list, text);
   if (refusal != null) return { error: refusal };
@@ -194,6 +212,7 @@ function generatedCode(
 }
 
 export function installPolicies(): void {
+  engine.address = () => document.URL;
   nativeHost()?.setCodeGenerationCallback?.(generatedCode);
   publishLoadPolicy();
   policyState.current = currentPolicies;

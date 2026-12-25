@@ -7,12 +7,13 @@ import {
   cancelAuthentication,
   redirectOf,
 } from "#web/auth";
-import { realmHost } from "#web/classic-script";
 import { userActivation } from "#web/events";
+import { appOrigin } from "#web/load";
 import { logError } from "#web/messaging";
 import type { Sandbox } from "./sandbox.ts";
+import { sourceOf } from "./csp.ts";
 import { FrameContext, windowOf } from "./frame-context.ts";
-import { location, referrerOf } from "./navigation.ts";
+import { location } from "./navigation.ts";
 import {
   canLeaveApp,
   canNavigateTop,
@@ -21,14 +22,6 @@ import {
 } from "./sandbox.ts";
 
 const named = new Map<string, Popup>();
-
-function appOrigin(): string {
-  try {
-    return new URL(document.URL).origin;
-  } catch {
-    return "null";
-  }
-}
 
 function securityError(
   action: string,
@@ -90,10 +83,12 @@ class Popup {
     this.context = new FrameContext(
       element,
       () => this.sandbox,
-      (url) => {
-        this.leave(new URL(url));
+      ({ url }) => {
+        this.leave(url);
       },
+      () => this.facade(),
       {
+        creator: sourceOf(document),
         opener: hasOpener ? (windowOf(opener) as object) : null,
         isClosed: () => this.isClosing,
         close: () => {
@@ -171,16 +166,6 @@ class Popup {
     return proxy;
   }
 
-  private standIn(): object {
-    const facade = this.facade();
-    const global = realmHost()?.create();
-    if (global == null) return facade;
-    for (const key of Reflect.ownKeys(global))
-      Reflect.deleteProperty(global, key);
-    Object.setPrototypeOf(global, facade);
-    return global;
-  }
-
   private leave(url: URL): void {
     const redirect = redirectOf(url);
     if (redirect == null || !canAuthenticate()) {
@@ -193,7 +178,7 @@ class Popup {
       return;
     }
     this.isSigningIn = true;
-    this.context.cover(this.standIn());
+    this.context.coverWith(this.facade());
     void authenticate(url, redirect).then((result) => {
       this.isSigningIn = false;
       if (this.isClosing) return;
@@ -201,7 +186,7 @@ class Popup {
         this.close();
         return;
       }
-      this.context.cover(null);
+      this.context.coverWith(null);
       this.navigate(result.href);
     });
   }
@@ -217,7 +202,7 @@ class Popup {
       this.leave(url);
       return;
     }
-    this.context.frame.navigate(url, referrerOf(document));
+    this.context.frame.navigate(url, sourceOf(document));
   }
 
   close(): void {

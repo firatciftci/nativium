@@ -39,6 +39,7 @@ export const scriptHost: {
 } = { evaluate: null, tools: null, realms: null };
 
 const DYNAMIC_IMPORT = /\bimport\s*\(/;
+const SOURCE_NAME = /[#@]\s*sourceURL=\s*(\S+)/gu;
 const REDECLARED = /^Identifier '(.+)' has already been declared$/;
 const state: { parser: string | null; isWarned: boolean } = {
   parser: null,
@@ -76,15 +77,37 @@ function evaluateIndirectly(source: string, url: string): unknown {
   return run(`${source}\n//# sourceURL=${url}`);
 }
 
+const scripts = new WeakMap<object, Set<string>>();
+const claimedNames = new Set<string>();
+
+export function hasRunIn(global: object, url: string): boolean {
+  return scripts.get(global)?.has(url) === true;
+}
+
+export function isClaimed(url: string): boolean {
+  return claimedNames.has(url);
+}
+
+export function rememberClaims(source: string): void {
+  if (!source.includes("sourceURL=")) return;
+  for (const [, name = ""] of source.matchAll(SOURCE_NAME))
+    claimedNames.add(name);
+}
+
 export function evaluator(
   global: object | null = null,
 ): (source: string, url: string, map?: string) => unknown {
-  if (global != null) {
-    const realms = realmHost();
-    if (realms != null)
-      return (source, url, map) => realms.evaluate(global, source, url, map);
-  }
-  return nativeHost()?.evaluate ?? scriptHost.evaluate ?? evaluateIndirectly;
+  const realms = global == null ? null : realmHost();
+  const run =
+    global != null && realms != null
+      ? realms.evaluate.bind(realms, global)
+      : (nativeHost()?.evaluate ?? scriptHost.evaluate ?? evaluateIndirectly);
+  return (source, url, map) => {
+    const known = scripts.get(global ?? globalThis) ?? new Set();
+    scripts.set(global ?? globalThis, known.add(url));
+    rememberClaims(source);
+    return run(source, url, map);
+  };
 }
 
 export function realmHost(): Realms | null {
