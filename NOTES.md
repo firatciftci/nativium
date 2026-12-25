@@ -4,6 +4,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-25: On Linux, the scheduler's test clusters keep their files in memory
+
+- The scheduler's ledger is a SQLite file that syncs on every commit, and a test runs a real one. On muktedir, whose one disk also takes every other job's writes, a single commit took up to 5.4 s, and coordinators in separate processes stopped at the same moment. With the tests' waits cut to a twentieth, that is almost two minutes.
+- The three canary test files ran under `/var/tmp` and `/tmp` in turn, with a probe in every coordinator and worker. In five rounds on the disk, 68 stalls passed 300 ms, and one test failed. A ledger write took most of the time in 43 of them, a small file call in 25, and waiting for a CPU in none. In four full rounds in `/tmp`, which is a tmpfs there, nothing stalled or failed, though the disk was as busy in one of them.
+- `scripts/scheduler-fixture.ts` therefore puts each cluster's whole folder in `/tmp` on Linux. The real ledger and the temp folders of real jobs stay on disk. In a run of every scheduler test, 6 files at a time, that added at most 140 MB to the job's memory. A test job that writes a lot still writes to its own `TMPDIR`, which is on disk.
+- A killed run can't remove its folder, which would hold memory until a restart. The folder's name holds the process that made it, and each new cluster first removes the folders whose process no longer exists. A reused process number leaves a folder behind and never removes a living run's.
+
 ### 2026-12-25: One command checks our dependencies for published advisories
 
 - `pnpm run advisories` runs OSV-Scanner over the Rust, npm, Swift, and Gradle dependencies, and fails on every advisory that `tools/advisories.toml` doesn't list. The daily check and each release run it. An entry there says why the advisory can't reach us, and it expires, so somebody looks again.

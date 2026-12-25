@@ -24,6 +24,7 @@
     "scheduler-estimates.test.ts\tthe scheduler > offers a host's memory less its measured baseline and a 2048 MB margin, takes its slots from its gate parts plus one agent slot per 6 cores and never fewer than 3, and still refuses at submit a job larger than that offer, while the control that ignores the baseline admits the job and the control that keeps 3 slots keeps 3\tcluster 3": "its job is refused for its memory as in the first arm, and the test reads the host's slots from the worker's log",
     "scheduler-estimates.test.ts\tthe scheduler > queues a job larger than the room outside the gate's reservation, noting it runs while the reservation is lent, and refuses at submit, with exit 75 naming the request, the host, and its capacity, only a job no host can ever hold, while the control that refuses past the reservation refuses the first and the control that queues everything holds the second until its wait runs out\tcluster 2": "the submission is refused for its memory, and the test needs that refusal's text",
     "scheduler-estimates.test.ts\tthe scheduler > queues a job larger than the room outside the gate's reservation, noting it runs while the reservation is lent, and refuses at submit, with exit 75 naming the request, the host, and its capacity, only a job no host can ever hold, while the control that refuses past the reservation refuses the first and the control that queues everything holds the second until its wait runs out\tcluster 4": "the control queues a job that can never fit, and the test needs it to end at its wait without starting",
+    "scheduler-fixture-promises.test.ts\tthe scheduler fixture > keeps a cluster's files off the disk on Linux, and removes the roots that ended runs left there, but not a living run's or a folder without its owner's process in the name": "reads where the cluster keeps its files and which roots it removed, and submits no job",
     "scheduler-jobs.test.ts\tthe scheduler > holds a job submitted right after the coordinator restarted, before any worker registered, until a worker registers, and the control without the wait fails it at once as infrastructure\tcluster 2": "the control refuses the job before a worker registers, and the test needs that refusal's text",
     "scheduler-jobs.test.ts\tthe scheduler > keeps a restarted worker's probed toolchain while its startup probes run, so a job submitted then waits for it and runs, and the control that registers the unprobed empty toolchain refuses the job as needing a toolchain the host lacks\tcluster 2": "the control refuses the job, and the test needs the client to name the missing toolchain",
     "scheduler-jobs.test.ts\tthe scheduler > refuses a job on a worker whose Xcode or Rust isn't the one the job's checkout pins, naming both, runs it on a worker that has the pins, and the control that ignores pins runs it anyway\tcluster 1": "no worker has the checkout's pins, and the test needs the client to name both",
@@ -228,8 +229,8 @@
         "fixture": "196ed2259ad79c3e"
       },
       "scheduler-fixture-promises.test.ts": {
-        "test": "095948131615cb7c",
-        "fixture": "196ed2259ad79c3e"
+        "test": "87a9e41e12dfd93c",
+        "fixture": "62dd8c079fdab5cf"
       },
       "scheduler-gate-parts.test.ts": {
         "test": "1ddc6317047ac81c",
@@ -396,8 +397,8 @@
         "fixture": "196ed2259ad79c3e"
       },
       "scheduler-systemd.test.ts": {
-        "test": "e84c67141978c369",
-        "fixture": "196ed2259ad79c3e"
+        "test": "3ce9d5c65b451fcc",
+        "fixture": "62dd8c079fdab5cf"
       }
     },
     "mac": {

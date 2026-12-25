@@ -17,7 +17,7 @@ import { cluster } from "./scheduler-fixture.ts";
 async function cachedPeak(plant: string): Promise<number> {
   const scheduler = await cluster(plant);
   await scheduler.worker("w1", { supervisor: "systemd" });
-  const file = path.join(scheduler.root, "cached");
+  const file = '"$TMPDIR/cached"';
   const run = scheduler.run([
     "--",
     "sh",

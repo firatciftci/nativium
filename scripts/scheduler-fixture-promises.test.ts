@@ -1,12 +1,21 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import process from "node:process";
 import { describe, it, onTestFinished } from "vitest";
 import {
   cluster,
   didHappen,
   mayRunOut,
   reached,
+  ROOTS,
   within,
 } from "./scheduler-fixture.ts";
 
@@ -106,4 +115,29 @@ describe("the scheduler fixture", () => {
     ).rejects.toThrow("another fault");
     expect(await within(Promise.resolve(0), 10_000)).toBe(0);
   });
+
+  it("keeps a cluster's files off the disk on Linux, and removes the roots that ended runs left there, but not a living run's or a folder without its owner's process in the name", async ({
+    expect,
+  }) => {
+    const leave = (name: string): string => {
+      const root = path.join(ROOTS, name);
+      mkdirSync(path.join(root, "w1"), { recursive: true });
+      onTestFinished(() => {
+        rmSync(root, { recursive: true, force: true });
+      });
+      return root;
+    };
+    const ended = leave(`nativium-scheduler-${spawnSync("true").pid}-ended1`);
+    const kept = [
+      leave(`nativium-scheduler-${process.pid}-living`),
+      leave(`nativium-scheduler-other-${process.pid}`),
+    ];
+    const scheduler = await cluster("");
+    scheduler.stop();
+    expect(path.dirname(scheduler.root)).toBe(
+      process.platform === "linux" ? "/tmp" : os.tmpdir(),
+    );
+    expect(existsSync(ended)).toBe(false);
+    expect(kept.map((root) => existsSync(root))).toEqual([true, true]);
+  }, 60_000);
 });

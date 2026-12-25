@@ -37,6 +37,7 @@ export const hasJobKey = process.platform === "darwin" && existsSync(JOB_KEY);
 export const here = path.join(import.meta.dirname, "scheduler");
 export const made: Array<string> = [];
 export const children: Array<ChildProcess> = [];
+export const ROOTS = process.platform === "linux" ? "/tmp" : os.tmpdir();
 const live = new Set<string>();
 
 afterAll(() => {
@@ -49,6 +50,23 @@ afterAll(() => {
 process.on("exit", () => {
   for (const folder of live) rmSync(folder, { recursive: true, force: true });
 });
+
+function hasEnded(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return (error as { code?: string }).code === "ESRCH";
+  }
+}
+
+function removeLeftRoots(): void {
+  for (const name of readdirSync(ROOTS)) {
+    const [, owner] = /^nativium-scheduler-(\d+)-\w{6}$/.exec(name) ?? [];
+    if (owner != null && hasEnded(Number(owner)))
+      rmSync(path.join(ROOTS, name), { recursive: true, force: true });
+  }
+}
 
 const groups = new Set<number>();
 export const {
@@ -469,7 +487,10 @@ export async function cluster(
   } = {},
 ) {
   const scripts = options.scripts ?? here;
-  const root = mkdtempSync(path.join(os.tmpdir(), "nativium-scheduler-"));
+  removeLeftRoots();
+  const root = mkdtempSync(
+    path.join(ROOTS, `nativium-scheduler-${process.pid}-`),
+  );
   const shell = unrunShell(root, plant, options.unrun ?? everyUnrun);
   const release = await clusterSlot();
   onTestFinished(release);
