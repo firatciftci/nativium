@@ -18,6 +18,7 @@ import type { Validity } from "./validity.ts";
 import type { EventInit } from "./web/events.ts";
 import type { FieldBox } from "./web/forms.native.ts";
 import type { DOMRectList } from "./web/geometry.ts";
+import type { Page } from "./web/page.ts";
 import type { ResourceRecord } from "./web/performance.ts";
 import { connection, nativeHost } from "./connection.ts";
 import { hostDateLocale } from "./date-locale.ts";
@@ -64,6 +65,7 @@ import {
 } from "./dom/node-members.ts";
 import { installObservable } from "./dom/observable.ts";
 import { installReflection, parserCreated } from "./dom/reflection.ts";
+import { hasFlag, sandboxOf } from "./dom/sandbox.ts";
 import {
   attachRangeDocument,
   caretPosition,
@@ -184,6 +186,8 @@ import {
 import Forms from "./web/forms.native.ts";
 import { DOMRect, rectList } from "./web/geometry.ts";
 import MenuView from "./web/menu.native.ts";
+import { logError } from "./web/messaging.ts";
+import { loadPage } from "./web/page.ts";
 import { finishImage, startImage } from "./web/performance.ts";
 import { imageLoaded, userScrolled } from "./web/rendering.ts";
 import Storage from "./web/storage.native.ts";
@@ -486,8 +490,8 @@ export type LinkNavigation = {
 export const navigationHooks: {
   navigate: ((href: string, navigation: LinkNavigation) => void) | null;
   focusChanged: (() => void) | null;
-  open: ((href: string, target: string) => void) | null;
-  leave: ((href: string) => void) | null;
+  open: ((href: string, target: string, source: SNElement) => void) | null;
+  leave: ((href: string, source: SNElement) => void) | null;
 } = { navigate: null, focusChanged: null, open: null, leave: null };
 
 export const capabilityHooks: {
@@ -2977,6 +2981,7 @@ export class SNElement extends SNNode {
   }
 
   submit(): void {
+    if (!canSubmit(this)) return;
     commitAutofill();
     formSubmitted(this, null);
   }
@@ -5521,6 +5526,8 @@ function isAllowedBase(base: SNElement, href: string): boolean {
   return isAllowed;
 }
 
+const frameSources = { requested: (_element: SNElement): void => {} };
+
 const attributeWatchers = new Map<
   string,
   (element: SNElement, name: string) => void
@@ -5531,6 +5538,12 @@ export function watchAttributes(
   listener: (element: SNElement, name: string) => void,
 ): void {
   attributeWatchers.set(tag, listener);
+}
+
+export function watchFrameSources(
+  listener: (element: SNElement) => void,
+): void {
+  frameSources.requested = listener;
 }
 
 export function watchElements(tag: string): ElementSet {
@@ -7692,6 +7705,20 @@ function announceAttribute(
     capabilityHooks.attributeChanged?.(element, name, text);
 }
 
+function frameSourceWritten(
+  element: SNElement,
+  name: string,
+  old: string | null,
+  text: string | null,
+): void {
+  if (
+    (old != null || text != null) &&
+    (name === "srcdoc" ||
+      (name === "src" && !slots(element).attributes.has("srcdoc")))
+  )
+    frameSources.requested(element);
+}
+
 function writeRawAttribute(
   element: SNElement,
   name: string,
@@ -7702,6 +7729,8 @@ function writeRawAttribute(
   if (isRecorded && (text != null || old != null))
     queueAttribute(element, name, old);
   announceAttribute(element, name, old, text);
+  if (slots(element).tag === "iframe")
+    frameSourceWritten(element, name, old, text);
   if (text == null) {
     if (!slots(element).attributes.has(name)) return;
     slots(element).attributes.delete(name);
@@ -8817,11 +8846,29 @@ function formSubmitted(form: SNElement, submitter: SNElement | null): void {
       body,
     });
     if (handled != null) return handled;
-    void internalFetch(action, { method: "POST", body }).then((response) => {
-      leave(response.url === "" ? action : response.url);
-    });
+    void postForm(form, new URL(action), body, leave);
     return null;
   });
+}
+
+async function postForm(
+  form: SNElement,
+  action: URL,
+  body: BodyInit,
+  leave: (href: string) => void,
+): Promise<void> {
+  const { origin } = new URL(document.URL);
+  const isFramed = ownerOf(form) !== document;
+  const page: Page =
+    isFramed && action.origin !== origin
+      ? { kind: "departure", url: action, isBodyLost: true }
+      : await loadPage(action, body);
+  if (page.kind === "page" || page.url.origin === origin) leave(page.url.href);
+  else if (page.isBodyLost)
+    console.warn(
+      `A form wasn't sent to '${page.url.href}', because its data can't be carried to a page outside the app.`,
+    );
+  else navigationHooks.leave?.(page.url.href, form);
 }
 
 function submitNavigation(
@@ -8896,8 +8943,14 @@ function followLink(anchor: SNElement, isUser: boolean): void {
     (url.protocol === "blob:" ||
       url.protocol === "data:" ||
       url.origin === here.origin);
+  if (isDownload && !hasFlag(sandboxOf(ownerOf(anchor)), "allow-downloads")) {
+    logError(
+      "Download is disallowed. The frame initiating or instantiating the download is sandboxed, but the flag 'allow-downloads' is not set. See https://www.chromestatus.com/feature/5706745674465280 for more details.",
+    );
+    return;
+  }
   if (!isDownload && target !== "" && target !== "_self") {
-    navigationHooks.open?.(url.href, target);
+    navigationHooks.open?.(url.href, target, anchor);
     return;
   }
   navigationHooks.navigate?.(url.href, {
@@ -8915,7 +8968,7 @@ function followLink(anchor: SNElement, isUser: boolean): void {
       : url.origin === here.origin
         ? null
         : () => {
-            navigationHooks.leave?.(url.href);
+            navigationHooks.leave?.(url.href, anchor);
             return null;
           },
   });
@@ -10166,7 +10219,16 @@ function submitButtons(form: SNElement): Array<SNElement> {
   );
 }
 
+function canSubmit(form: SNElement): boolean {
+  if (hasFlag(sandboxOf(ownerOf(form)), "allow-forms")) return true;
+  logError(
+    `Blocked form submission to '${formTarget(form, null).action}' because the form's frame is sandboxed and the 'allow-forms' permission is not set.`,
+  );
+  return false;
+}
+
 function submit(form: SNElement, submitter: SNElement | null): void {
+  if (!canSubmit(form)) return;
   if (
     !slots(form).attributes.has("novalidate") &&
     slots(submitter)?.attributes.has("formnovalidate") !== true

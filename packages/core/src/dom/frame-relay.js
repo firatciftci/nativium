@@ -102,11 +102,25 @@
   const native = window.webkit?.messageHandlers?.nativium ?? window.nativium;
   const send = (detail) =>
     native.postMessage(JSON.stringify({ ...detail, key: config.key }));
+  const trusted = window.trustedTypes?.createPolicy("nativium", {
+    createHTML: (text) => text,
+  });
+  for (const policy of config.policies) {
+    const meta = document.createElement("meta");
+    meta.httpEquiv = "Content-Security-Policy";
+    meta.content = policy;
+    document.head.append(meta);
+  }
   const frame = document.createElement("iframe");
   const assign = (name, value) =>
     value == null
       ? frame.removeAttribute(name)
-      : frame.setAttribute(name, value);
+      : frame.setAttribute(
+          name,
+          name === "srcdoc" && trusted != null
+            ? trusted.createHTML(value)
+            : value,
+        );
   for (const [name, value] of config.attributes) assign(name, value);
   frame.addEventListener("load", () => send({ type: "load" }));
   frame.addEventListener("focus", () => send({ type: "focus" }));

@@ -30,12 +30,13 @@ const APP = "https://app.test";
 async function open(
   attributes: Array<[string, string]>,
   pages: Record<string, string> = {},
+  policies: Array<string> = [],
 ): Promise<Page> {
   const page = await browser.newPage(PHONE);
   const url = `${APP}/`;
   const all: Record<string, string> = {
     ...pages,
-    [url]: shell(attributes, "key", APP),
+    [url]: shell(attributes, "key", APP, policies),
   };
   await page.route("**/*", async (route) => {
     const body = all[route.request().url()];
@@ -120,8 +121,46 @@ it("reports a cross-origin frame as unreadable", async () => {
   await page.close();
 });
 
+it("keeps the app's content security policy on a srcdoc frame, and the frame's own sandbox", async () => {
+  const markup =
+    "<body><script>document.title += 'inline,'</script><script src='https://app.test/allowed.js'></script>";
+  const pages = {
+    "https://app.test/allowed.js": "document.title += 'external,' + origin",
+  };
+  const text = async (
+    policies: Array<string>,
+    sandbox: string,
+  ): Promise<string> => {
+    const page = await open(
+      [
+        ["sandbox", sandbox],
+        ["srcdoc", markup],
+      ],
+      pages,
+      policies,
+    );
+    await loaded(page);
+    const found = await page.frames()[1]?.title();
+    await page.close();
+    return found ?? "";
+  };
+  expect(await text([], "allow-scripts")).toBe("inline,external,null");
+  expect(await text(["script-src 'self'"], "allow-scripts")).toBe(
+    "external,null",
+  );
+  expect(
+    await text(
+      [
+        "script-src 'self'; require-trusted-types-for 'script'; trusted-types x",
+      ],
+      "allow-scripts allow-same-origin",
+    ),
+  ).toBe(`external,${APP}`);
+  expect(await text([], "")).toBe("");
+});
+
 it("builds a shell script that Android 9's stock WebView (Chromium 66) can parse", () => {
-  const html = shell([["src", "https://app.test/"]], "key", APP);
+  const html = shell([["src", "https://app.test/"]], "key", APP, []);
   const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map(
     ([, source = ""]) => source,
   );

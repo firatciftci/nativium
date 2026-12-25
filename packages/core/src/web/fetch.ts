@@ -921,6 +921,26 @@ type ResponseSlot = BodySlot & {
 
 const responses = slotted<ResponseSlot>();
 
+const redirectTargets = new WeakMap<
+  object,
+  { status: number; location: string }
+>();
+
+export function redirectTargetOf(
+  response: object,
+): { status: number; location: string } | null {
+  return redirectTargets.get(response) ?? null;
+}
+
+export function manualRedirect(
+  response: Response,
+  status: number,
+  location: string | null,
+): Response {
+  if (location != null) redirectTargets.set(response, { status, location });
+  return response;
+}
+
 export function setResponse(
   response: Response,
   fields: Partial<Pick<ResponseSlot, "status" | "type" | "url" | "redirected">>,
@@ -1062,6 +1082,8 @@ export class Response {
       headers: slot.headers,
       statusText: slot.statusText,
     });
+    const target = redirectTargetOf(this);
+    if (target != null) redirectTargets.set(copy, target);
     return setResponse(copy, {
       status: slot.status,
       type: slot.type,
@@ -1719,6 +1741,8 @@ function responseOf(fetched: Fetched): Response {
     redirected: !isOpaque && urlList.length > 1,
   });
   if (type === "opaque") return response;
+  if (type === "opaqueredirect")
+    manualRedirect(response, wire.status, wire.headers.get("location"));
   const url = new URL(urlList.at(-1) ?? "");
   url.hash = "";
   return setResponse(response, { url: url.href });
@@ -1912,11 +1936,15 @@ export function createFetch(
     if (target == null || !REDIRECT_STATUS.has(answered.status))
       return answered;
     if (request.redirect === "manual")
-      return setResponse(new Response(null), {
-        status: 0,
-        type: "opaqueredirect",
-        url: answered.url,
-      });
+      return manualRedirect(
+        setResponse(new Response(null), {
+          status: 0,
+          type: "opaqueredirect",
+          url: answered.url,
+        }),
+        answered.status,
+        target,
+      );
     if (request.redirect === "error" || hops >= MAX_REDIRECTS) throw failed();
     const next = new URL(
       target,

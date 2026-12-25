@@ -63,6 +63,9 @@ export class FrameStub implements HeadlessFrame {
   }
 
   get origin(): string {
+    const sandbox = this.attributes.get("sandbox");
+    if (sandbox?.split(" ").includes("allow-same-origin") === false)
+      return "null";
     const src = this.attributes.get("src");
     if (src == null || this.attributes.has("srcdoc"))
       return new URL(this.url).origin;

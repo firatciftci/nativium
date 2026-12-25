@@ -43,7 +43,12 @@ import {
   trust,
   withEventHandlers,
 } from "./events.ts";
-import { Response, serviceFetch, setResponse } from "./fetch.ts";
+import {
+  manualRedirect,
+  Response,
+  serviceFetch,
+  setResponse,
+} from "./fetch.ts";
 import { idl, slotted } from "./idl.ts";
 import {
   postService,
@@ -111,6 +116,7 @@ export type FetchAnswer =
       body: ArrayBuffer | null;
       url: string;
       redirected: boolean;
+      redirect: { status: number; location: string } | null;
     };
 
 type Registration = {
@@ -1133,7 +1139,12 @@ async function handleFetch(request: Request): Promise<Response | null> {
     );
   });
   if (answer.kind === "fallback") return null;
-  if (answer.kind === "error") throw new TypeError("Failed to fetch");
+  const isRefused =
+    answer.kind === "error" ||
+    (answer.redirect == null
+      ? answer.redirected && request.redirect !== "follow"
+      : request.redirect !== "manual");
+  if (isRefused) throw new TypeError("Failed to fetch");
   const isValid = answer.status >= 200 && answer.status <= 599;
   const isNullBody = [101, 103, 204, 205, 304].includes(answer.status);
   const response = new Response(
@@ -1146,12 +1157,16 @@ async function handleFetch(request: Request): Promise<Response | null> {
         }
       : { headers: answer.headers },
   );
-  return setResponse(response, {
+  const { redirect } = answer;
+  setResponse(response, {
     status: answer.status,
     url: answer.url === "" ? request.url : answer.url,
     redirected: answer.redirected,
-    type: "basic",
+    type: redirect == null ? "basic" : "opaqueredirect",
   });
+  return redirect == null
+    ? response
+    : manualRedirect(response, redirect.status, redirect.location);
 }
 
 async function fireEvent(

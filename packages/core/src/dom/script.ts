@@ -5,6 +5,7 @@ import {
   isMainDocumentNode,
   isParserInserted,
   onFlush,
+  ownerOf,
   scriptContext,
   scriptHooks,
   SNDocument,
@@ -15,6 +16,7 @@ import {
 import { runClassicScript } from "#web/classic-script";
 import { internalFetch, isAllowedInline, isAllowedURL } from "#web/csp";
 import { dispatch, Event, report, trust } from "#web/events";
+import { logError } from "#web/messaging";
 import {
   evaluateModule,
   FetchFailure,
@@ -28,6 +30,7 @@ import {
 import { trustedString } from "#web/trusted-types";
 import { elementPolicies, hideNonce, nonceOf } from "./csp.ts";
 import { delayLoad, documentRealms, inRealm } from "./realms.ts";
+import { canRunScripts } from "./sandbox.ts";
 import { addSpeculationRules } from "./speculation.ts";
 
 const JAVASCRIPT = new Set([
@@ -263,6 +266,12 @@ function prepare(element: SNElement): void {
   const type = kind(element);
   if (type == null) return;
   pending.delete(element);
+  if (!canRunScripts(ownerOf(element))) {
+    logError(
+      `Blocked script execution in '${ownerOf(element).URL}' because the document's frame is sandboxed and the 'allow-scripts' permission is not set.`,
+    );
+    return;
+  }
   if (!isAllowed(element, type, src, source)) return;
   if (!isMainDocumentNode(element)) {
     prepareInFrame(element, type, src, source);

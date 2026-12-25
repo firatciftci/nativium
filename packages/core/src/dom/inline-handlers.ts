@@ -30,6 +30,7 @@ import {
 } from "./interfaces.ts";
 import { documentRealms } from "./realms.ts";
 import { WINDOW_HANDLERS } from "./reflection.ts";
+import { canRunScripts } from "./sandbox.ts";
 
 type Resolve = (name: string, mode: number) => object;
 type Factory = (resolve: Resolve) => (...args: Array<unknown>) => unknown;
@@ -200,7 +201,7 @@ function changed(element: SNElement, name: string, text: string | null): void {
       ? null
       : new LazyHandler((context) => {
           const realm = realmOf(element);
-          if (realm == null) return null;
+          if (realm == null || !canRunScripts(ownerOf(element))) return null;
           const run = (): unknown =>
             compile(element, realm, name, text, isWindow);
           return context === "" ? run() : during(context, run);

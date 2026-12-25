@@ -4,7 +4,7 @@ export default function Frames(body: HTMLElement): () => void {
   const cleanup = mount(
     body,
     [
-      '<iframe class="remote" title="Widget" src="https://frames.example/widget?id=1" sandbox="allow-scripts allow-same-origin" allow="fullscreen" referrerpolicy="no-referrer"></iframe>',
+      '<iframe class="remote" title="Widget" src="https://frames.example/widget?id=1" sandbox="allow-scripts allow-same-origin allow-popups" allow="fullscreen" referrerpolicy="no-referrer"></iframe>',
       '<iframe class="local" title="Local" srcdoc="<p>hi</p>"></iframe>',
       '<p class="loads">0</p>',
       '<button class="next">next</button>',

@@ -221,6 +221,8 @@ An `<iframe>` that loads a URL on another origin is a web view placed in the pag
 
 Nativium renders an `<iframe>` itself if it has a `srcdoc`, has no `src`, or has a `src` on your app's own origin. Your code can then access the frame's `contentDocument`. Its `location`, `history`, and `navigation` load new documents as they do in Chromium.
 
+A frame with a `sandbox` attribute that leaves out `allow-same-origin` is always a web view, and its `contentDocument` is `null`, as in a browser. In a release build, such a frame can't load a page from your app's bundled files, so give it a `srcdoc`.
+
 ## Permissions
 
 A call that needs permission prompts the user for it, as in a browser. On iOS, the prompt must explain why the app needs the permission. Write the reason in your Vite config:

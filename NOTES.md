@@ -11,6 +11,19 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - The Service Worker standard forbids redirects only for the first script. Chromium also refuses them for `importScripts()` and for module imports, with "ServiceWorker script evaluation failed" and "ServiceWorker cannot be started", so we do too.
 - `register()` rejects with `SecurityError` and `update()` with `TypeError`, with one message, as in Chromium.
 - In the iOS notification extension, `fetch()` now follows redirects in the shared code, as it does everywhere else, instead of in `URLSession`.
+### 2026-12-22: A sandboxed frame is isolated as in Chromium, and one loader fetches every frame's page
+
+- A frame whose sandbox leaves out `allow-same-origin` is a web view, whatever its content. Its shell carries the app's enforced content security policies, so a `srcdoc` keeps them. With `allow-same-origin`, the engine renders the frame and enforces the other flags itself (`dom/sandbox.ts`).
+- The flags are fixed when a navigation starts, and they belong to the document that it loads. A nested frame and a window opened from the frame get at most the flags of the document they come from.
+- Moving a frame in the tree loads it again, as in Chromium. `moveBefore()` keeps its document.
+- `loadPage` in `web/page.ts` follows redirects itself, because neither host's network layer follows them. At the first redirect to another origin, it returns that URL without requesting it, and the web view loads it. Fetching it twice would spend a one-time link. Text and JSON are shown as escaped text, and SVG and XHTML go through the HTML parser. Any other type leaves the frame blank, with a warning.
+- A link to another app's scheme, such as `mailto:`, never replaces a frame's page, and a sandbox blocks it under Chromium's rule. In a web view, a frame whose only permission is `allow-top-navigation-by-user-activation` can't open one even after a tap, because the hosts don't report the tap.
+- A service worker's answer that was redirected can't become a frame's page, and a redirect that the worker passes on is followed as if the page had met it.
+- The web view can't read a `blob:` URL that the engine made, so a sandboxed frame gets the blob's text as its `srcdoc`.
+- A form in a frame that would have to send its data to another origin warns and sends nothing, because the web view's frame can only be given a URL.
+- A sandboxed frame with `allow-popups` can open a page on another origin in the system browser after a tap. The sandbox isn't carried over, so the console warns once. A page on the app's own origin stays blocked, because the browser would load it without the sandbox. A web view reports a new window only after a tap, because both hosts keep the platform's default.
+- The web view can't read the app's bundled files, so a page of the app in an isolated frame loads only if a server answers at its address. The console warns about it.
+- Prior art checked: the HTML standard's sandboxing flag sets, navigation, and iframe insertion steps, and Chromium headless, which the new fixture compares over content, flags, navigation, forms, popups, and redirects.
 
 ### 2026-12-22: Each package with native code gets its own Swift module and Gradle module, and its specs name their implementations
 

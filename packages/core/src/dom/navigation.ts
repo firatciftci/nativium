@@ -8,6 +8,7 @@ import {
   blurFocus,
   document,
   focusTo,
+  frameHostOf,
   indicatedElement,
   nativeHost,
   navigationHooks,
@@ -40,6 +41,7 @@ import {
   PopStateEvent,
   trust,
   uncaughtEvent,
+  userActivation,
   withEventHandlers,
 } from "#web/events";
 import { idl, slotted } from "#web/idl";
@@ -55,6 +57,7 @@ import { setDocumentURL } from "./documents.ts";
 import { restoreFormState, saveFormState } from "./form-state.ts";
 import { unheldFrame } from "./frame-hold.ts";
 import { incumbentGlobal } from "./realms.ts";
+import { canNavigateTop, sandboxOf } from "./sandbox.ts";
 import {
   carryTransition,
   holdIncoming,
@@ -105,11 +108,12 @@ export type NavigableHost = {
   fire: (event: Event) => void;
   leave: (
     url: URL,
-    commit: () => void,
+    commit: (url: URL) => void,
     unload: "fired" | "now" | "later",
     source: string | null,
   ) => void;
   open: (url: URL) => void;
+  isOpenedBy: (source: SNDocument) => boolean;
   isInitial: () => boolean;
   isLoaded: () => boolean;
 };
@@ -178,6 +182,39 @@ function incumbentDocument(): SNDocument | null {
   if (global === globalThis) return document;
   const found: unknown = Reflect.get(global, "document");
   return found instanceof Object ? (found as SNDocument) : null;
+}
+
+function isWithin(owner: SNDocument, ancestor: SNDocument): boolean {
+  let current: SNDocument | null = owner;
+  while (current != null && current !== ancestor) {
+    const host = frameHostOf(current);
+    current = host == null ? null : ownerOf(host);
+  }
+  return current != null;
+}
+
+function canNavigate(
+  target: SessionHistory,
+  source: SNDocument | null,
+): boolean {
+  const sandbox = source == null ? null : sandboxOf(source);
+  if (source == null || sandbox == null) return true;
+  if (target.isTop) return canNavigateTop(sandbox, userActivation.isActive);
+  return (
+    isWithin(target.host.document(), source) || target.host.isOpenedBy(source)
+  );
+}
+
+function checkNavigation(
+  owner: SessionHistory,
+  url: URL,
+  action: string,
+): void {
+  if (canNavigate(owner, incumbentDocument())) return;
+  throw new DOMException(
+    `Failed to ${action} on 'Location': The current window does not have permission to navigate the target frame to '${url.href}'.`,
+    "SecurityError",
+  );
 }
 
 function rootOf(owner: SessionHistory): SNElement | null {
@@ -1868,7 +1905,7 @@ function leave(
   owner: SessionHistory,
   url: URL,
   type: NavigationType,
-  commit: () => void,
+  commit: (url: URL) => void,
   isUnloadFired = false,
   source: string | null = null,
 ): void {
@@ -1876,8 +1913,8 @@ function leave(
     const from = owner.entries.length === 0 ? null : owner.current;
     owner.host.leave(
       url,
-      () => {
-        commit();
+      (arrived) => {
+        commit(arrived);
         startDocument(owner, type, from);
       },
       isUnloadFired ? "fired" : type === "traverse" ? "later" : "now",
@@ -1890,7 +1927,7 @@ function leave(
   owner.current.formState = saveFormState();
   const from = owner.current;
   owner.pending = { type, from: savedEntry(from) };
-  commit();
+  commit(url);
   owner.save();
   owner.pending = null;
   owner.hasLeft = true;
@@ -1928,11 +1965,11 @@ function leaveTo(
     owner,
     url,
     type,
-    () => {
+    (arrived) => {
       owner.put(
         {
           ...owner.fresh(
-            url,
+            arrived,
             type === "replace" && owner.entries.length > 0
               ? owner.current.key
               : undefined,
@@ -1980,7 +2017,8 @@ function reloadNavigation(
         owner,
         owner.current.url,
         "reload",
-        () => {
+        (arrived) => {
+          owner.current.url = arrived;
           owner.current.referrer = referrerOf(owner.host.document());
         },
         false,
@@ -2109,8 +2147,10 @@ function traverseStep(
   step: number,
   isUser: boolean,
   hasUAVisualTransition = false,
+  source: SNDocument | null = null,
 ): void {
   const changes = changesAt(step);
+  if (changes.some(([owner]) => !canNavigate(owner, source))) return;
   if (changes.length === 0 && joint.steps[step] != null) {
     joint.step = step;
     topSession().save();
@@ -2168,7 +2208,8 @@ function traverse(
           owner,
           target.url,
           "traverse",
-          () => {
+          (arrived) => {
+            target.url = arrived;
             owner.go(target, step);
           },
           owner.isTop,
@@ -2196,8 +2237,9 @@ function traverseBy(
   isUser = false,
   hasUAVisualTransition = false,
 ): void {
+  const source = isUser ? null : incumbentDocument();
   setTimeout(() => {
-    traverseStep(joint.step + delta, isUser, hasUAVisualTransition);
+    traverseStep(joint.step + delta, isUser, hasUAVisualTransition, source);
   }, 0);
 }
 
@@ -2220,6 +2262,7 @@ function traverseToKey(
   const existing = view.upcoming.get(key);
   if (existing != null) return resultOf(existing);
   const tracker = newTracker(info, null, key);
+  const source = incumbentDocument();
   view.upcoming.set(key, tracker);
   setTimeout(() => {
     const target = owner.entries.find((entry) => entry.key === key);
@@ -2229,7 +2272,7 @@ function traverseToKey(
     }
     const step = stepOf(owner, target);
     if (step === -1) traverse(owner, target, -1, false);
-    else traverseStep(step, false);
+    else traverseStep(step, false, false, source);
   }, 0);
   return resultOf(tracker);
 }
@@ -2370,19 +2413,26 @@ function urlOf(view: View): URL {
   return view.retired ?? view.owner.current.url;
 }
 
-function assign(view: View, href: string, handling: HistoryHandling): void {
+function assign(
+  view: View,
+  href: string,
+  handling: HistoryHandling,
+  action: string,
+): void {
   if (!isActive(view)) return;
   const { owner } = view;
-  navigateTo(owner, new URL(href, owner.host.document().baseURI), {
+  const url = new URL(href, owner.host.document().baseURI);
+  checkNavigation(owner, url, action);
+  navigateTo(owner, url, {
     handling,
     referrer: referrerOf(incumbentDocument()),
   });
 }
 
-function editURL(view: View, edit: (url: URL) => void): void {
+function editURL(view: View, property: string, edit: (url: URL) => void): void {
   const next = new URL(urlOf(view));
   edit(next);
-  assign(view, next.href, "auto");
+  assign(view, next.href, "auto", `set the '${property}' property`);
 }
 
 function locationOf(target: unknown): View {
@@ -2408,7 +2458,7 @@ class LocationMembers {
   }
 
   set href(value: string) {
-    assign(locationOf(this), value, "auto");
+    assign(locationOf(this), value, "auto", "set the 'href' property");
   }
 
   get origin(): string {
@@ -2420,7 +2470,7 @@ class LocationMembers {
   }
 
   set protocol(value: string) {
-    editURL(locationOf(this), (url) => {
+    editURL(locationOf(this), "protocol", (url) => {
       url.protocol = value;
     });
   }
@@ -2430,7 +2480,7 @@ class LocationMembers {
   }
 
   set host(value: string) {
-    editURL(locationOf(this), (url) => {
+    editURL(locationOf(this), "host", (url) => {
       url.host = value;
     });
   }
@@ -2440,7 +2490,7 @@ class LocationMembers {
   }
 
   set hostname(value: string) {
-    editURL(locationOf(this), (url) => {
+    editURL(locationOf(this), "hostname", (url) => {
       url.hostname = value;
     });
   }
@@ -2450,7 +2500,7 @@ class LocationMembers {
   }
 
   set port(value: string) {
-    editURL(locationOf(this), (url) => {
+    editURL(locationOf(this), "port", (url) => {
       url.port = value;
     });
   }
@@ -2460,7 +2510,7 @@ class LocationMembers {
   }
 
   set pathname(value: string) {
-    editURL(locationOf(this), (url) => {
+    editURL(locationOf(this), "pathname", (url) => {
       url.pathname = value;
     });
   }
@@ -2470,7 +2520,7 @@ class LocationMembers {
   }
 
   set search(value: string) {
-    editURL(locationOf(this), (url) => {
+    editURL(locationOf(this), "search", (url) => {
       url.search = value;
     });
   }
@@ -2484,11 +2534,11 @@ class LocationMembers {
     const next = new URL(urlOf(view));
     next.hash = value;
     if (next.hash === urlOf(view).hash) return;
-    assign(view, next.href, "auto");
+    assign(view, next.href, "auto", "set the 'hash' property");
   }
 
   assign(url: string | URL): void {
-    assign(locationOf(this), String(url), "auto");
+    assign(locationOf(this), String(url), "auto", "execute 'assign'");
   }
 
   reload(): void {
@@ -2497,7 +2547,7 @@ class LocationMembers {
   }
 
   replace(url: string | URL): void {
-    assign(locationOf(this), String(url), "replace");
+    assign(locationOf(this), String(url), "replace", "execute 'replace'");
   }
 
   toString(): string {
@@ -2540,6 +2590,7 @@ const session = new SessionHistory(
         navigateTo(session, arrival, { handling: "auto" });
       });
     },
+    isOpenedBy: () => false,
     isInitial: () => false,
     isLoaded: () => true,
   },
@@ -2623,8 +2674,8 @@ export function installNavigation(): void {
         referrer: referrerOf(ownerOf(link.source)),
       });
   };
-  navigationHooks.leave = (href) => {
-    session.host.open(new URL(href));
+  navigationHooks.leave = (href, source) => {
+    navigableOf(source).host.open(new URL(href));
   };
   navigationHooks.focusChanged = () => {
     for (const owner of [session, ...openFrames])

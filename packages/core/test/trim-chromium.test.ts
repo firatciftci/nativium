@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
 import { parsePolicies } from "#web/csp";
+import { markupOf } from "#web/page";
 import { launch } from "@nativium/core/headless";
 import Counter from "./fixtures/Counter.ts";
 
@@ -137,3 +138,11 @@ for (const [place, run] of Object.entries(places))
       await app.destroy();
     }
   });
+
+it("reads a Content-Type with an unclosed quote full of escapes in linear time", () => {
+  const begun = performance.now();
+  expect(
+    markupOf(`text/html;a="${String.raw`\"`.repeat(100_000)}\\`, "<p>x"),
+  ).toBe("<p>x");
+  expect(performance.now() - begun).toBeLessThan(LIMIT);
+});

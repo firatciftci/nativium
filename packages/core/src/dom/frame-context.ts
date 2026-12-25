@@ -1,4 +1,5 @@
 import type { SNDocument, SNElement } from "#renderer";
+import type { Page } from "#web/page";
 import { useFamily } from "#native/linked";
 import {
   attachFrame,
@@ -8,6 +9,7 @@ import {
   frameHooks,
   frameViewport,
   hitElement,
+  isLocalURL,
   ownerOf,
   pointArguments,
   policyHooks,
@@ -20,7 +22,6 @@ import {
   slots,
 } from "#renderer";
 import { installRealmRuntime, realmHost } from "#web/classic-script";
-import { internalFetch } from "#web/csp";
 import { dialogs, whileUnloading } from "#web/dialogs";
 import {
   beforeUnloadEvent,
@@ -36,14 +37,19 @@ import {
   trust,
 } from "#web/events";
 import { exposeInterfaces, installToString, replaceable } from "#web/idl";
+import { logError } from "#web/messaging";
 import { installDynamicImport, modulesOf } from "#web/modules";
+import { loadPage } from "#web/page";
+import { isPrerendering } from "#web/prerender";
 import { documentStorage } from "#web/storage";
 import type { FrameNavigable } from "./navigation.ts";
+import type { Sandbox } from "./sandbox.ts";
 import { renderDocument } from "./document-members.ts";
 import { frameMembers, newDocument } from "./documents.ts";
 import { childFrames } from "./frame.ts";
 import { isIndex } from "./lists.ts";
 import { frameNavigable, referrerOf } from "./navigation.ts";
+import { openWindow } from "./popup.ts";
 import { printDocument, registerFrameWindow } from "./print.ts";
 import {
   addRealm,
@@ -54,6 +60,7 @@ import {
   schedulers,
   setWindowProxy,
 } from "./realms.ts";
+import { hasFlag, isOpaque, sandboxOf, setSandbox } from "./sandbox.ts";
 import { clearSelection } from "./selection.ts";
 import { matchMediaIn, WINDOW_EVENTS, windowInterface } from "./window.ts";
 
@@ -92,6 +99,7 @@ const OWN = new Set([
   "focus",
   "blur",
   "close",
+  "open",
   "print",
   "alert",
   "confirm",
@@ -125,12 +133,30 @@ function sourceOf(element: SNElement): URL | null {
   return URL.parse(src, element.baseURI);
 }
 
+const FRAMED_PROTOCOLS = new Set([
+  "http:",
+  "https:",
+  "about:",
+  "data:",
+  "blob:",
+  "javascript:",
+]);
+
+export function isExternalURL(url: URL): boolean {
+  return !FRAMED_PROTOCOLS.has(url.protocol);
+}
+
+function isOwnURL(url: URL): boolean {
+  return (
+    isLocalURL(url.href) ||
+    (url.origin !== "null" && url.origin === appOrigin())
+  );
+}
+
 export function isLocalFrame(element: SNElement): boolean {
   if (element.hasAttribute("srcdoc")) return true;
   const url = sourceOf(element);
-  return (
-    url == null || url.href === "about:blank" || url.origin === appOrigin()
-  );
+  return url == null || isExternalURL(url) || isOwnURL(url);
 }
 
 function appOrigin(): string {
@@ -141,7 +167,7 @@ function appOrigin(): string {
   }
 }
 
-function windowOf(owner: SNDocument): unknown {
+export function windowOf(owner: SNDocument): unknown {
   return owner === document ? globalThis : owner.defaultView;
 }
 
@@ -261,15 +287,14 @@ export class FrameWindow extends EventTarget {
   }
 
   #dialogs(): ReturnType<typeof dialogs> {
-    const { element } = this.#context;
     return dialogs({
       isClosed: () => this.closed,
-      isSandboxed: () =>
-        element.hasAttribute("sandbox") &&
-        !(element.getAttribute("sandbox") ?? "")
-          .split(/[\t\n\f\r ]+/u)
-          .includes("allow-modals"),
+      isSandboxed: () => this.#isModalBlocked,
     });
+  }
+
+  get #isModalBlocked(): boolean {
+    return !hasFlag(sandboxOf(this.#context.document), "allow-modals");
   }
 
   get #scroller(): SNElement | null {
@@ -447,7 +472,19 @@ export class FrameWindow extends EventTarget {
     this.#context.auxiliary?.close();
   }
 
+  open(url?: unknown, target?: unknown, features?: unknown): object | null {
+    return isPrerendering()
+      ? null
+      : openWindow(url, target, features, this.#context.document);
+  }
+
   print(): void {
+    if (this.#isModalBlocked) {
+      logError(
+        "Ignored call to 'print()'. The document is sandboxed, and the 'allow-modals' keyword is not set.",
+      );
+      return;
+    }
     printDocument(this.#context.document);
   }
 
@@ -473,6 +510,9 @@ export class FrameContext {
   private isInitial = true;
   private isComplete = false;
   private proxy: object | null = null;
+  private requested: Sandbox | undefined;
+  private readonly sandbox: () => Sandbox;
+  private readonly open: (url: string, sandbox: Sandbox) => void;
   isUnloading = false;
   readonly element: SNElement;
   readonly frame: FrameNavigable;
@@ -482,11 +522,17 @@ export class FrameContext {
 
   constructor(
     element: SNElement,
-    open: (url: string) => void,
+    sandbox: () => Sandbox,
+    open: (url: string, sandbox: Sandbox) => void,
     auxiliary: Auxiliary | null = null,
   ) {
     useFamily("frames");
     this.element = element;
+    this.sandbox = sandbox;
+    this.open = (url, flags) => {
+      open(url, flags);
+      this.loaded();
+    };
     this.auxiliary = auxiliary;
     this.document = newDocument("text/html", "about:blank");
     this.frame = frameNavigable({
@@ -498,12 +544,27 @@ export class FrameContext {
         this.navigate(url, commit, unload, source);
       },
       open: (url) => {
-        open(url.href);
+        this.open(url.href, this.nextSandbox);
       },
+      isOpenedBy: (source) =>
+        auxiliary?.opener != null && auxiliary.opener === windowOf(source),
       isInitial: () => this.isInitial,
       isLoaded: () => this.isComplete,
     });
     this.window = this.openWindow();
+  }
+
+  private get nextSandbox(): Sandbox {
+    return this.requested === undefined ? this.sandbox() : this.requested;
+  }
+
+  private requesting(sandbox: Sandbox | undefined, run: () => void): void {
+    this.requested = sandbox;
+    try {
+      run();
+    } finally {
+      this.requested = undefined;
+    }
   }
 
   private openWindow(): FrameWindow {
@@ -533,8 +594,9 @@ export class FrameContext {
     dispatch(this.window, event, isDocumentTarget ? this.document : null);
   }
 
-  private blank(): SNDocument {
+  private blank(sandbox: Sandbox): SNDocument {
     const created = newDocument("text/html", "about:blank");
+    setSandbox(created, sandbox);
     this.attach(created);
     renderDocument(created, "");
     return created;
@@ -590,25 +652,33 @@ export class FrameContext {
     this.window = this.openWindow();
   }
 
-  private async markup(url: URL, source: string | null): Promise<string> {
+  private async page(url: URL, source: string | null): Promise<Page> {
     if (url.href === "about:srcdoc")
-      return source ?? this.element.getAttribute("srcdoc") ?? "";
-    if (url.protocol === "about:") return "";
+      return {
+        kind: "page",
+        url,
+        markup: source ?? this.element.getAttribute("srcdoc") ?? "",
+      };
+    if (url.protocol === "about:") return { kind: "page", url, markup: "" };
     try {
-      const response = await internalFetch(url.href);
-      return await response.text();
+      return await loadPage(url);
     } catch {
-      return "";
+      return { kind: "page", url, markup: "" };
     }
   }
 
   private navigate(
     url: URL,
-    commit: () => void,
+    commit: (url: URL) => void,
     unload: "fired" | "now" | "later",
     source: string | null,
   ): void {
     this.token += 1;
+    const sandbox = this.nextSandbox;
+    if (isOpaque(sandbox) || !isOwnURL(url)) {
+      this.open(url.href, sandbox);
+      return;
+    }
     const { token, window } = this;
     const isCurrent = (): boolean =>
       token === this.token && window != null && this.window === window;
@@ -617,16 +687,27 @@ export class FrameContext {
         this.fire(beforeUnloadEvent(), true);
     };
     if (unload === "now") beforeUnload();
-    void this.markup(url, source).then((markup) => {
+    void this.page(url, source).then((page) => {
       setTimeout(() => {
         if (!isCurrent()) return;
+        if (page.kind === "departure") {
+          this.open(page.url.href, sandbox);
+          return;
+        }
         if (unload === "later") beforeUnload();
-        this.replace(url, markup, commit);
+        this.replace(page.url, page.markup, sandbox, () => {
+          commit(page.url);
+        });
       }, 0);
     });
   }
 
-  private replace(url: URL, markup: string, commit: () => void): void {
+  private replace(
+    url: URL,
+    markup: string,
+    sandbox: Sandbox,
+    commit: () => void,
+  ): void {
     if (!this.isInitial) {
       this.unload();
       this.renew();
@@ -636,6 +717,7 @@ export class FrameContext {
     this.isComplete = false;
     const next = newDocument("text/html", url.href);
     referrers.set(next, this.frame.referrer());
+    setSandbox(next, sandbox);
     slots(next).visibilityState = slots(document).visibilityState;
     this.attach(next);
     this.document = next;
@@ -676,7 +758,7 @@ export class FrameContext {
     return this.window == null ? null : (this.proxy ?? this.window.global);
   }
 
-  start(): void {
+  start(sandbox = this.sandbox()): void {
     const owner = ownerOf(this.element);
     if (owner !== document && Reflect.get(owner, "readyState") !== "complete")
       delayLoad(
@@ -685,28 +767,32 @@ export class FrameContext {
           this.loaded = resolve;
         }),
       );
-    this.document = this.blank();
-    if (this.sync()) return;
+    this.document = this.blank(sandbox);
+    if (this.sync(false, sandbox)) return;
     this.load();
     this.isComplete = true;
   }
 
-  sync(): boolean {
+  sync(isRequested: boolean, sandbox: Sandbox): boolean {
     const srcdoc = this.element.getAttribute("srcdoc");
     if (srcdoc != null) {
-      if (srcdoc === this.srcdoc) return false;
+      if (!isRequested && srcdoc === this.srcdoc) return false;
       this.srcdoc = srcdoc;
-      this.frame.srcdoc(srcdoc, referrerOf(ownerOf(this.element)));
+      this.requesting(sandbox, () => {
+        this.frame.srcdoc(srcdoc, referrerOf(ownerOf(this.element)));
+      });
       return true;
     }
     const url = sourceOf(this.element) ?? new URL("about:blank");
     const wasSrcdoc = this.srcdoc != null;
-    if (!wasSrcdoc && url.href === this.src) return false;
+    if (!isRequested && !wasSrcdoc && url.href === this.src) return false;
     this.srcdoc = null;
     this.src = url.href;
     if (!wasSrcdoc && this.isInitial && url.href === "about:blank")
       return false;
-    this.frame.navigate(url, referrerOf(ownerOf(this.element)));
+    this.requesting(sandbox, () => {
+      this.frame.navigate(url, referrerOf(ownerOf(this.element)));
+    });
     return true;
   }
 
@@ -717,6 +803,7 @@ export class FrameContext {
     this.token += 1;
     this.frame.close();
     this.window = null;
+    this.loaded();
     attachFrame(this.element, null);
   }
 }

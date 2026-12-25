@@ -29,6 +29,7 @@ import {
   nextNodeId,
   onFlush,
   onLayout,
+  ownerOf,
   pseudoNodeOf,
   selection,
   slots,
@@ -1279,8 +1280,8 @@ export function installWindow(): void {
       configurable: true,
     });
   if (host != null) installDialogHost(host);
-  navigationHooks.open = (href, target) => {
-    openWindow(href, target, "noopener");
+  navigationHooks.open = (href, target, source) => {
+    openWindow(href, target, "noopener", ownerOf(source));
   };
   define("open", (url?: unknown, target?: unknown, features?: unknown) =>
     isPrerendering() ? null : openWindow(url, target, features),

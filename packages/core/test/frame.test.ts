@@ -60,7 +60,7 @@ it("loads the frame's attributes into a web view and fires load", async () => {
   const frame = app.natives.frame(remote);
   expect(Object.fromEntries(frame.attributes)).toEqual({
     src: "https://frames.example/widget?id=1",
-    sandbox: "allow-scripts allow-same-origin",
+    sandbox: "allow-scripts allow-same-origin allow-popups",
     allow: "fullscreen",
     referrerpolicy: "no-referrer",
     title: "Widget",

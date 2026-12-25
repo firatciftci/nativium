@@ -6,18 +6,22 @@ import {
   descendants,
   document,
   SNElement as ElementClass,
+  flush,
   frameHooks,
   hostFocused,
   interfaces,
   isConnectedNode,
+  moving,
   onFlush,
   ownerOf,
   slots,
   tokenList,
   trustedAttribute,
   watchElements,
+  watchFrameSources,
   writeAttribute,
 } from "#renderer";
+import { resolveBlobURL } from "#web/blob-url";
 import { deserialize, serializeMessage, transferList } from "#web/clone";
 import { isAllowedURL } from "#web/csp";
 import {
@@ -27,33 +31,38 @@ import {
   MessageEvent,
   trust,
 } from "#web/events";
+import { blobBytes } from "#web/form-data";
 import FrameView from "#web/frame.native";
 import { IntersectionObserver } from "#web/intersection";
-import { open as openMessage } from "#web/messaging";
+import { logError, open as openMessage } from "#web/messaging";
+import { markupOf } from "#web/page";
+import type { Sandbox } from "./sandbox.ts";
 import type { DOMTokenList } from "./token-list.ts";
 import { elementPolicies } from "./csp.ts";
-import { FrameContext, isLocalFrame } from "./frame-context.ts";
+import { FrameContext, isExternalURL, isLocalFrame } from "./frame-context.ts";
 import { shell } from "./frame-shell.ts";
 import { decode, encode } from "./frame-wire.ts";
 import { treeHooks } from "./lists.ts";
+import { canOpenOutside, openOutside } from "./popup.ts";
 import { incumbentWindow } from "./realms.ts";
+import { canLeaveApp, isOpaque, sandboxOf, sandboxWithin } from "./sandbox.ts";
 import { selectionHooks } from "./selection.ts";
 import { SANDBOX_FLAGS } from "./token-list.ts";
 import { windowTarget } from "./window-target.ts";
 
-const FORWARDED = [
-  "src",
-  "srcdoc",
+const COPIED = [
   "name",
-  "sandbox",
   "allow",
   "allowfullscreen",
   "referrerpolicy",
   "credentialless",
   "title",
 ];
+const FORWARDED = ["sandbox", "src", "srcdoc", ...COPIED];
 const LAZY_MARGIN = "4000px";
 const POST_PREFIX = "Failed to execute 'postMessage' on 'Window': ";
+
+type Source = ["src" | "srcdoc", string];
 
 type Shell =
   | { type: "ready" | "load" | "focus"; key: string }
@@ -157,28 +166,28 @@ function frameSource(element: SNElement): string {
   return check.isAllowed ? src : "about:blank";
 }
 
-function attributesOf(
-  element: SNElement,
-  remote: string | null,
-): Array<[string, string]> {
-  const out: Array<[string, string]> = [];
-  for (const name of FORWARDED) {
-    if (remote != null && name === "src") {
-      out.push([name, remote]);
-      continue;
-    }
-    const value = element.getAttribute(name);
-    if (value == null || (remote != null && name === "srcdoc")) continue;
-    out.push([name, name === "src" ? frameSource(element) : value]);
-  }
-  return out;
+function blobMarkup(url: string): string | null {
+  const blob = resolveBlobURL(url);
+  return blob == null
+    ? null
+    : markupOf(blob.type, new TextDecoder().decode(blobBytes(blob)));
 }
 
-function sourceKey(element: SNElement): string {
-  return JSON.stringify([
-    element.getAttribute("src"),
-    element.getAttribute("srcdoc"),
-  ]);
+function attributesOf(
+  element: SNElement,
+  source: Source | null,
+  sandbox: Sandbox,
+): Array<[string, string]> {
+  const out: Array<[string, string]> = [];
+  if (sandbox != null) out.push(["sandbox", [...sandbox].join(" ")]);
+  if (source != null) out.push(source);
+  else if (element.hasAttribute("src")) out.push(["src", frameSource(element)]);
+  const copied = source == null ? ["srcdoc", ...COPIED] : COPIED;
+  for (const name of copied) {
+    const value = element.getAttribute(name);
+    if (value != null) out.push([name, value]);
+  }
+  return out;
 }
 
 class Frame {
@@ -190,7 +199,11 @@ class Frame {
   private isReady = false;
   private isNear = false;
   private local: FrameContext | null = null;
-  private remote: { url: string; key: string } | null = null;
+  private source: Source | null = null;
+  private sandbox: Sandbox = null;
+  private requested: Sandbox | undefined;
+  private hasNavigated = false;
+  private hasMoved = false;
   readonly element: SNElement;
   readonly window: object;
 
@@ -319,17 +332,98 @@ class Frame {
     this.observer.observe(this.element);
   }
 
+  private get liveSandbox(): Sandbox {
+    return sandboxWithin(
+      sandboxOf(ownerOf(this.element)),
+      this.element.getAttribute("sandbox"),
+    );
+  }
+
+  private get isLocal(): boolean {
+    return (
+      this.source == null &&
+      !isOpaque(this.sandbox) &&
+      isLocalFrame(this.element)
+    );
+  }
+
+  private begin(): boolean {
+    if (this.requested === undefined && this.hasNavigated) return false;
+    this.sandbox =
+      this.requested === undefined ? this.liveSandbox : this.requested;
+    this.requested = undefined;
+    this.hasNavigated = true;
+    this.aim(null);
+    return true;
+  }
+
+  private aim(remote: string | null): void {
+    const { element } = this;
+    this.source = remote == null ? null : ["src", remote];
+    if (
+      !isOpaque(this.sandbox) ||
+      (remote == null && element.hasAttribute("srcdoc"))
+    )
+      return;
+    const url = remote ?? frameSource(element);
+    const content = url.startsWith("blob:") ? blobMarkup(url) : null;
+    if (content != null) this.source = ["srcdoc", content];
+  }
+
+  private leave(url: string, sandbox: Sandbox): void {
+    if (isExternalURL(new URL(url))) {
+      if (url.startsWith("file:"))
+        logError(`Not allowed to load local resource: ${url}`);
+      else openOutside(url, sandbox);
+      return;
+    }
+    this.sandbox = sandbox;
+    this.aim(
+      url === "about:srcdoc" && this.element.hasAttribute("srcdoc")
+        ? null
+        : url,
+    );
+    this.sync();
+  }
+
+  private forward(sandbox: Sandbox, isNavigating: boolean): void {
+    const next = new Map(attributesOf(this.element, this.source, sandbox));
+    const source = next.has("srcdoc") ? "srcdoc" : "src";
+    if (isNavigating) this.sent.delete(source);
+    for (const name of FORWARDED) {
+      const value = next.get(name);
+      if (value === this.sent.get(name)) continue;
+      this.run(
+        `__nativium.set(${JSON.stringify(name)}, ${JSON.stringify(value ?? null)})`,
+      );
+    }
+    this.sent = next;
+  }
+
   private create(): void {
-    const attributes = attributesOf(this.element, this.remote?.url ?? null);
+    const attributes = attributesOf(this.element, this.source, this.sandbox);
     this.sent = new Map(attributes);
     this.key = crypto.randomUUID();
     this.isReady = false;
     this.queue = [];
-    const page = [document.URL, shell(attributes, this.key, appOrigin())];
+    const policies = elementPolicies(this.element)
+      .policies.filter(({ disposition }) => disposition === "enforce")
+      .map(({ text }) => text);
+    const page = [
+      document.URL,
+      shell(attributes, this.key, appOrigin(), policies),
+    ];
     this.view = mountView(FrameView, this.element, {
       page,
       onopen: ({ url }) => {
-        open(url);
+        const isTapped = /^https?:/iu.test(url);
+        const canLeave = (isUser: boolean): boolean =>
+          canLeaveApp(this.sandbox, new URL(url), appOrigin(), isUser);
+        if (!isTapped && canLeave(true) && !canLeave(false))
+          console.warn(
+            `'${url}' wasn't opened, because Nativium can't tell yet whether a link in an isolated frame was tapped, and the frame's sandbox allows it only after a tap. Add 'allow-top-navigation-to-custom-protocols' to the frame to open it.`,
+          );
+        else if (canOpenOutside(url, this.sandbox, isTapped)) open(url);
       },
       onnavigate: ({ url }) => {
         location.assign(url);
@@ -374,6 +468,42 @@ class Frame {
     }
   }
 
+  private warnOfMissingPage(): void {
+    if (!isOpaque(this.sandbox)) return;
+    const { element, source } = this;
+    if (source == null ? element.hasAttribute("srcdoc") : source[0] !== "src")
+      return;
+    const url = source?.[1] ?? frameSource(element);
+    if (url.startsWith("blob:"))
+      console.warn(
+        `'${url}' isn't shown, because a frame sandboxed without 'allow-same-origin' shows only HTML and text from a blob: URL that hasn't been revoked.`,
+      );
+    else if (url.startsWith("http") && new URL(url).origin === appOrigin())
+      console.warn(
+        `'${url}' loads from the network, not from the app's bundled files, because its frame is sandboxed without 'allow-same-origin'. In a release build, it stays blank unless a server answers at that address.`,
+      );
+  }
+
+  private restart(): void {
+    this.closeLocal();
+    this.destroy();
+    this.requested = undefined;
+    this.hasNavigated = false;
+    this.hasMoved = false;
+  }
+
+  private openLocal(): void {
+    this.destroy();
+    this.local = new FrameContext(
+      this.element,
+      () => this.liveSandbox,
+      (url, sandbox) => {
+        this.leave(url, sandbox);
+      },
+    );
+    this.local.start(this.sandbox);
+  }
+
   private closeLocal(): void {
     const { local } = this;
     this.local = null;
@@ -395,31 +525,42 @@ class Frame {
     return this.local?.document ?? null;
   }
 
-  openLocal(): void {
-    if (this.local != null || this.remote != null) return;
-    this.destroy();
-    this.local = new FrameContext(this.element, (url) => {
-      this.remote = { url, key: sourceKey(this.element) };
-      this.sync();
+  request(): void {
+    const isPending = this.requested !== undefined;
+    this.requested = this.liveSandbox;
+    if (isPending) return;
+    queueMicrotask(() => {
+      flush();
+      if (this.requested !== undefined) this.sync();
     });
-    this.local.start();
+  }
+
+  move(): void {
+    this.hasMoved = true;
+  }
+
+  insert(): void {
+    if (this.hasMoved) this.restart();
+    if (this.local != null) return;
+    this.begin();
+    if (this.isLocal) this.openLocal();
   }
 
   sync(): void {
     const { element } = this;
-    if (this.remote != null && this.remote.key !== sourceKey(element))
-      this.remote = null;
-    if (
-      isConnectedNode(element) &&
-      this.remote == null &&
-      isLocalFrame(element)
-    ) {
+    if (!isConnectedNode(element)) {
+      this.restart();
+      return;
+    }
+    if (this.hasMoved) this.restart();
+    const isNavigating = this.begin();
+    if (this.isLocal) {
       if (this.local == null) this.openLocal();
-      else this.local.sync();
+      else this.local.sync(isNavigating, this.sandbox);
       return;
     }
     this.closeLocal();
-    if (!isConnectedNode(element) || !FrameView.supported) {
+    if (!FrameView.supported) {
       this.destroy();
       return;
     }
@@ -428,18 +569,13 @@ class Frame {
         this.observe();
         return;
       }
+      this.warnOfMissingPage();
       this.create();
-      return;
+    } else if (isNavigating) {
+      this.warnOfMissingPage();
+      this.forward(this.sandbox, true);
     }
-    const next = new Map(attributesOf(element, this.remote?.url ?? null));
-    for (const name of FORWARDED) {
-      const value = next.get(name);
-      if (value === this.sent.get(name)) continue;
-      this.run(
-        `__nativium.set(${JSON.stringify(name)}, ${JSON.stringify(value ?? null)})`,
-      );
-    }
-    this.sent = next;
+    this.forward(this.liveSandbox, false);
   }
 
   destroy(): void {
@@ -506,6 +642,7 @@ function attached(node: SNNode): void {
 function detaching(node: SNNode): void {
   const owners = new Set<SNDocument>();
   for (const element of framesIn(node)) {
+    if (!moving.isActive) frames.get(element)?.move();
     const owner = ownerOf(element);
     const order = childOrder.get(owner);
     if (!order?.includes(element)) continue;
@@ -588,8 +725,7 @@ function syncFrames(): void {
 
 function openLocalFrames(): void {
   for (const element of elements)
-    if (isConnectedNode(element) && isLocalFrame(element))
-      frameOf(element).openLocal();
+    if (isConnectedNode(element)) frameOf(element).insert();
   syncAllIndices();
 }
 
@@ -671,5 +807,8 @@ export function installFrames(): void {
   };
   treeHooks.attached.push(attached);
   treeHooks.detaching.push(detaching);
+  watchFrameSources((element) => {
+    if (isConnectedNode(element)) frameOf(element).request();
+  });
   onFlush(syncFrames);
 }
