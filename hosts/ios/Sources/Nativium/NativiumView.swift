@@ -1152,7 +1152,7 @@ final class Answer<Value>: @unchecked Sendable {
   }
 
   func presenter() -> UIViewController? {
-    var top = window?.rootViewController
+    var top = window?.rootViewController ?? hostController?.presentedViewController
     while let next = top?.presentedViewController, !next.isBeingDismissed { top = next }
     return top
   }
@@ -1630,8 +1630,11 @@ final class Answer<Value>: @unchecked Sendable {
 
   private var openDialog: (controller: UIAlertController, state: DialogState, kind: Int)?
 
-  public func engineDialog(_ kind: Int, message: String, value: String, title: String) -> String? {
-    guard let presenter = presenter() else { return nil }
+  public func engineDialog(_ kind: Int, message: String, value: String, title: String) -> Array<String>? {
+    guard !isPrerendering, let presenter = presenter() else { return [] }
+    guard presenter.presentedViewController == nil, !presenter.isBeingPresented, !presenter.isBeingDismissed,
+      presenter.viewIfLoaded?.window != nil
+    else { return nil }
     let strings = Bundle(for: UIApplication.self)
     let controller = UIAlertController(title: title.isEmpty ? nil : title, message: message, preferredStyle: .alert)
     let state = DialogState()
@@ -1655,7 +1658,7 @@ final class Answer<Value>: @unchecked Sendable {
     while !state.isAnswered, controller.presentingViewController != nil || controller.isBeingPresented {
       _ = CFRunLoopRunInMode(.defaultMode, 0.1, true)
     }
-    return state.answer
+    return state.answer.map { [$0] } ?? []
   }
 
   public func engineSetHistory(step: Int32, action: Int32) {

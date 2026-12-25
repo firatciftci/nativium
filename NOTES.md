@@ -4,6 +4,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-24: On iOS, a dialog waits until it can be shown
+
+- UIKit drops a view controller that is presented while another one is still opening or closing. `alert()`, `confirm()`, and `prompt()` right after a sheet closed therefore returned at once, unseen, as if the user had canceled. They now wait until the topmost controller has settled, and then for the answer. JavaScript's thread does that first wait, by asking again every 16 ms: a wait inside the dialog's own call would run in a block of the main queue, which then never drains, and UIKit needs it to finish closing the sheet.
+- A controller that covers the whole screen, such as a video in full screen or an app module's own `.fullScreen` controller, takes the page's view out of its window. A dialog, a picker, or a share sheet now finds the controller to present from through the page's own controller, instead of finding none.
+- A dialog still returns at once in a page that is being prerendered, as in Chromium, and in a view that isn't in a window.
+
 ### 2026-12-22: One rule decides which redirects a worker's scripts follow
 
 - The native script loaders (iOS, Android, and headless) don't follow redirects anymore. They report the target, and `didRunScript()` in `packages/core/src/web/worker-scope.ts` decides, so the rule is the same on every platform and for every start of a worker, with or without a page.

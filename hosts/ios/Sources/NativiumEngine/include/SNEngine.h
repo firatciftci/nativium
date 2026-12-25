@@ -89,10 +89,10 @@ NS_SWIFT_UI_ACTOR
 - (void)engineSetCookie:(NSString *)cookie url:(NSString *)url NS_SWIFT_NAME(engineSetCookie(_:url:));
 - (void)engineOpenURL:(NSString *)url;
 - (void)engineSetHistory:(int32_t)step action:(int32_t)action NS_SWIFT_NAME(engineSetHistory(step:action:));
-- (nullable NSString *)engineDialog:(NSInteger)kind
-                            message:(NSString *)message
-                              value:(NSString *)value
-                              title:(NSString *)title NS_SWIFT_NAME(engineDialog(_:message:value:title:));
+- (nullable NSArray<NSString *> *)engineDialog:(NSInteger)kind
+                                       message:(NSString *)message
+                                         value:(NSString *)value
+                                         title:(NSString *)title NS_SWIFT_NAME(engineDialog(_:message:value:title:));
 - (nullable SNFieldText *)engineFocus:(uint32_t)target;
 - (void)engineBlur:(uint32_t)target;
 - (void)engineScrollBy:(uint32_t)target dx:(double)dx dy:(double)dy NS_SWIFT_NAME(engineScrollBy(_:dx:dy:));

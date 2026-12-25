@@ -35,6 +35,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -1557,10 +1558,16 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     engine->_dialogOpen = true;
     engine->_dialogPaused = true;
     callHost(rt, "dialogPause");
-    NSString *answer = [engine->_delegate engineDialog:static_cast<NSInteger>(args[0].asNumber())
-                                               message:string(rt, args[1])
-                                                 value:string(rt, args[2])
-                                                 title:string(rt, args[3])];
+    auto kind = static_cast<NSInteger>(args[0].asNumber());
+    NSString *message = string(rt, args[1]);
+    NSString *value = string(rt, args[2]);
+    NSString *title = string(rt, args[3]);
+    NSArray<NSString *> *reply = [engine->_delegate engineDialog:kind message:message value:value title:title];
+    while (reply == nil && engine.isOpen) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(16));
+      reply = [engine->_delegate engineDialog:kind message:message value:value title:title];
+    }
+    NSString *answer = reply.firstObject;
     engine->_dialogOpen = false;
     __weak SNEngine *weak = engine;
     [engine post:^{

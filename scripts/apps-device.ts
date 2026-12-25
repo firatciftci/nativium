@@ -464,14 +464,117 @@ function asks(kind: Dialog, before: string): string {
 const ANSWER =
   '(globalThis.hasAsked === true ? "same page" : "next page") + ", " + localStorage.getItem("answer")';
 
-function leavesDuring(kind: Dialog, expected: string): Step {
+const ACCEPTED: Record<Dialog, string> = {
+  alert: "undefined",
+  confirm: "true",
+  prompt: "typed",
+};
+
+function leavesDuring(kind: Dialog): Step {
   const hasLeft = async (target: Target): Promise<boolean> => {
     await target.read(asks(kind, 'location.href = "/";'));
     await delay(2000);
     await target.act(["answer", "accept"]);
-    return isShowing(target, ANSWER, `next page, ${expected}`);
+    return isShowing(target, ANSWER, `next page, ${ACCEPTED[kind]}`);
   };
   return { name: `answer ${kind}() after a navigation`, check: hasLeft };
+}
+
+const SHEET = 'document.querySelector("#snaps")';
+
+function answersAfter(
+  kind: Dialog,
+  name: string,
+  {
+    ready = "1",
+    before = "",
+    leave = () => {},
+    comeBack = () => {},
+    answers = 1,
+  }: {
+    ready?: string;
+    before?: string;
+    leave?: () => void;
+    comeBack?: () => void;
+    answers?: number;
+  },
+): Step {
+  const hasAnswered = async (target: Target): Promise<boolean> => {
+    await target.read(ready);
+    leave();
+    await delay(1500);
+    await target.read(`${before} ${asks(kind, "")}`);
+    await delay(1500);
+    comeBack();
+    await delay(1500);
+    for (let count = 0; count < answers; count++) {
+      try {
+        await target.act(["answer", "accept"]);
+      } catch (error) {
+        say(`  ${String(error).slice(0, 200)}`);
+      }
+      await delay(1500);
+    }
+    const isAnswered = await isShowing(
+      target,
+      ANSWER,
+      `same page, ${ACCEPTED[kind]}`,
+    );
+    await target.read(`${SHEET}.close(), 1`);
+    await delay(1500);
+    return isAnswered;
+  };
+  return {
+    name: `${kind}() ${name}`,
+    check: hasAnswered,
+    recover: async () => true,
+  };
+}
+
+function bringToFront(id: string): void {
+  simctl(["launch", udid ?? "", id]);
+}
+
+function returnToApp(): void {
+  const listed = simctl(["spawn", udid ?? "", "launchctl", "list"]);
+  bringToFront(/UIKitApplication:(dev\.nativium[^[]*)/.exec(listed)?.[1] ?? "");
+}
+
+const KINDS: Array<Dialog> = ["alert", "confirm", "prompt"];
+const dialogSteps: Array<Step> = [
+  ...KINDS.map((kind) =>
+    answersAfter(kind, "right after a sheet closes", {
+      ready: `${SHEET}.show(), 1`,
+      before: `${SHEET}.close();`,
+    }),
+  ),
+  answersAfter("confirm", "while a sheet opens", {
+    before: `${SHEET}.show();`,
+  }),
+  answersAfter("confirm", "right after another dialog", {
+    before: `setTimeout(() => alert("First"), 0);`,
+    answers: 2,
+  }),
+  ...(platform === "ios"
+    ? [
+        answersAfter("confirm", "while another app is in front", {
+          leave: () => {
+            bringToFront("com.apple.Preferences");
+          },
+          comeBack: returnToApp,
+        }),
+      ]
+    : []),
+];
+
+async function hasAskedAtStart(target: Target): Promise<boolean> {
+  await target.read(
+    'localStorage.setItem("held-file", "yes"), setTimeout(() => location.reload(), 1), 1',
+  );
+  const hasAsked = await hasAnsweredAtStart(target);
+  await target.read('localStorage.removeItem("held-file"), 1');
+  await delay(1000);
+  return hasAsked;
 }
 
 async function hasLeftTwice(target: Target): Promise<boolean> {
@@ -1436,9 +1539,6 @@ const APPS: Record<string, App> = {
     ...ladder("lab", "Lab", [
       ...(platform === "ios"
         ? [
-            leavesDuring("alert", "undefined"),
-            leavesDuring("confirm", "true"),
-            leavesDuring("prompt", "typed"),
             {
               name: "a task that navigates twice sends its beacon and ends at the second page",
               check: hasLeftTwice,
@@ -1537,11 +1637,15 @@ const APPS: Record<string, App> = {
             { name: "the sheet's backdrop shades the page", check: isShaded },
           ]
         : []),
+      ...(isPhone
+        ? [
+            ...dialogSteps,
+            { name: "alert() as the page starts", check: hasAskedAtStart },
+            ...KINDS.map((kind) => leavesDuring(kind)),
+          ]
+        : []),
       ...(platform === "android"
         ? [
-            leavesDuring("alert", "undefined"),
-            leavesDuring("confirm", "true"),
-            leavesDuring("prompt", "typed"),
             opensDuring("alert", "undefined"),
             opensDuring("confirm", "false"),
             opensDuring("prompt", "null"),
