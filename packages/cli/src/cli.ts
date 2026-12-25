@@ -748,6 +748,7 @@ async function main(): Promise<number> {
       const outputs = await build(rest[0], {
         simulator: values.simulator,
         team: values.team,
+        debugKey: values["debug-key"],
         driver: values.driver,
         mode: values.mode,
       });

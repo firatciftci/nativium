@@ -58,7 +58,7 @@ export function buildApp(
       path.join(root, "packages/cli/src/cli.ts"),
       "build",
       platform,
-      ...(platform === "ios" ? ["--simulator"] : []),
+      platform === "ios" ? "--simulator" : "--debug-key",
       ...flags,
     ],
     { stdio: "inherit" },

@@ -332,4 +332,4 @@ jobs:
         run: pnpm build
       - name: Android release build
         working-directory: ${{ runner.temp }}/app
-        run: pnpm build:android
+        run: pnpm build:android --debug-key

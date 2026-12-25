@@ -458,10 +458,40 @@ function packageBuild(
   });
 }
 
-function appBuild(
+const NO_KEY = [
+  "An app signed with another key can't update this one later, so the build stops instead of choosing a key. Set all four in ~/.gradle/gradle.properties:",
+  "",
+  "nativiumKeystore=/path/to/upload.jks",
+  "nativiumKeystorePassword=...",
+  "nativiumKeyAlias=upload",
+  "nativiumKeyPassword=...",
+  "",
+  "To make a key, run mkdir -p ~/keys && keytool -genkeypair -keystore ~/keys/upload.jks -alias upload -keyalg RSA -keysize 2048 -validity 10000",
+  "Keep it out of the project, so it's never committed.",
+  "To try the release app without one, run nativium build android --debug-key",
+].join("\n");
+
+const RELEASE_KEY = `
+  signingConfigs {
+    create("release") {
+      val key = listOf("nativiumKeystore", "nativiumKeystorePassword", "nativiumKeyAlias", "nativiumKeyPassword")
+        .associateWith { providers.gradleProperty(it).orNull.orEmpty() }
+      val missing = key.filterValues { it.isBlank() }.keys
+      if (missing.isNotEmpty())
+        throw GradleException("No signing key: " + missing.joinToString() + (if (missing.size == 1) " has" else " have") + " no value. " + ${JSON.stringify(NO_KEY)})
+      storeFile = file(key.getValue("nativiumKeystore"))
+      storePassword = key.getValue("nativiumKeystorePassword")
+      keyAlias = key.getValue("nativiumKeyAlias")
+      keyPassword = key.getValue("nativiumKeyPassword")
+    }
+  }
+`;
+
+export function appBuild(
   shell: Shell,
   android: Host,
   project: AndroidProject,
+  hasDebugKey: boolean,
 ): string {
   const isDev = shell.stamp != null;
   const { linked } = shell;
@@ -492,8 +522,8 @@ function appBuild(
     .join("");
   const release = isDev
     ? `\n  androidResources {\n    noCompress += "hbc"\n  }\n`
-    : `\n  signingConfigs {\n    if (keystore != null) {\n      create("release") {\n        storeFile = file(keystore)\n        storePassword = providers.gradleProperty("nativiumKeystorePassword").orNull\n        keyAlias = providers.gradleProperty("nativiumKeyAlias").orNull\n        keyPassword = providers.gradleProperty("nativiumKeyPassword").orNull\n      }\n    }\n  }\n\n  buildTypes {\n    release {\n      isMinifyEnabled = true\n      isShrinkResources = true\n      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt")${proguard})\n      signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")\n    }\n  }\n\n  androidResources {\n    val assets = file("src/main/assets")\n    noCompress += fileTree(assets).matching { include("**/main.hbc") }.map { it.relativeTo(assets).invariantSeparatorsPath }\n    ignoreAssetsPatterns += listOf("!.svn", "!.git", "!.ds_store", "!*.scc", ".*", "!CVS", "!thumbs.db", "!picasa.ini", "!*~")\n  }\n`;
-  return `plugins {\n  id("com.android.application")${pluginLines(project.gradle.plugins)}\n}\n\nval keystore = providers.gradleProperty("nativiumKeystore").orNull\n\nandroid {\n  namespace = ${JSON.stringify(isDev ? DEV_APP : APP_NAMESPACE)}\n  compileSdk = ${COMPILE_SDK}\n  ndkVersion = "${NDK_VERSION}"\n\n  defaultConfig {\n    applicationId = ${JSON.stringify(shell.id)}\n    minSdk = 28\n    targetSdk = 37\n    versionCode = ${shell.build}\n    versionName = ${JSON.stringify(shell.stamp ?? shell.version)}\n    ndk {\n      abiFilters += ${ABIS}\n    }\n  }\n${sources}${release}\n  packaging {\n    jniLibs {\n      pickFirsts += "**/libc++_shared.so"\n    }\n  }\n\n${JAVA}\n}\n\ndependencies {${dependencies}\n}\n${isDev ? "" : MAVEN_LICENSES}`;
+    : `${hasDebugKey ? "" : RELEASE_KEY}\n  buildTypes {\n    release {\n      isMinifyEnabled = true\n      isShrinkResources = true\n      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt")${proguard})\n      signingConfig = signingConfigs.getByName("${hasDebugKey ? "debug" : "release"}")\n    }\n  }\n\n  androidResources {\n    val assets = file("src/main/assets")\n    noCompress += fileTree(assets).matching { include("**/main.hbc") }.map { it.relativeTo(assets).invariantSeparatorsPath }\n    ignoreAssetsPatterns += listOf("!.svn", "!.git", "!.ds_store", "!*.scc", ".*", "!CVS", "!thumbs.db", "!picasa.ini", "!*~")\n  }\n`;
+  return `plugins {\n  id("com.android.application")${pluginLines(project.gradle.plugins)}\n}\n\nandroid {\n  namespace = ${JSON.stringify(isDev ? DEV_APP : APP_NAMESPACE)}\n  compileSdk = ${COMPILE_SDK}\n  ndkVersion = "${NDK_VERSION}"\n\n  defaultConfig {\n    applicationId = ${JSON.stringify(shell.id)}\n    minSdk = 28\n    targetSdk = 37\n    versionCode = ${shell.build}\n    versionName = ${JSON.stringify(shell.stamp ?? shell.version)}\n    ndk {\n      abiFilters += ${ABIS}\n    }\n  }\n${sources}${release}\n  packaging {\n    jniLibs {\n      pickFirsts += "**/libc++_shared.so"\n    }\n  }\n\n${JAVA}\n}\n\ndependencies {${dependencies}\n}\n${isDev ? "" : MAVEN_LICENSES}`;
 }
 
 export function appManifest(shell: Shell): string {
@@ -649,6 +679,7 @@ function generate(
   shell: Shell,
   android: Host,
   project: string,
+  hasDebugKey = false,
 ): Array<References> {
   if (android.checkout != null) {
     installHermes(android.checkout);
@@ -714,7 +745,7 @@ function generate(
     }),
     "gradle.properties": properties,
     "gradle/gradle-daemon-jvm.properties": daemonJvmProperties(android),
-    "app/build.gradle.kts": appBuild(shell, android, model),
+    "app/build.gradle.kts": appBuild(shell, android, model, hasDebugKey),
   };
   for (const [file, text] of Object.entries(files))
     write(path.join(project, file), text);
@@ -737,19 +768,25 @@ function generate(
   return references;
 }
 
-export function buildAndroid(app: App): Array<string> {
+export function buildAndroid(
+  app: App,
+  options: { debugKey: boolean },
+): Array<string> {
   const release = lockHost("android");
   try {
-    return buildAndroidApp(app);
+    return buildAndroidApp(app, options);
   } finally {
     release();
   }
 }
 
-function buildAndroidApp(app: App): Array<string> {
+function buildAndroidApp(
+  app: App,
+  { debugKey }: { debugKey: boolean },
+): Array<string> {
   const android = host("android");
   const project = path.join(app.root, ".nativium", "android");
-  const references = generate(app, android, project);
+  const references = generate(app, android, project, debugKey);
   const assets = path.join(project, "app", "src", "main", "assets", "app");
   stage(app.bundle, assets, "android");
   collectMavenLicenses(android, project);

@@ -273,7 +273,8 @@ async function build(root: string, origin: string | null): Promise<string> {
       }),
     );
     const app = isPhone ? { ...bundled, id: "dev.nativium.verify" } : bundled;
-    if (platform === "android") return buildAndroid(app)[0] ?? "";
+    if (platform === "android")
+      return buildAndroid(app, { debugKey: true })[0] ?? "";
     const [built = ""] = await buildIos(app, {
       simulator: simulator != null,
       team: undefined,

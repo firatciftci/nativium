@@ -12,6 +12,7 @@ import { afterAll, expect, it } from "vitest";
 import type { App } from "nativium/internal/build";
 import {
   androidProject,
+  appBuild,
   appManifest,
   manifestOverlay,
   removeStale,
@@ -46,6 +47,39 @@ it("takes the app's name, icons, colors, and start URL from the manifest", () =>
     orientation: "portrait",
   });
   expect(app.web?.maskable).toBe(path.join(ROOT, "public/icons/maskable.png"));
+});
+
+function androidBuild(hasDebugKey: boolean): string {
+  return appBuild(
+    app,
+    { ...HOST, directory: "/hosts/android" },
+    androidProject(app),
+    hasDebugKey,
+  );
+}
+
+function signedWith(text: string): Array<string> {
+  return Array.from(
+    text.matchAll(/signingConfig = (.+)/g),
+    ([, config = ""]) => config,
+  );
+}
+
+it("signs an Android release with the app's own key, and with the debug key only when asked", () => {
+  const release = androidBuild(false);
+  expect(signedWith(release)).toEqual(['signingConfigs.getByName("release")']);
+  expect(release).toContain('throw GradleException("No signing key: "');
+  for (const name of [
+    "nativiumKeystore",
+    "nativiumKeystorePassword",
+    "nativiumKeyAlias",
+    "nativiumKeyPassword",
+  ])
+    expect(release).toContain(`key.getValue("${name}")`);
+  expect(release).not.toContain('"debug"');
+  const debug = androidBuild(true);
+  expect(signedWith(debug)).toEqual(['signingConfigs.getByName("debug")']);
+  expect(debug).not.toContain("nativiumKeystore");
 });
 
 it("writes the manifest's settings into the iOS project", () => {

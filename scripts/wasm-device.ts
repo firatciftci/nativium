@@ -293,10 +293,11 @@ async function releaseAndroid(): Promise<number> {
   await buildRelease(
     dist,
     () => {
-      execFileSync(process.execPath, [CLI, "build", "android", "--driver"], {
-        cwd: FIXTURE,
-        stdio: "inherit",
-      });
+      execFileSync(
+        process.execPath,
+        [CLI, "build", "android", "--debug-key", "--driver"],
+        { cwd: FIXTURE, stdio: "inherit" },
+      );
     },
     say,
   );

@@ -86,13 +86,35 @@ export function idSegment(name: string): string {
   return JAVA_KEYWORDS.has(segment) ? `${segment}app` : segment;
 }
 
-function buildNumber(version: string): number {
+function versionParts(version: string): {
+  major: number;
+  minor: number;
+  patch: number;
+} {
   const [major = 0, minor = 0, patch = 0] = version
     .split(/[.+-]/, 3)
     .map((part) => Math.trunc(Number(part)) || 0);
+  return { major, minor, patch };
+}
+
+export function buildNumber(version: string): number {
+  const { major, minor, patch } = versionParts(version);
   return Math.max(1, major * 1_000_000 + minor * 1000 + patch);
 }
 
+export function checkVersion(version: string, platform: NativePlatform): void {
+  const { major, minor, patch } = versionParts(version);
+  if (minor > 999 || patch > 999)
+    throw new Error(
+      `version ${version} in package.json would get another version's build number, which has three digits for the minor version and three for the patch version. Keep both at 999 or below`,
+    );
+  if (platform === "android" && major > 2099)
+    throw new Error(
+      `version ${version} in package.json is too high for Google Play, whose build numbers end at 2100000000. Keep the major version at 2099 or below, such as 2026.12.25 for a date`,
+    );
+}
+
+const FIRST_VERSION = "1.0.0";
 const WORKERS = "__nativium/workers.json";
 const CHUNKS = "__nativium/chunks";
 
@@ -294,6 +316,13 @@ export async function bundleApp(
   }
 }
 
+function appManifest(root: string): { name?: string; version?: string } {
+  return JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")) as {
+    name?: string;
+    version?: string;
+  };
+}
+
 async function bundle(
   root: string,
   {
@@ -359,13 +388,11 @@ async function bundle(
   removeUnlinked(bundle, linked.families);
   if (hasBytecode) compile(bundle);
   writeBundleManifest(bundle, runtimeVersion(linked));
-  const manifest = JSON.parse(
-    readFileSync(path.join(root, "package.json"), "utf8"),
-  ) as { name?: string; version?: string };
+  const manifest = appManifest(root);
   const name =
     options.name ?? web?.label ?? manifest.name ?? path.basename(root);
   const product = slug(name) === "" ? "App" : slug(name);
-  const version = manifest.version ?? "1.0.0";
+  const version = manifest.version ?? FIRST_VERSION;
   const icon =
     options.icon == null
       ? (web?.icon ?? ICON)
@@ -415,18 +442,28 @@ export async function build(
   options: {
     simulator: boolean;
     team: string | undefined;
+    debugKey: boolean;
     driver: boolean;
     mode: string | undefined;
   },
 ): Promise<Array<string>> {
   if (platform !== "ios" && platform !== "android")
     throw new Error("usage: nativium build <ios|android>");
-  const app = await bundleApp(process.cwd(), {
+  const root = process.cwd();
+  if (platform === "android")
+    rmSync(path.join(root, "dist", "android"), {
+      recursive: true,
+      force: true,
+    });
+  checkVersion(appManifest(root).version ?? FIRST_VERSION, platform);
+  const app = await bundleApp(root, {
     hasDriver: options.driver,
     platform,
     mode: options.mode,
   });
   const outputs =
-    platform === "ios" ? await buildIos(app, options) : buildAndroid(app);
+    platform === "ios"
+      ? await buildIos(app, options)
+      : buildAndroid(app, options);
   return [...outputs, writePrivacyDraft(app, platform)];
 }

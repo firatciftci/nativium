@@ -536,7 +536,7 @@ async function android(): Promise<void> {
     process.stdout.write(
       `Using ${model} (${serial}). With USB debugging on and the phone unlocked, tap Allow if the phone asks whether to allow USB debugging from this Mac. The app is signed with this Mac's debug key.\n`,
     );
-  build("android", ["--driver"]);
+  build("android", ["--debug-key", "--driver"]);
   const apk = readdirSync(path.join(HERE, "dist/android")).find((file) =>
     file.endsWith(".apk"),
   );

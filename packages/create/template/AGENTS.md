@@ -18,4 +18,4 @@ This is a Nativium app: HTML, CSS, and TypeScript that run as a native iOS and A
 
 - `pnpm check` type-checks the app.
 - `pnpm exec nativium smoke` starts a dev server, waits for the app to load on the headless host, runs the checks of `nativium verify`, and stops. It exits with an error if the app doesn't load, logs an error, or fails a check. Name `ios` or `android` to check on the simulator or emulator instead. Use it when no dev server is running; with one running, use `nativium verify`.
-- `pnpm build:ios` and `pnpm build:android` make release builds. `pnpm exec nativium symbolicate <file>` maps a release stack trace back to source.
+- `pnpm build:ios` and `pnpm build:android` make release builds. The Android build stops without a signing key; `pnpm build:android --debug-key` signs with this computer's debug key instead, only to try the app. `pnpm exec nativium symbolicate <file>` maps a release stack trace back to source.

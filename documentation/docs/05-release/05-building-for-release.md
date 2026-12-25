@@ -32,7 +32,7 @@ nativium({
 - `splash` sets the launch screen, which shows an image centered on a solid background color.
 - `origin` is the [origin of the page](#the-page-origin).
 
-Increase the version in `package.json` for each upload. The build derives the build number from the version, and the stores reject build numbers they've already seen. For example, version `1.2.3` gets the build number `1002003`.
+Increase the version in `package.json` for each upload. The build derives the build number from the version, and the stores reject build numbers they've already seen. For example, version `1.2.3` gets the build number `1002003`. The minor and patch versions go up to 999, so version `1.1.0` follows `1.0.999`.
 
 ## The page origin
 
@@ -123,7 +123,14 @@ Your team ID is in your Apple developer account, and Xcode creates the certifica
 
 The build puts an `.apk` and an `.aab` in `dist/android`. Install the `.apk` on a phone with `adb install`, then upload the `.aab` to Google Play.
 
-Google Play requires you to sign the app with your own key. Before you build, put the key in your own Gradle settings, since each build regenerates the project:
+Sign the app with your own key. Without one, the build stops. If you don't have a key yet, make one outside your project, so you never commit it:
+
+```sh
+mkdir -p ~/keys
+keytool -genkeypair -keystore ~/keys/upload.jks -alias upload -keyalg RSA -keysize 2048 -validity 10000
+```
+
+Name the key in your own Gradle settings, because each build regenerates the project:
 
 ```properties
 /// file: ~/.gradle/gradle.properties
@@ -132,6 +139,14 @@ nativiumKeystorePassword=*****
 nativiumKeyAlias=upload
 nativiumKeyPassword=*****
 ```
+
+To try the release app before you have a key, sign it with this computer's debug key:
+
+```sh
+pnpm nativium build android --debug-key
+```
+
+Google Play rejects an app signed with a debug key. An app signed with another key can't update it either, so uninstall it before you install the real one.
 
 ## Test the release app
 
@@ -146,7 +161,7 @@ xcrun simctl launch booted com.example.todos -nativiumServer "http://localhost:5
 ```
 
 ```sh
-pnpm nativium build android --driver
+pnpm nativium build android --debug-key --driver
 adb install dist/android/Todos.apk
 adb reverse tcp:5173 tcp:5173
 adb shell am start -n com.example.todos/dev.nativium.NativiumActivity --es nativiumServer "http://localhost:5173/?token=$(cat .nativium/token)"

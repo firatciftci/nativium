@@ -124,7 +124,7 @@ function apkUnitFiles(apk: string): Map<string, Array<[string, number]>> {
 }
 
 for (const platform of ["ios", "android"])
-  execFileSync("node", [cli, "build", platform], {
+  execFileSync("node", [cli, "build", platform, "--debug-key"], {
     cwd: app,
     stdio: "inherit",
   });

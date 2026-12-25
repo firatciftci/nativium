@@ -2381,7 +2381,7 @@ async function nativeBuild(cwd: string, bundled: Bundled): Promise<void> {
       async () => {
         if (platform === "ios")
           await buildIos(bundled, { simulator: true, team: undefined });
-        else buildAndroid(bundled);
+        else buildAndroid(bundled, { debugKey: true });
       },
       say,
     );
