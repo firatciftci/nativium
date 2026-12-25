@@ -825,6 +825,39 @@ const holdsSocket: Step = {
   },
 };
 
+function colorsAt(...places: Array<number>): string {
+  const { width, height, pixel } = screen();
+  return places
+    .map((x) =>
+      pixel(Math.round(width * x), Math.round(height * 0.82))
+        .map((level) => Number(level > 60))
+        .join(""),
+    )
+    .join(" ");
+}
+
+const leavesNothing: Step = {
+  name: "an element removed while it plays leaves nothing on the ones that come after it",
+  check: async (target) => {
+    await target.read(
+      `setTimeout(() => { const stage = document.createElement("div"); stage.id = "stage"; stage.style.cssText = "position: fixed; inset: 0; background: white"; stage.innerHTML = '<div style="position: absolute; left: 0; top: 75%; width: 20%; height: 15%; background: rgb(255, 0, 255)"></div>'; document.body.append(stage); stage.lastChild.animate([{ transform: "translateX(40vw)" }, { transform: "translateX(41vw)" }], { duration: 1000, iterations: Infinity }); }, 0), 0`,
+    );
+    await delay(1000);
+    const playing = colorsAt(0.1, 0.5);
+    await target.read(
+      `setTimeout(() => { const box = document.querySelector("#stage").lastChild; box.remove(); setTimeout(() => { document.querySelector("#stage").append(...Array.from({ length: 300 }, () => box.cloneNode())); }, 100); }, 0), 0`,
+    );
+    await delay(1000);
+    const after = colorsAt(0.1, 0.5);
+    await target.read(`document.querySelector("#stage").remove(), 0`);
+    if (playing === "111 101" && after === "101 111") return true;
+    say(
+      `  wanted 111 101 while it plays and 101 111 after it, got ${playing} and ${after}`,
+    );
+    return false;
+  },
+};
+
 const closesMidFrame: Step = {
   name: "a page that closes while its frames wait leaves the next page alone",
   check: async (target) => {
@@ -1952,6 +1985,7 @@ const APPS: Record<string, App> = {
                 )
               : closesMidFrame,
             ...(platform === "android" ? [recreatesWithWorkPosted] : []),
+            leavesNothing,
             holdsSocket,
             keepsResultsApart,
           ]

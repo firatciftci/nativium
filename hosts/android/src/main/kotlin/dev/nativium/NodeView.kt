@@ -218,6 +218,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
   }
 
   fun recycle() {
+    for (isTransform in Tracks.PLAYED) play(isTransform, null)
     flags = 0
     clip = null
     blend = 0
@@ -443,7 +444,9 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     alpha = next
   }
 
-  fun playTransform(values: FloatArray?) {
+  fun play(isTransform: Boolean, values: FloatArray?) = if (isTransform) playTransform(values) else playOpacity(values?.get(0))
+
+  private fun playTransform(values: FloatArray?) {
     played = values
     if (values == null) {
       if (trackMatrix == null) return
@@ -463,7 +466,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     isQuiet = false
   }
 
-  fun playOpacity(value: Float?) {
+  private fun playOpacity(value: Float?) {
     if (value == trackAlpha) return
     trackAlpha = value
     isQuiet = true
