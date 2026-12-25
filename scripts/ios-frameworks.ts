@@ -15,6 +15,7 @@ import process from "node:process";
 import { buildCodecs } from "./build-codecs.ts";
 import { dawnCache, fetchDawn, iosDawn } from "./gpu/dawn.ts";
 import { installHermes } from "./hermes.ts";
+import { hostFeatures } from "./host-features.ts";
 import { didPackage } from "./packaged.ts";
 import {
   archives,
@@ -128,6 +129,7 @@ function buildCore(): void {
     "build",
     "-p",
     "nativium-core",
+    ...hostFeatures(["nativium-core"]),
     "--profile",
     "mobile",
     ...RUST_TARGETS.flatMap((target) => ["--target", target]),
@@ -258,6 +260,7 @@ function buildGL(): void {
       "build",
       "-p",
       "nativium-gl",
+      ...hostFeatures(["nativium-gl"]),
       "--profile",
       "mobile",
       "--target",
@@ -350,6 +353,7 @@ async function buildGPU(units: ReadonlyArray<string>): Promise<void> {
       "build",
       "-p",
       "nativium-gpu",
+      ...hostFeatures(["nativium-gpu"]),
       "--profile",
       "mobile",
       "--target",
@@ -548,6 +552,7 @@ function buildWasm(units: ReadonlyArray<string>): void {
       "build",
       "-p",
       "nativium-wasm",
+      ...hostFeatures(["nativium-wasm"]),
       "--release",
       "--target",
       slice.rust,
@@ -634,7 +639,6 @@ type Unit = {
   name: string;
   crate: string;
   directory: string;
-  features: Array<string>;
   frameworks: Array<string>;
   exports: Array<string>;
 };
@@ -644,7 +648,6 @@ const UNITS: Array<Unit> = [
     name: "NativiumAudio",
     crate: "nativium-audio",
     directory: "audio",
-    features: ["--features", "device"],
     frameworks: ["AudioToolbox", "AVFAudio", "CoreAudio", "Foundation"],
     exports: ["sn_unit_install", "sn_unit_set_post", "sn_unit_set_tracks"],
   },
@@ -652,7 +655,6 @@ const UNITS: Array<Unit> = [
     name: "NativiumRecorder",
     crate: "nativium-recorder",
     directory: "recorder",
-    features: [],
     frameworks: [
       "AudioToolbox",
       "CoreFoundation",
@@ -666,7 +668,6 @@ const UNITS: Array<Unit> = [
     name: "NativiumSubtle",
     crate: "nativium-crypto",
     directory: "crypto",
-    features: [],
     frameworks: [],
     exports: [
       "sn_aes_gcm",
@@ -697,7 +698,6 @@ const UNITS: Array<Unit> = [
     name: "NativiumWebP",
     crate: "nativium-webp",
     directory: "webp",
-    features: [],
     frameworks: [],
     exports: ["sn_webp_encode", "sn_webp_free"],
   },
@@ -714,7 +714,7 @@ async function buildUnits(units: ReadonlyArray<string>): Promise<void> {
         "build",
         "-p",
         unit.crate,
-        ...unit.features,
+        ...hostFeatures([unit.crate]),
         "--release",
         "--target",
         slice.rust,

@@ -16,6 +16,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { checkoutAt } from "./depot-tools.ts";
+import { writeHermesLicenses } from "./hermes-licenses.ts";
 
 const VERSION = "260318099.0.9";
 export const HERMES_COMMIT = "68272abc6b3079246c1972be443f595be07dde08";
@@ -617,6 +618,7 @@ async function build(): Promise<void> {
     return;
   }
   prepareSource();
+  writeHermesLicenses(source, HERMES_COMMIT);
   const android = startRemote(out);
   try {
     buildApple(out);
@@ -660,6 +662,11 @@ if (import.meta.main) {
       buildAndroid(artifacts());
       break;
     }
+    case "licenses": {
+      prepareSource();
+      writeHermesLicenses(source, HERMES_COMMIT);
+      break;
+    }
     case "cdp": {
       buildCdp();
       installAndPrune();
@@ -676,7 +683,7 @@ if (import.meta.main) {
         process.stdout.write(`Hermes ${hermesKey()}: ${artifacts()}\n`);
       } else
         throw new Error(
-          `unknown command ${command}; run scripts/hermes.ts to build, or scripts/hermes.ts install, cdp, compilers, android, or check <hermesc>`,
+          `unknown command ${command}; run scripts/hermes.ts to build, or scripts/hermes.ts install, cdp, compilers, android, licenses, or check <hermesc>`,
         );
     }
   }

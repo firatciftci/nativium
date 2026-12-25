@@ -6,6 +6,7 @@ dist/
 *.log
 *.node
 *.dylib
+/crates/node/npm/*/THIRD-PARTY-NOTICES.txt
 .claude/settings.local.json
 .claude/worktrees/
 .nativium/

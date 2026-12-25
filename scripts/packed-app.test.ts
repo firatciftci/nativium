@@ -15,6 +15,9 @@ import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { afterAll, expect, it } from "vitest";
+import { platform } from "#core/platform";
+import { bindingLicenses, notices } from "./licenses.ts";
+import { bindingLinked, listedIn, unlisted } from "./linked.ts";
 import { packPlan, root } from "./pack-sources.ts";
 import { packedApp, packedCli, pinnedPnpm, run } from "./packed-app.ts";
 
@@ -113,6 +116,29 @@ it("packs only into a folder that holds nothing else, and a part of the packages
     );
   for (const args of [["--for=linux", inTest("new")], ["--mac"], ["a", "b"]])
     expect(() => packPlan(args), args.join(" ")).toThrow("usage:");
+});
+
+it("lists everything this machine's binding links in its notices, and says what is missing", () => {
+  const licenses = bindingLicenses(platform);
+  const directory = path.join(root, "crates", "node", "npm", platform);
+  const linked = bindingLinked(platform);
+  const text = notices(licenses);
+  for (const addon of ["nativium.node", "nativium-gpu.node"])
+    expect(
+      unlisted(listedIn(text), linked, path.join(directory, addon)),
+    ).toEqual([]);
+  expect(text).toContain("Additional IP Rights Grant (Patents)");
+  expect(text).toMatch(
+    /^Source code: https:\/\/crates\.io\/crates\/selectors\//m,
+  );
+  const dropped = new Set(["taffy", "wasmtime", "libwebp-sys", "libvpx"]);
+  const rest = notices(licenses.filter(({ name }) => !dropped.has(name)));
+  expect(
+    unlisted(listedIn(rest), linked, null).map((name) => name.split(" ", 1)[0]),
+  ).toEqual(["libvpx", "libwebp-sys", "taffy", "wasmtime"]);
+  expect(() =>
+    unlisted(listedIn(text), linked, path.join(root, "LICENSE")),
+  ).toThrow("names no crate");
 });
 
 it("runs an app created from the packed packages, with a module installed from its tarball and one in its own folder, to its first frame", async () => {

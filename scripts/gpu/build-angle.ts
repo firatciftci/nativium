@@ -13,7 +13,12 @@ import path from "node:path";
 import process from "node:process";
 import { platform } from "#core/platform";
 import { DEPOT_TOOLS, fetchDepotTools } from "#scripts/depot-tools";
-import { gnNotices, writeNotices } from "#scripts/gn-licenses";
+import {
+  copiedNotices,
+  gnNotices,
+  NOTICES,
+  writeNotices,
+} from "#scripts/gn-licenses";
 
 export const ANGLE_REVISION = "13067911ee6f424c65b31ee781791a28c3916569";
 const CACHE = path.join(os.homedir(), ".cache", "nativium");
@@ -116,6 +121,14 @@ const HOSTED: Record<string, Array<string>> = {
   linux: ["linux-x64-gnu", "android-arm64", "android-x64"],
 };
 
+export function hasAngle(slice: string): boolean {
+  const revision = path.join(CACHE, "gpu", slice, "REVISION");
+  return (
+    existsSync(revision) &&
+    readFileSync(revision, "utf8").trim() === ANGLE_REVISION
+  );
+}
+
 const env = {
   ...process.env,
   PATH: `${DEPOT_TOOLS}${path.delimiter}${process.env.PATH ?? ""}`,
@@ -149,9 +162,9 @@ function fetch(names: Array<string>): void {
     `${text.trimEnd()}\ntarget_os = ${JSON.stringify(systems)}\n`,
   );
   const swiftshader = path.join(ANGLE, "third_party", "SwiftShader");
-  if (existsSync(swiftshader))
+  if (existsSync(path.join(swiftshader, "src")))
     run("git", ["checkout", "--", "src/Vulkan/BUILD.gn"], swiftshader);
-  run("gclient", ["sync", "-D", "--jobs", "8"]);
+  run("gclient", ["sync", "-D", "--no-history", "--shallow", "--jobs", "8"]);
   filterLikeChromium(path.join(swiftshader, "src", "Vulkan", "BUILD.gn"));
 }
 
@@ -168,16 +181,21 @@ function filterLikeChromium(file: string): void {
   );
 }
 
-function build(name: string, target: Target): void {
+function build(name: string, target: Target, isNoticesOnly: boolean): void {
   const out = path.join("out", name);
   run("gn", ["gen", out, `--args=${[...COMMON, ...target.args].join(" ")}`]);
-  const notices = gnNotices({
-    src: ANGLE,
-    out,
-    targets: ["//:libEGL", "//:libGLESv2"],
-    env,
-    project: { name: "angle", version: ANGLE_REVISION, files: ["LICENSE"] },
-  });
+  if (target.os === "ios" || target.os === "android")
+    writeNotices("angle", target.os, [
+      ...gnNotices({
+        src: ANGLE,
+        out,
+        targets: ["//:libEGL", "//:libGLESv2"],
+        env,
+        project: { name: "angle", version: ANGLE_REVISION, files: ["LICENSE"] },
+      }),
+      ...copiedNotices("angle"),
+    ]);
+  if (isNoticesOnly) return;
   run("ninja", [
     "-j",
     String(Math.max(os.availableParallelism() - 2, 1)),
@@ -195,15 +213,15 @@ function build(name: string, target: Target): void {
         recursive: true,
       });
   writeFileSync(path.join(destination, "REVISION"), `${ANGLE_REVISION}\n`);
-  writeNotices(destination, notices);
 }
 
 if (import.meta.main) {
-  const requested = process.argv.slice(2);
+  const args = process.argv.slice(2);
+  const requested = args.filter((arg) => arg !== NOTICES);
   const names =
     requested.length > 0 ? requested : (HOSTED[process.platform] ?? [platform]);
   for (const name of names)
     if (TARGETS[name] == null) throw new Error(`no ANGLE target named ${name}`);
   fetch(names);
-  for (const name of names) build(name, TARGETS[name]!);
+  for (const name of names) build(name, TARGETS[name]!, args.includes(NOTICES));
 }

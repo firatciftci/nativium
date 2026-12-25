@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -12,6 +13,8 @@ import {
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import type { License } from "#core/native/output";
+import { NOTICES, writeNotices } from "#scripts/gn-licenses";
 
 export const DAWN_REVISION = "012d339b80be5c3eed5222a915f866ab0c15958f";
 const DAWN_RELEASE = "v20261210.185708";
@@ -93,4 +96,118 @@ export async function fetchDawn(names: ReadonlyArray<string>): Promise<void> {
   }
 }
 
-if (import.meta.main) await fetchDawn(process.argv.slice(2));
+type Linked = {
+  name: string;
+  directory: string;
+  identifier: string;
+  files: Array<string>;
+  isInDawn?: boolean;
+};
+
+const ABSEIL: Linked = {
+  name: "abseil-cpp",
+  directory: "third_party/abseil-cpp",
+  identifier: "Apache-2.0",
+  files: ["LICENSE"],
+};
+const LINKED: Record<"ios" | "android", Array<Linked>> = {
+  ios: [ABSEIL],
+  android: [
+    ABSEIL,
+    {
+      name: "spirv-headers",
+      directory: "third_party/spirv-headers/src",
+      identifier: "MIT",
+      files: ["LICENSE"],
+    },
+    {
+      name: "spirv-tools",
+      directory: "third_party/spirv-tools/src",
+      identifier: "Apache-2.0",
+      files: ["LICENSE"],
+    },
+    {
+      name: "vulkan-headers",
+      directory: "third_party/vulkan-headers/src",
+      identifier: "Apache-2.0 OR MIT",
+      files: ["LICENSE.md", "LICENSES/MIT.txt"],
+    },
+    {
+      name: "vulkan-utility-libraries",
+      directory: "third_party/vulkan-utility-libraries/src",
+      identifier: "Apache-2.0",
+      files: ["LICENSES/Apache-2.0.txt"],
+    },
+    {
+      name: "egl-registry",
+      directory: "third_party/EGL-Registry/src",
+      identifier: "Apache-2.0 AND MIT",
+      files: ["third_party/EGL-Registry/LICENSE"],
+      isInDawn: true,
+    },
+    {
+      name: "opengl-registry",
+      directory: "third_party/OpenGL-Registry/src",
+      identifier: "MIT AND Apache-2.0",
+      files: ["third_party/OpenGL-Registry/LICENSE"],
+      isInDawn: true,
+    },
+  ],
+};
+
+async function source(
+  repository: string,
+  revision: string,
+  file: string,
+): Promise<string> {
+  const url = `${repository}/+/${revision}/${file}?format=TEXT`;
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`${url}: ${response.status}`);
+  return Buffer.from(await response.text(), "base64").toString("utf8");
+}
+
+async function sourceText(
+  repository: string,
+  revision: string,
+  files: Array<string>,
+): Promise<string> {
+  const texts = await Promise.all(
+    files.map(async (file) => source(repository, revision, file)),
+  );
+  return texts.map((text) => text.trim()).join("\n\n");
+}
+
+async function writeDawnNotices(): Promise<void> {
+  const repository = "https://dawn.googlesource.com/dawn";
+  const pins = await source(repository, DAWN_REVISION, "DEPS");
+  const dawn: License = {
+    name: "dawn",
+    version: DAWN_REVISION,
+    identifier: "BSD-3-Clause AND Apache-2.0",
+    text: await sourceText(repository, DAWN_REVISION, ["LICENSE"]),
+  };
+  for (const platform of ["ios", "android"] as const) {
+    const notices = [dawn];
+    const linked = LINKED[platform];
+    for (const { name, directory, identifier, files, isInDawn } of linked) {
+      const pin = new RegExp(
+        String.raw`'${directory}': \{\s*'url': '\{chromium_git\}([^@']+)@([\da-f]{40})'`,
+      ).exec(pins);
+      const [, route, version] = pin ?? [];
+      if (route == null || version == null)
+        throw new Error(`Dawn's DEPS has no ${directory}`);
+      const origin = `https://chromium.googlesource.com${route}`;
+      const text = await (isInDawn === true
+        ? sourceText(repository, DAWN_REVISION, files)
+        : sourceText(origin, version, files));
+      notices.push({ name, version, identifier, text });
+    }
+    writeNotices("dawn", platform, notices);
+  }
+}
+
+if (import.meta.main) {
+  const args = process.argv.slice(2);
+  if (args.includes(NOTICES)) await writeDawnNotices();
+  await fetchDawn(args.filter((arg) => arg !== NOTICES));
+}

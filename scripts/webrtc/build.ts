@@ -13,7 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { DEPOT_TOOLS, fetchDepotTools } from "#scripts/depot-tools";
-import { gnNotices, writeNotices } from "#scripts/gn-licenses";
+import { gnNotices, NOTICES, writeNotices } from "#scripts/gn-licenses";
 
 export const WEBRTC_REVISION = "af168e84bf68c2224eb4646cb142d0552276cf8e";
 const BRANCH = "refs/branch-heads/8195";
@@ -199,21 +199,27 @@ function copyHeaders(from: string, to: string): void {
   }
 }
 
-function build(name: string, target: Target): void {
+function build(name: string, target: Target, isNoticesOnly: boolean): void {
   addTarget(target.deps);
   const out = path.join("out", name);
   run("gn", ["gen", out, `--args=${[...COMMON, ...target.args].join(" ")}`]);
-  const notices = gnNotices({
-    src: SRC,
-    out,
-    targets: ["//:nativium"],
-    env,
-    project: {
-      name: "libwebrtc",
-      version: WEBRTC_REVISION,
-      files: ["LICENSE", "PATENTS"],
-    },
-  });
+  if (target.os !== "mac")
+    writeNotices(
+      "libwebrtc",
+      target.os,
+      gnNotices({
+        src: SRC,
+        out,
+        targets: ["//:nativium"],
+        env,
+        project: {
+          name: "libwebrtc",
+          version: WEBRTC_REVISION,
+          files: ["LICENSE", "PATENTS"],
+        },
+      }),
+    );
+  if (isNoticesOnly) return;
   run("ninja", [
     "-j",
     String(Math.max(os.availableParallelism() - 2, 1)),
@@ -235,19 +241,20 @@ function build(name: string, target: Target): void {
   headers(destination);
   cpSync(path.join(SRC, out, "args.gn"), path.join(destination, "args.gn"));
   writeFileSync(path.join(destination, "REVISION"), `${WEBRTC_REVISION}\n`);
-  writeNotices(destination, notices);
 }
 
 if (import.meta.main) {
-  const requested = process.argv.slice(2);
+  const args = process.argv.slice(2);
+  const isNoticesOnly = args.includes(NOTICES);
+  const requested = args.filter((arg) => arg !== NOTICES);
   const names =
     requested.length > 0 ? requested : (HOSTED[process.platform] ?? []);
   for (const name of names)
     if (TARGETS[name] == null)
       throw new Error(`no WebRTC target named ${name}`);
   fetch(names);
-  for (const name of names) build(name, TARGETS[name]!);
-  if (names.includes("darwin-arm64")) {
+  for (const name of names) build(name, TARGETS[name]!, isNoticesOnly);
+  if (!isNoticesOnly && names.includes("darwin-arm64")) {
     const unit = await import("./unit.ts");
     unit.buildHeadless();
   }

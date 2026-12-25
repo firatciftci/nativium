@@ -37,4 +37,7 @@ export function checkoutAt(
 
 export function fetchDepotTools(): void {
   checkoutAt(DEPOT_TOOLS, REPOSITORY, REVISION);
+  execFileSync(path.join(DEPOT_TOOLS, "ensure_bootstrap"), {
+    stdio: ["ignore", "inherit", "inherit"],
+  });
 }

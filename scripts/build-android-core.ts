@@ -5,6 +5,7 @@ import path from "node:path";
 import process from "node:process";
 import { buildCodecs } from "./build-codecs.ts";
 import { HERMES_COMMIT } from "./hermes.ts";
+import { hostFeatures } from "./host-features.ts";
 
 const PACKAGE_FLAG = "--package=";
 const JSI_ONLY = "--jsi-only";
@@ -28,9 +29,6 @@ const UNWINDING = new Set([
   "nativium-wasm",
   "nativium-recorder",
 ]);
-const FEATURES: Record<string, Array<string>> = {
-  "nativium-audio": ["--features", "device"],
-};
 const profile = UNWINDING.has(crate) ? "release" : "mobile";
 
 const TRIPLES: Record<string, string> = {
@@ -75,7 +73,7 @@ for (const [index, abi] of built) {
       "build",
       "-p",
       crate,
-      ...(FEATURES[crate] ?? []),
+      ...hostFeatures([crate]),
       "--profile",
       profile,
       "--target",

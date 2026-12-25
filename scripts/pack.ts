@@ -1,5 +1,4 @@
 import { cpSync, existsSync, rmSync } from "node:fs";
-import { homedir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { forgetMovedBuild } from "#cli/android";
@@ -7,9 +6,11 @@ import { run } from "#cli/hosts";
 import { OPTIONAL_UNITS } from "#cli/ios";
 import { writeHostSpecs } from "#cli/specs";
 import { platform } from "#core/platform";
+import { hasAngle } from "./gpu/build-angle.ts";
 import { prepareFrameworks } from "./ios-frameworks.ts";
 import { buildHost } from "./ios-host.ts";
-import { writeHostLicenses } from "./licenses.ts";
+import { writeBinaryNotices, writeHostLicenses } from "./licenses.ts";
+import { checkBindingNotices, checkHostNotices } from "./linked.ts";
 import {
   bindingPackage,
   BINDINGS,
@@ -34,12 +35,12 @@ const PACKED = isForWindows
   : isForThisMac
     ? [platform]
     : BINDINGS;
-const ANGLE = {
-  "ios-arm64": "libGLESv2.framework",
-  "iossim-arm64": "libGLESv2.framework",
-  "android-arm64": "libGLESv2_angle.so",
-  "android-x64": "libGLESv2_angle.so",
-};
+const DEVICE_SLICES = [
+  "ios-arm64",
+  "iossim-arm64",
+  "android-arm64",
+  "android-x64",
+];
 const COMPILERS = [
   "osx-bin/hermesc",
   "linux64-bin/hermesc",
@@ -52,11 +53,10 @@ const SKIPPED = new Set(
 const versions = versionsOf([...SOURCES, ...NATIVE]);
 
 function checkLibraries(): void {
-  const cache = path.join(homedir(), ".cache", "nativium", "gpu");
-  for (const [slice, library] of Object.entries(ANGLE)) {
-    if (!existsSync(path.join(cache, slice, library)))
+  for (const slice of DEVICE_SLICES) {
+    if (!hasAngle(slice))
       throw new Error(
-        `ANGLE isn't built for ${slice}, so the packages would have no WebGL; run pnpm gpu:angle ${slice}`,
+        `ANGLE isn't built for ${slice} at the pinned revision, so the packages would have no WebGL, or an older one; run pnpm gpu:angle ${slice}`,
       );
     if (!hasWebRTC(slice))
       throw new Error(
@@ -128,6 +128,10 @@ cpSync(
   { recursive: true },
 );
 writeHostLicenses();
+writeBinaryNotices(PACKED);
+for (const name of PACKED) checkBindingNotices(name);
+if (!isForWindows)
+  for (const target of ["ios", "android"] as const) checkHostNotices(target);
 emptyPack(out);
 for (const directory of [
   ...SOURCES.map((directory) => {

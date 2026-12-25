@@ -143,6 +143,27 @@ if (!existsSync(media3License))
     ),
   );
 
+const libvpx = {
+  name: `libvpx-${LIBVPX}`,
+  licenses: ["LICENSE", "PATENTS"],
+  unpack: async () =>
+    unpack(
+      `libvpx-${LIBVPX}`,
+      `https://github.com/webmproject/libvpx/archive/refs/tags/v${LIBVPX}.tar.gz`,
+      "1020f184046187baa2985dbde38e0691f49c44088bca7a1842b0236c6081dc0a",
+    ),
+};
+const dav1d = {
+  name: `dav1d-${DAV1D}`,
+  licenses: ["COPYING"],
+  unpack: async () =>
+    unpack(
+      `dav1d-${DAV1D}`,
+      `https://downloads.videolan.org/pub/videolan/dav1d/${DAV1D}/dav1d-${DAV1D}.tar.xz`,
+      "ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e",
+    ),
+};
+
 for (const abi of abis) {
   const target = TARGETS[abi];
   if (target == null) throw new Error(`unsupported ABI ${abi}`);
@@ -158,19 +179,20 @@ for (const abi of abis) {
     RANLIB: path.join(bin, "llvm-ranlib"),
   };
   const prefix = path.join(cache, abi);
+  for (const { name, licenses, unpack: fetchSource } of [libvpx, dav1d])
+    for (const license of licenses) {
+      const file = path.join(prefix, "licenses", name, license);
+      if (!existsSync(file))
+        cpSync(path.join(await fetchSource(), license), file);
+    }
 
   if (!existsSync(path.join(prefix, "lib", "libvpx.a"))) {
     const build = path.join(cache, "build", `libvpx-${abi}`);
     rmSync(build, { recursive: true, force: true });
     mkdirSync(build, { recursive: true });
     const env = { ...process.env, ...tools, CROSS: "" };
-    const libvpx = await unpack(
-      `libvpx-${LIBVPX}`,
-      `https://github.com/webmproject/libvpx/archive/refs/tags/v${LIBVPX}.tar.gz`,
-      "1020f184046187baa2985dbde38e0691f49c44088bca7a1842b0236c6081dc0a",
-    );
     execFileSync(
-      path.join(libvpx, "configure"),
+      path.join(await libvpx.unpack(), "configure"),
       [
         ...target.vpx,
         `--prefix=${prefix}`,
@@ -201,11 +223,6 @@ for (const abi of abis) {
   const build = path.join(cache, "build", `dav1d-${abi}`);
   rmSync(build, { recursive: true, force: true });
   mkdirSync(build, { recursive: true });
-  const dav1d = await unpack(
-    `dav1d-${DAV1D}`,
-    `https://downloads.videolan.org/pub/videolan/dav1d/${DAV1D}/dav1d-${DAV1D}.tar.xz`,
-    "ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e",
-  );
   const crossFile = path.join(build, "cross.meson");
   writeFileSync(
     crossFile,
@@ -230,7 +247,7 @@ for (const abi of abis) {
       `meson@${MESON}`,
       "setup",
       build,
-      dav1d,
+      await dav1d.unpack(),
       `--cross-file=${crossFile}`,
       `--prefix=${prefix}`,
       "--libdir=lib",
@@ -247,7 +264,16 @@ for (const abi of abis) {
 }
 
 const out = path.join(outDir, "decoders");
-for (const abi of abis)
+const licenses = path.join(out, "licenses");
+rmSync(licenses, { recursive: true, force: true });
+for (const abi of abis) {
   cpSync(path.join(cache, abi), path.join(out, abi), { recursive: true });
+  cpSync(path.join(cache, abi, "licenses"), licenses, { recursive: true });
+}
+for (const source of [cpuFeatures, media3])
+  cpSync(
+    path.join(source, "LICENSE"),
+    path.join(licenses, path.basename(source), "LICENSE"),
+  );
 cpSync(cpuFeatures, path.join(out, "cpu_features"), { recursive: true });
 cpSync(media3, path.join(out, "media3"), { recursive: true });

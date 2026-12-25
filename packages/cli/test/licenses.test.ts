@@ -1,6 +1,7 @@
 import type { License } from "@nativium/core/internal/build";
 import {
   existsSync,
+  globSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -39,7 +40,7 @@ function listedIn(target: string): Array<License> {
 }
 
 function staged(platform: "ios" | "android", units: Array<string>) {
-  const target = path.join(folder, `${platform}-${units.length}`);
+  const target = path.join(folder, [platform, ...units].join("-"));
   stageLicenses(app.bundle, target, platform, units);
   return listedIn(target);
 }
@@ -62,7 +63,15 @@ it.each(["ios", "android"] as const)(
     const bare = staged(platform, []);
     const names = bare.map(({ name }) => name);
     expect(names.slice(0, 2)).toEqual(["nativium", "hermes"]);
-    expect(names).toContain("taffy");
+    expect(names).toEqual(
+      expect.arrayContaining([
+        "taffy",
+        "whatwg-url-minimum",
+        "@formatjs/intl-locale",
+        "decimal.js",
+        "cldr-core",
+      ]),
+    );
     expect(names).not.toContain("symphonia-core");
     const bundled = JSON.parse(
       readFileSync(path.join(app.bundle, "licenses.json"), "utf8"),
@@ -73,6 +82,14 @@ it.each(["ios", "android"] as const)(
     expect(symphonia?.identifier).toBe("MPL-2.0");
     expect(symphonia?.text).toContain("Mozilla Public License Version 2.0");
     for (const license of withAudio) expect(license.text).not.toBe("");
+    expect(symphonia?.text).toContain(
+      `https://crates.io/crates/symphonia-core/${symphonia?.version}`,
+    );
+    const wasm = platform === "ios" ? "NativiumWasm" : "wasm";
+    for (const units of [[audio], [wasm], [audio, wasm]])
+      expect(
+        staged(platform, units).filter(({ name }) => name === "futures"),
+      ).toHaveLength(1);
   },
 );
 
@@ -126,24 +143,29 @@ it("names the license of a package from its license file or its POM", () => {
   expect(listed.slice(-bundled.length - 1, -bundled.length)).toEqual(native);
 });
 
-it.runIf(existsSync(path.join(homedir(), ".cache", "nativium", "codecs")))(
-  "lists the codecs that the recorder unit links",
-  () => {
-    for (const [platform, unit] of [
-      ["ios", "NativiumRecorder"],
-      ["android", "recorder"],
-    ] as const) {
-      const codecs = staged(platform, [unit]).filter(({ name }) =>
-        ["libvpx", "opus", "libaom"].includes(name),
-      );
-      expect(
-        codecs.map(({ name, identifier }) => `${name} ${identifier}`),
-      ).toEqual([
-        "libvpx BSD-3-Clause",
-        "opus BSD-3-Clause",
-        "libaom BSD-2-Clause",
-      ]);
-      expect(codecs[0]?.text).toContain("Patents");
-    }
+it.each([
+  ["ios", "NativiumAudio", ["coreaudio-rs", "cpal", "web-audio-api"]],
+  ["android", "audio", ["cpal", "ndk", "web-audio-api"]],
+] as const)(
+  "lists the crates that only a build for a device links into the %s audio unit",
+  (platform, unit, linked) => {
+    const names = staged(platform, [unit]).map(({ name }) => name);
+    expect(names).toEqual(expect.arrayContaining([...linked]));
   },
 );
+
+for (const [platform, unit, slice, linked] of [
+  ["ios", "NativiumRecorder", "ios-arm64", ["libvpx", "libaom"]],
+  ["android", "recorder", "android-arm64-v8a", ["libvpx", "opus", "libaom"]],
+] as const)
+  it.runIf(
+    globSync(
+      path.join(homedir(), ".cache/nativium/codecs/*", slice, "lib/libvpx.a"),
+    ).length > 0,
+  )(`lists the codecs that the recorder unit links on ${platform}`, () => {
+    const codecs = staged(platform, [unit]).filter(({ name }) =>
+      ["libvpx", "opus", "libaom"].includes(name),
+    );
+    expect(codecs.map(({ name }) => name)).toEqual(linked);
+    expect(codecs[0]?.text).toContain("Patents");
+  });

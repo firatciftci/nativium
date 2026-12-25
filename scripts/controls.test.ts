@@ -817,6 +817,10 @@ function binding(lib: string, extra: Record<string, string> = {}): string {
       path.join(repo, "scripts/build-node.ts"),
       "utf8",
     ),
+    "scripts/binding-targets.ts": readFileSync(
+      path.join(repo, "scripts/binding-targets.ts"),
+      "utf8",
+    ),
     "scripts/build-codecs.ts":
       "export function hostSlice(): null {\n  return null;\n}\n\nexport async function buildCodecs(): Promise<void> {}\n",
     "scripts/webrtc/unit.ts": "export function refreshHeadless(): void {}\n",
@@ -1204,7 +1208,11 @@ control(
     });
     git(root, ["init", "-q"]);
     mkdirSync(path.join(root, "scripts"));
-    for (const script of ["scripts/hermes.ts", "scripts/depot-tools.ts"])
+    for (const script of [
+      "scripts/hermes.ts",
+      "scripts/hermes-licenses.ts",
+      "scripts/depot-tools.ts",
+    ])
       copyFileSync(path.join(repo, script), path.join(root, script));
     const key = hermesKey(root);
     const home = scratch({});

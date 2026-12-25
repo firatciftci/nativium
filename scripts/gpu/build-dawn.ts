@@ -13,7 +13,6 @@ import path from "node:path";
 import process from "node:process";
 import { platform } from "#core/platform";
 import { DEPOT_TOOLS, fetchDepotTools } from "#scripts/depot-tools";
-import { gnNotices, writeNotices } from "#scripts/gn-licenses";
 import { DAWN_REVISION } from "./dawn.ts";
 
 const CACHE = path.join(os.homedir(), ".cache", "nativium");
@@ -75,7 +74,7 @@ function checkout(systems: Array<string>): void {
     `${readFileSync(path.join(DAWN, "scripts", "standalone.gclient"), "utf8").trimEnd()}\ntarget_os = ${JSON.stringify(systems)}\n`,
   );
   const swiftshader = path.join(DAWN, "third_party", "swiftshader");
-  if (existsSync(swiftshader))
+  if (existsSync(path.join(swiftshader, "src")))
     run("git", ["checkout", "--", "src/Vulkan/BUILD.gn"], swiftshader);
   run("gclient", ["sync", "-D", "--jobs", "8"]);
   filterLikeChromium(path.join(swiftshader, "src", "Vulkan", "BUILD.gn"));
@@ -103,13 +102,6 @@ function build(name: string): void {
     `target_cpu="${target.cpu}"`,
   ];
   run("gn", ["gen", out, `--args=${args.join(" ")}`]);
-  const notices = gnNotices({
-    src: DAWN,
-    out,
-    targets: [`//${OUTPUTS[0] ?? ""}`],
-    env,
-    project: { name: "dawn", version: DAWN_REVISION, files: ["LICENSE"] },
-  });
   run("ninja", [
     "-j",
     String(Math.max(os.availableParallelism() - 2, 1)),
@@ -128,7 +120,6 @@ function build(name: string): void {
     )
       cpSync(path.join(DAWN, out, entry), path.join(destination, entry));
   writeFileSync(path.join(destination, "REVISION"), `${DAWN_REVISION}\n`);
-  writeNotices(destination, notices);
 }
 
 const requested = process.argv.slice(2);

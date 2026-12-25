@@ -4,6 +4,7 @@
   "license": "MIT",
   "main": "nativium.node",
   "files": [
+    "THIRD-PARTY-NOTICES.txt",
     "nativium-gpu.node",
     "nativium.node"
   ],

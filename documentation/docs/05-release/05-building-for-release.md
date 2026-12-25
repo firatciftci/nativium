@@ -225,7 +225,7 @@ On iOS, the app's `Info.plist` sets `ITSAppUsesNonExemptEncryption` to `false`, 
 
 The build writes `licenses.json` next to your app's other files. It lists the npm packages in your bundle, which Vite's [`build.license`](https://vite.dev/config/build-options#build-license) collects.
 
-On iOS and Android, the file also lists the native code the app links to: Nativium itself, Hermes, the engine's Rust crates (such as Taffy and Wasmtime), and the video and audio codecs used for recording and playback. It also lists the iOS app's Swift packages (such as Nuke) or the Android app's Maven libraries.
+On iOS and Android, the file also lists the native code the app links to: Nativium itself, Hermes, the engine's Rust crates (such as Taffy and Wasmtime), the JavaScript behind `Intl` and other web APIs, and the video and audio codecs used for recording and playback. It also lists the iOS app's Swift packages (such as Nuke) or the Android app's Maven libraries.
 
 For Maven libraries, each entry includes the license name and URL from the library's POM file instead of the full license text, as Google's `oss-licenses-plugin` does.
 
@@ -240,12 +240,17 @@ Each entry follows Vite's license metadata format:
 }
 ```
 
-The app serves the file at its origin, so you can use the same code to display licenses on every platform:
+Most of these licenses require you to give people their text along with your app, and writing the file doesn't do that by itself. Add a screen that shows it, such as a **Licenses** link in your app's settings. The app serves the file at its origin, so the same code works on every platform:
 
 ```ts
 const response = await fetch(`${import.meta.env.BASE_URL}licenses.json`);
 const licenses = await response.json();
+document.querySelector("pre")!.textContent = licenses
+  .map(({ name, version, text }) => `${name} ${version}\n\n${text}`)
+  .join("\n\n");
 ```
+
+Keep each entry's full text. For libraries under the MPL-2.0, it starts with the link to their source code that the license requires.
 
 To name the file differently on the web, set `build.license` in your Vite config. Native builds always write `licenses.json`, which dev servers don't serve.
 

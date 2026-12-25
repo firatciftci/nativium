@@ -142,7 +142,7 @@
   track: gpu
 
 - file: packages/cli/test/licenses.test.ts
-  match: it.runIf(existsSync(path.join(homedir(), ".cache", "nativium", "codecs")))
+  match: it.runIf(
   kind: environment guard
   reason: Needs the codec builds (scripts/build-codecs.ts), which only the Macs that build the iOS and Android units have.
   track: frameworks

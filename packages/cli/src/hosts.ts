@@ -355,14 +355,20 @@ export function stageLicenses(
 ): void {
   const licenses = hostLicenses(platform);
   const bundled = path.join(bundle, LICENSES);
-  const listed = JSON.stringify([
+  const listed = [
     ...(licenses[""] ?? []),
     ...units.flatMap((unit) => licenses[unit] ?? []),
     ...native,
     ...(existsSync(bundled)
       ? (JSON.parse(readFileSync(bundled, "utf8")) as Array<License>)
       : []),
-  ]);
+  ];
+  const unique = new Map(
+    listed.map((license) => [JSON.stringify(license), license]),
+  );
   rmSync(path.join(target, LICENSES), { force: true });
-  write(path.join(target, `${LICENSES}.gz`), gzipSync(listed, { level: 9 }));
+  write(
+    path.join(target, `${LICENSES}.gz`),
+    gzipSync(JSON.stringify([...unique.values()]), { level: 9 }),
+  );
 }
