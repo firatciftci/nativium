@@ -1,6 +1,6 @@
 # Patches
 
-This folder holds Wasmtime 51.0.1 from crates.io (Apache-2.0 with the LLVM exception, see LICENSE), which `crates/wasm` uses through `[patch.crates-io]` in the workspace Cargo.toml. The patches let the embedder keep wasm's atomic waiters in its JavaScript engine's waiter list (so that wasm and `Atomics` wake each other) and let shared memories grow. Drop this folder once a Wasmtime release ships an equivalent.
+This folder holds Wasmtime 51.0.2 from crates.io (Apache-2.0 with the LLVM exception, see LICENSE), which `crates/wasm` uses through `[patch.crates-io]` in the workspace Cargo.toml. The patches let the embedder keep wasm's atomic waiters in its JavaScript engine's waiter list (so that wasm and `Atomics` wake each other) and let shared memories grow. Drop this folder once a Wasmtime release ships an equivalent.
 
 - `Cargo.toml`: the `readme` key is removed, so the copy needs no README. The `tests` folder and `proptest-regressions` aren't copied.
 - `src/runtime/vm/memory/shared_memory.rs`: `AtomicsHooks` and `set_atomics_hooks` let the embedder handle `memory.atomic.wait32`, `memory.atomic.wait64`, and `memory.atomic.notify` on shared memories after Wasmtime checks the address. When the wait hook returns `None`, the wait falls back to Wasmtime's parking spot. A notify wakes the hook's waiters first, then up to the rest of `count` from the parking spot. `src/runtime/vm/memory.rs`, `src/runtime/vm.rs`, and `src/runtime/memory.rs` export both from the crate root.
