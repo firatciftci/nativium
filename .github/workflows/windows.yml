@@ -219,7 +219,6 @@ jobs:
           --exclude packages/core/test/editor.test.ts
           --exclude packages/core/test/url.test.ts
           --exclude packages/core/test/wasm-packages.test.ts
-          --exclude packages/cli/test/token.test.ts
       - name: Web build of the counter
         if: ${{ !cancelled() && inputs.files == '' && steps.binding.outcome == 'success' }}
         run: pnpm --filter counter build

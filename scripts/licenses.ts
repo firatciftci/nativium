@@ -425,8 +425,10 @@ export function hostLicenses(
   return out;
 }
 
-export function writeHostLicenses(): void {
-  for (const platform of ["ios", "android"] as const)
+const PLATFORMS: Array<Platform> = ["ios", "android"];
+
+export function writeHostLicenses(platforms = PLATFORMS): void {
+  for (const platform of platforms)
     writeFileSync(
       path.join(root, "hosts", platform, "licenses.json"),
       `${JSON.stringify(hostLicenses(platform))}\n`,
@@ -506,4 +508,7 @@ export function writeBinaryNotices(bindings: Array<string>): void {
   );
 }
 
-if (process.argv[1] === import.meta.filename) writeHostLicenses();
+if (process.argv[1] === import.meta.filename)
+  writeHostLicenses(
+    PLATFORMS.filter((platform) => process.argv.includes(platform)),
+  );

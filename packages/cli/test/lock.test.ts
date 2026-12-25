@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { lockDirectory } from "nativium/internal/hosts";
 
 const HOSTS = new URL("../src/hosts.ts", import.meta.url).href;
@@ -59,9 +59,13 @@ it("takes over a lock whose build has exited", () => {
   const { pid } = spawnSync(process.execPath, ["-e", ""]);
   mkdirSync(path.join(directory, ".build-lock"));
   writeFileSync(path.join(directory, ".build-lock", "pid"), String(pid));
-  const started = Date.now();
-  lockDirectory(directory)();
-  expect(Date.now() - started).toBeLessThan(200);
+  const wait = vi.spyOn(Atomics, "wait");
+  try {
+    lockDirectory(directory, 0)();
+    expect(wait).not.toHaveBeenCalled();
+  } finally {
+    wait.mockRestore();
+  }
   expect(readdirSync(directory)).toEqual([]);
 });
 

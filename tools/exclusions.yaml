@@ -1687,5 +1687,5 @@
 - file: packages/cli/test/token.test.ts
   match: runIf(process.platform === "win32")
   kind: environment guard
-  reason: Windows has no file modes, so there the test reads the file's access list with icacls.
+  reason: Windows has no file modes, so there the test reads the file's access list.
   track: release

@@ -286,7 +286,7 @@ function hostLicenses(
 ): Record<string, Array<License>> {
   const native = host(platform);
   if (native.checkout != null)
-    run(process.execPath, ["scripts/licenses.ts"], native.checkout);
+    run(process.execPath, ["scripts/licenses.ts", platform], native.checkout);
   return JSON.parse(
     readFileSync(path.join(native.directory, LICENSES), "utf8"),
   ) as Record<string, Array<License>>;

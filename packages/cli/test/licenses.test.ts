@@ -59,9 +59,8 @@ it("lists the bundle's npm packages, as Vite's build.license does", () => {
 it.each(["ios", "android"] as const)(
   "adds the native components that the %s app links to the bundle's licenses",
   (platform) => {
-    const audio = platform === "ios" ? "NativiumAudio" : "audio";
-    const bare = staged(platform, []);
-    const names = bare.map(({ name }) => name);
+    const licenses = staged(platform, []);
+    const names = licenses.map(({ name }) => name);
     expect(names.slice(0, 2)).toEqual(["nativium", "hermes"]);
     expect(names).toEqual(
       expect.arrayContaining([
@@ -76,22 +75,40 @@ it.each(["ios", "android"] as const)(
     const bundled = JSON.parse(
       readFileSync(path.join(app.bundle, "licenses.json"), "utf8"),
     ) as Array<License>;
-    expect(bare.slice(-bundled.length)).toEqual(bundled);
-    const withAudio = staged(platform, [audio]);
-    const symphonia = withAudio.find(({ name }) => name === "symphonia-core");
+    expect(licenses.slice(-bundled.length)).toEqual(bundled);
+  },
+);
+
+it.each([
+  ["ios", "NativiumAudio", ["coreaudio-rs", "cpal", "web-audio-api"]],
+  ["android", "audio", ["cpal", "ndk", "web-audio-api"]],
+] as const)(
+  "adds the crates that a build for an %s device links into %s, with the source of an MPL one",
+  (platform, unit, linked) => {
+    const licenses = staged(platform, [unit]);
+    expect(licenses.map(({ name }) => name)).toEqual(
+      expect.arrayContaining([...linked]),
+    );
+    for (const license of licenses) expect(license.text).not.toBe("");
+    const symphonia = licenses.find(({ name }) => name === "symphonia-core");
     expect(symphonia?.identifier).toBe("MPL-2.0");
     expect(symphonia?.text).toContain("Mozilla Public License Version 2.0");
-    for (const license of withAudio) expect(license.text).not.toBe("");
     expect(symphonia?.text).toContain(
       `https://crates.io/crates/symphonia-core/${symphonia?.version}`,
     );
-    const wasm = platform === "ios" ? "NativiumWasm" : "wasm";
-    for (const units of [[audio], [wasm], [audio, wasm]])
-      expect(
-        staged(platform, units).filter(({ name }) => name === "futures"),
-      ).toHaveLength(1);
+    expect(licenses.filter(({ name }) => name === "futures")).toHaveLength(1);
   },
 );
+
+it.each([
+  ["ios", ["NativiumWasm"]],
+  ["ios", ["NativiumAudio", "NativiumWasm"]],
+  ["android", ["wasm"]],
+  ["android", ["audio", "wasm"]],
+] as const)("lists a crate once on %s with %j", (platform, units) => {
+  const licenses = staged(platform, [...units]);
+  expect(licenses.filter(({ name }) => name === "futures")).toHaveLength(1);
+});
 
 it("names the license of a package from its license file or its POM", () => {
   expect(licenseIdentifier("The Apache Software License, Version 2.0")).toBe(
@@ -142,17 +159,6 @@ it("names the license of a package from its license file or its POM", () => {
   ) as Array<License>;
   expect(listed.slice(-bundled.length - 1, -bundled.length)).toEqual(native);
 });
-
-it.each([
-  ["ios", "NativiumAudio", ["coreaudio-rs", "cpal", "web-audio-api"]],
-  ["android", "audio", ["cpal", "ndk", "web-audio-api"]],
-] as const)(
-  "lists the crates that only a build for a device links into the %s audio unit",
-  (platform, unit, linked) => {
-    const names = staged(platform, [unit]).map(({ name }) => name);
-    expect(names).toEqual(expect.arrayContaining([...linked]));
-  },
-);
 
 for (const [platform, unit, slice, linked] of [
   ["ios", "NativiumRecorder", "ios-arm64", ["libvpx", "libaom"]],

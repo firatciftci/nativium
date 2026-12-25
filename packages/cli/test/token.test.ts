@@ -11,12 +11,20 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { hostname, tmpdir, userInfo } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
-import { afterAll, expect, it, vi } from "vitest";
+import { promisify, stripVTControlCharacters } from "node:util";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { ENV, stop } from "./frameworks/harness.ts";
 import { copyApp } from "./frameworks/release.ts";
 
@@ -49,7 +57,7 @@ async function dev(
   let text = "";
   for (const stream of [child.stdout, child.stderr])
     stream.on("data", (chunk: Uint8Array) => {
-      text += String(chunk);
+      text += stripVTControlCharacters(String(chunk));
     });
   const url = await vi.waitFor(
     () => {
@@ -164,30 +172,83 @@ it("gives a project one private token that dev, drive, and hot reload use on the
   expect(await canConnect(second.url, `?token=${token}`)).toBe(true);
 }, 300_000);
 
-it.runIf(process.platform === "win32")(
-  "leaves the token to the user, the administrators, and the system in a project in the user's folder on Windows",
-  () => {
+function readersOf(target: string): Array<string> {
+  const listed = execFileSync(
+    "powershell",
+    [
+      "-NoProfile",
+      "-Command",
+      "(Get-Acl -LiteralPath $env:TARGET).Access | ForEach-Object { $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value }",
+    ],
+    { encoding: "utf8", env: { ...env, TARGET: target } },
+  );
+  return [...new Set(listed.trim().split(/\s+/))].toSorted((a, b) =>
+    a.localeCompare(b),
+  );
+}
+
+describe.runIf(process.platform === "win32")("the token on Windows", () => {
+  const project = path.join(
+    path.parse(tmpdir()).root,
+    `nativium-token-${process.pid}`,
+  );
+  const secret = path.join(project, ".nativium", "token");
+  const USERS = "S-1-5-32-545";
+
+  beforeEach(() => {
+    mkdirSync(project, { recursive: true });
     vi.stubEnv("NATIVIUM_DEV_TOKEN", "");
-    const project = mkdtempSync(path.join(tmpdir(), "nativium-token-"));
-    try {
-      projectToken(project);
-      const secret = path.join(project, ".nativium", "token");
-      const listed = execFileSync("icacls", [secret], { encoding: "utf8" });
-      const readers = listed
-        .replace(secret, "")
-        .split("\n")
-        .flatMap((line) => /^\s*(\S.*?):\(/.exec(line)?.[1] ?? []);
-      expect(readers.toSorted((a, b) => a.localeCompare(b))).toEqual([
-        String.raw`BUILTIN\Administrators`,
-        String.raw`NT AUTHORITY\SYSTEM`,
-        `${hostname()}\\${userInfo().username}`,
-      ]);
-    } finally {
-      vi.unstubAllEnvs();
-      rmSync(project, { recursive: true, force: true });
-    }
-  },
-);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    rmSync(project, { recursive: true, force: true });
+  });
+
+  it("is readable by the user, the administrators, and the system, in a folder that others can read", () => {
+    const source = path.join(project, "main.ts");
+    writeFileSync(source, "");
+    expect(readersOf(source)).toContain(USERS);
+    const user = /S-1-[\d-]+/.exec(
+      execFileSync(
+        path.join(
+          env.SystemRoot ?? String.raw`C:\Windows`,
+          "System32",
+          "whoami.exe",
+        ),
+        ["/user"],
+        { encoding: "utf8" },
+      ),
+    )?.[0];
+    const own = [user ?? "", "S-1-5-18", "S-1-5-32-544"].toSorted((a, b) =>
+      a.localeCompare(b),
+    );
+    const token = projectToken(project);
+    expect(readersOf(secret)).toEqual(own);
+    expect(readFileSync(secret, "utf8")).toBe(token);
+
+    rmSync(secret);
+    writeFileSync(secret, token);
+    expect(readersOf(secret)).toContain(USERS);
+    expect(projectToken(project)).toBe(token);
+    expect(readersOf(secret)).toEqual(own);
+  });
+
+  it("is still made, with a warning, where its access can't be restricted", () => {
+    vi.stubEnv("SystemRoot", project);
+    const lines: Array<unknown> = [];
+    vi.spyOn(process.stderr, "write").mockImplementation((line) => {
+      lines.push(line);
+      return true;
+    });
+    const token = projectToken(project);
+    expect(readFileSync(secret, "utf8")).toBe(token);
+    expect(lines).toEqual([
+      expect.stringContaining("Couldn't restrict the dev token"),
+    ]);
+  });
+});
 
 it.runIf(process.platform === "darwin")(
   "never serves the token under a name that only macOS takes for its file, where the Kelvin sign opens a name with a k",

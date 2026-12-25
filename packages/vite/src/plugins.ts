@@ -267,18 +267,17 @@ export function restrict(
 }
 
 const WEB_VIEW_TARGET = "chrome66";
-const WEB_VIEW_QUERY = "?web-view";
+const FRAME_RELAY = `${SOURCE_ROOT}dom/frame-relay.js`;
 
 function webViewScripts(): Plugin {
   return {
     name: "nativium:web-view-scripts",
     enforce: "pre",
     async load(id) {
-      if (!id.endsWith(WEB_VIEW_QUERY)) return null;
-      const file = id.slice(0, -WEB_VIEW_QUERY.length);
+      if (id !== `${FRAME_RELAY}?web-view`) return null;
       const { code } = await transformWithOxc(
-        await readFile(file, "utf8"),
-        file,
+        await readFile(FRAME_RELAY, "utf8"),
+        FRAME_RELAY,
         { target: WEB_VIEW_TARGET, lang: "js" },
       );
       return `export default ${JSON.stringify(code)};`;

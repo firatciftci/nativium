@@ -1,17 +1,21 @@
+import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
   linkSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
-import { env, pid } from "node:process";
+import { env, pid, platform, stderr } from "node:process";
 import { HUB_PATH, TOKEN_PARAMETER } from "./protocol.ts";
 
 const VARIABLE = "NATIVIUM_DEV_TOKEN";
 const FILE = path.join(".nativium", "token");
+const ADMINISTRATORS = "S-1-5-32-544";
+const SYSTEM = "S-1-5-18";
 const TOKEN = /^[\w-]{22,}$/;
 
 function newToken(): string {
@@ -45,12 +49,45 @@ function readToken(root: string): string | null {
   }
 }
 
+function system(tool: string, args: Array<string>): string {
+  return execFileSync(
+    path.join(env.SystemRoot ?? String.raw`C:\Windows`, "System32", tool),
+    args,
+    {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
+    },
+  );
+}
+
+function restrict(file: string): void {
+  if (platform !== "win32") return;
+  try {
+    const user = /S-1-[\d-]+/.exec(system("whoami.exe", ["/user"]))?.[0];
+    if (user == null) throw new Error("whoami names no user");
+    system("icacls.exe", [file, "/reset"]);
+    system("icacls.exe", [
+      file,
+      "/inheritance:r",
+      "/grant:r",
+      ...[user, ADMINISTRATORS, SYSTEM].map((sid) => `*${sid}:F`),
+    ]);
+  } catch {
+    stderr.write(
+      `Couldn't restrict the dev token to your account, so other accounts on this computer may be able to read it: ${file}\n`,
+    );
+  }
+}
+
 function saveToken(root: string, token: string): string {
   const file = path.join(root, FILE);
   const draft = `${file}.${pid}.${newToken()}`;
   try {
     mkdirSync(path.dirname(file), { recursive: true });
-    writeFileSync(draft, token, { mode: 0o600, flag: "wx" });
+    writeFileSync(draft, "", { mode: 0o600, flag: "wx" });
+    restrict(draft);
+    writeFileSync(draft, token);
   } catch {
     return token;
   }
@@ -61,7 +98,7 @@ function saveToken(root: string, token: string): string {
     const winner = readToken(root);
     if (winner != null) return winner;
     rmSync(file, { force: true });
-    writeFileSync(file, token, { mode: 0o600 });
+    renameSync(draft, file);
     return token;
   } finally {
     rmSync(draft, { force: true });
@@ -69,7 +106,12 @@ function saveToken(root: string, token: string): string {
 }
 
 export function projectToken(root: string): string {
-  return sharedToken() ?? readToken(root) ?? saveToken(root, newToken());
+  const shared = sharedToken();
+  if (shared != null) return shared;
+  const saved = readToken(root);
+  if (saved == null) return saveToken(root, newToken());
+  restrict(path.join(root, FILE));
+  return saved;
 }
 
 export function savedToken(from: string): string | null {

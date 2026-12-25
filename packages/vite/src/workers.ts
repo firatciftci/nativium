@@ -1,5 +1,6 @@
 import type { ServerResponse } from "node:http";
 import type {
+  DevEnvironment,
   Plugin,
   ResolvedConfig,
   Rolldown,
@@ -23,12 +24,19 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   statSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { createBuilder, normalizePath, parseSync, Visitor } from "vite";
+import {
+  createBuilder,
+  isFileLoadingAllowed,
+  normalizePath,
+  parseSync,
+  Visitor,
+} from "vite";
 import { APP_FILES } from "./chunks.ts";
 import { optimizerPlugin } from "./optimizer.ts";
 import { lazyPartsModule } from "./parts.ts";
@@ -362,6 +370,30 @@ export async function emitWorkers(
     emitter.emitFile({ type: "asset", fileName, source });
 }
 
+function within(folder: string, file: string): string | null {
+  const relative = path.relative(folder, file);
+  return relative.startsWith("..") || path.isAbsolute(relative)
+    ? null
+    : relative;
+}
+
+function isServedFile(
+  config: DevEnvironment["config"],
+  root: string,
+  file: string,
+): boolean {
+  if (within(root, file) == null) return false;
+  try {
+    const real = realpathSync.native(file);
+    const relative = within(realpathSync.native(root), real);
+    return [file, relative == null ? real : path.join(root, relative)].every(
+      (name) => isFileLoadingAllowed(config, normalizePath(name)),
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function serveWorkers(
   server: ViteDevServer,
   root: string,
@@ -421,11 +453,9 @@ export function serveWorkers(
       request.url ?? "/",
       "http://localhost",
     ).searchParams.get("entry");
-    const relative = path.relative(root, entry ?? "");
     if (
       entry == null ||
-      relative.startsWith("..") ||
-      path.isAbsolute(relative)
+      !isServedFile(server.environments.client.config, root, entry)
     ) {
       response.statusCode = 404;
       response.end();
