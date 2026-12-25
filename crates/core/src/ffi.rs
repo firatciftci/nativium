@@ -1649,6 +1649,7 @@ fn place_of(placed: &Placement, ordinal: u32) -> u64 {
         slot.hidden,
         slot.offset.map(f32::to_bits),
         slot.projection.map(|matrix| matrix.map(f32::to_bits)),
+        placed.transform.map(|value| (value + 0.0).to_bits()),
     )
         .hash(&mut hasher);
     hasher.finish()
@@ -1659,6 +1660,7 @@ pub(crate) struct Placement {
     slot: Slot,
     pub frame: [f32; 4],
     pub subpixel: [f32; 2],
+    transform: paint::Projective,
 }
 
 pub(crate) fn placements(core: &Core, tree: &PaintTree) -> Vec<Placement> {
@@ -1699,6 +1701,7 @@ pub(crate) fn placements(core: &Core, tree: &PaintTree) -> Vec<Placement> {
                 slot,
                 frame: [x, y, width, height],
                 subpixel: [0.0; 2],
+                transform,
             });
             grids.push(if translates && !phase_x.is_nan() {
                 [
@@ -1717,6 +1720,7 @@ pub(crate) fn placements(core: &Core, tree: &PaintTree) -> Vec<Placement> {
                 slot,
                 frame: [x, y, width, height],
                 subpixel: [0.0; 2],
+                transform,
             });
             grids.push([f32::NAN; 4]);
             continue;
@@ -1729,6 +1733,7 @@ pub(crate) fn placements(core: &Core, tree: &PaintTree) -> Vec<Placement> {
             slot,
             frame: [left, top, right - left, bottom - top],
             subpixel: [x - left, y - top],
+            transform,
         });
         grids.push(inner([x - left, y - top]));
     }

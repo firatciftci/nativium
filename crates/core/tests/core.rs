@@ -464,6 +464,68 @@ fn patched_hit_tests_follow_transforms_and_shapes() {
     }
 }
 
+#[test]
+fn a_host_view_follows_the_pixel_that_its_transform_starts_on() {
+    let mut b = Builder::new();
+    b.sheet(
+        ".deep { perspective: 70px; padding: 4px } .turned { transform: rotateY(40deg) scale(0.9) }
+        .clip { overflow: hidden } .tilted { transform: rotate(3deg) } .low { margin-top: 2.7px }",
+    );
+    let deep = b.element(BODY, "div", &[("class", "deep")]);
+    let turned = b.element(deep, "div", &[("class", "deep turned")]);
+    let spacer = b.element(turned, "div", &[("class", "low")]);
+    let clip = b.element(turned, "div", &[("class", "clip")]);
+    b.element(clip, "div", &[("class", "tilted")]);
+    let mut core = b.core();
+    let mut frames = nativium_core::ffi::Frames::default();
+    core.update();
+    frames.collect(&mut core);
+    set_class(&mut core, spacer, "");
+    core.update();
+    frames.collect(&mut core);
+    assert!(frames.can_patch_hits());
+    let mut fresh = nativium_core::ffi::Frames::default();
+    fresh.collect(&mut core);
+    assert_eq!(frames.known(), fresh.known());
+}
+
+#[test]
+fn only_the_host_view_that_changed_is_sent_again() {
+    let mut b = Builder::new();
+    b.sheet(
+        ".deep { perspective: 70px } .turned { transform: rotateY(180deg) scale(0.9) }
+        .box { height: 9px } .red { background: red } .above { z-index: 1; position: relative }
+        .faded { opacity: 0.5 } .small { transform: scale(0.5) }",
+    );
+    let mut boxes = Vec::new();
+    for at in 0..2500 {
+        let deep = b.element(BODY, "div", &[("class", "box deep")]);
+        let class = if at % 2 == 0 { "box turned" } else { "box" };
+        boxes.push(b.element(deep, "div", &[("class", class)]));
+    }
+    let mut core = b.core();
+    let mut frames = nativium_core::ffi::Frames::default();
+    core.update();
+    frames.collect(&mut core);
+    assert!(frames.nodes.len() > 5000);
+    let target = boxes[1250];
+    for class in ["red", "small", "above", "faded", ""] {
+        set_class(&mut core, target, &format!("box {class}"));
+        core.update();
+        frames.collect(&mut core);
+        let sent: Vec<u32> = frames.nodes.iter().map(|node| node.id).collect();
+        assert_eq!(sent, [target], "class {class:?}");
+        assert!(frames.removed.is_empty());
+    }
+}
+
+fn set_class(core: &mut Core, id: u32, value: &str) {
+    let mut batch = Builder::new();
+    let (name, value) = (batch.string("class"), batch.string(value));
+    batch.words.extend([op::SET_ATTR, id, name, value]);
+    core.apply(&batch.words, &batch.strings).unwrap();
+}
+
 fn patched_round_trip(mut seed: u32, stage: Stage, css: &str) -> u32 {
     let mut random = move |bound: usize| {
         seed ^= seed << 13;
