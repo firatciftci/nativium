@@ -22,6 +22,7 @@ import {
   devAppFolders,
   forwardedEnv,
   holdBuildSlot,
+  idleDevices,
   jobCommand,
   jobsOf,
   leasedCommand,
@@ -330,8 +331,43 @@ it("asks only for the flows of the app a head changes, and counts shards togethe
     ).map(([device, steps]) => [device, steps.map((step) => step.args)]),
   ).toEqual([
     ["sn-android", [[]]],
-    ["sn-android-2", []],
+    ["sn-android-2", [[]]],
   ]);
+});
+
+it("runs a suite without units on every device it's given, and names a device that is left with nothing to run", () => {
+  const both = plan(
+    ["typing"],
+    ["sn-ios", "sn-ios-26", "sn-android"],
+    [],
+    false,
+    unmeasured,
+  );
+  const step = { suite: "typing", args: [] };
+  expect(both).toEqual([
+    ["sn-ios", [step]],
+    ["sn-ios-26", [step]],
+    ["sn-android", [step]],
+  ]);
+  expect(idleDevices(both)).toEqual([]);
+  const { status, stderr } = spawnSync(
+    process.execPath,
+    [
+      "scripts/device-run.ts",
+      "apps",
+      "--on",
+      "sn-ios,sn-ios-26",
+      "--",
+      "counter",
+    ],
+    {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...process.env, NATIVIUM_SCHEDULER_CLI: "/nonexistent" },
+    },
+  );
+  expect(status).toBe(2);
+  expect(stderr).toMatch(/^sn-ios-26: INFRASTRUCTURE \(nothing to run/m);
 });
 
 it("keys and checks a control by the unit its fault is planted in, so the a11y-apps control may read the feed app", () => {

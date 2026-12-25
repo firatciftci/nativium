@@ -658,7 +658,8 @@ function place(
       measured,
     );
     if (shards == null) {
-      group[0]?.[1].push({ suite: name, args: extra });
+      const firsts = new Map(group.toReversed());
+      for (const [, steps] of firsts) steps.push({ suite: name, args: extra });
       continue;
     }
     for (const [index, args] of shards.entries())
@@ -676,6 +677,15 @@ export function plan(
   const slots = devices.map((device): [string, Array<Step>] => [device, []]);
   for (const name of names) place(name, slots, extra, isControl, measured);
   return slots;
+}
+
+export function idleDevices(
+  slots: Array<[string, Array<Step>]>,
+): Array<string> {
+  const idle = new Set(slots.map(([device]) => device));
+  for (const [device, steps] of slots)
+    if (steps.length > 0) idle.delete(device);
+  return [...idle];
 }
 
 export function registerDevice(
@@ -1474,12 +1484,20 @@ async function runDevices(
   isControl: boolean,
   repeat: number,
 ): Promise<number> {
+  const slots = plan(names, devices, extra, isControl);
+  const idle = idleDevices(slots);
+  if (idle.length > 0) {
+    for (const device of idle)
+      process.stderr.write(
+        `${device}: INFRASTRUCTURE (nothing to run: ${names.join(", ")} has no part left for it, so a pass would say nothing about ${device}; leave it out of --on)\n`,
+      );
+    return 2;
+  }
   const head = git(["rev-parse", "HEAD"]);
   const commit = snapshotCommit();
   process.stdout.write(
     `device: every job tests tree ${git(["show", "-s", "--format=%T", commit]).slice(0, 12)}, pinned as ${commit.slice(0, 12)}\n`,
   );
-  const slots = plan(names, devices, extra, isControl);
   const isSeries = repeat > 1;
   const steps = isSeries
     ? seriesJobs(slots, repeat, measuredSeconds)
