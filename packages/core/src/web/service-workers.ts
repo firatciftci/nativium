@@ -96,6 +96,7 @@ type Version = {
   events: Map<number, (isOk: boolean) => void>;
   fetches: Map<number, (answer: FetchAnswer) => void>;
   hasFetch: boolean;
+  isFetched: boolean;
   isSkipping: boolean;
 };
 
@@ -262,6 +263,7 @@ function newVersion(
     events: new Map(),
     fetches: new Map(),
     hasFetch: false,
+    isFetched: true,
     isSkipping: false,
   };
   versions.set(version.id, version);
@@ -612,6 +614,7 @@ function receive(
   switch (op) {
     case "evaluated": {
       version.hasFetch = rest[1] === true;
+      version.isFetched = rest[2] !== false;
       version.onEvaluated?.(rest[0] === true);
       break;
     }
@@ -694,6 +697,7 @@ async function fetchScript(
   scope: string,
   updateViaCache: string,
   prefix: string,
+  refusal: (message: string) => Error,
 ): Promise<{ source: string; maxScope: string }> {
   let response: globalThis.Response;
   try {
@@ -701,6 +705,7 @@ async function fetchScript(
       credentials: "same-origin",
       cache: updateViaCache === "all" ? "default" : "no-cache",
       headers: { "Service-Worker": "script" },
+      redirect: "manual",
     });
     serviceFetch.bypassed.add(request);
     response = await fetch(request);
@@ -709,6 +714,10 @@ async function fetchScript(
       `${prefix}An unknown error occurred when fetching the script.`,
     );
   }
+  if (response.type === "opaqueredirect")
+    throw refusal(
+      `${prefix}The script resource is behind a redirect, which is disallowed.`,
+    );
   if (!response.ok)
     throw new TypeError(
       `${prefix}A bad HTTP response code (${response.status}) was received when fetching the script.`,
@@ -755,6 +764,7 @@ async function update(registration: Registration): Promise<void> {
     registration.scope,
     registration.updateViaCache,
     prefix,
+    (message) => new TypeError(message),
   );
   if (current.source != null && current.source === source) return;
   if (current.source == null && registration.active === current) {
@@ -782,7 +792,9 @@ async function installVersion(
     stop(version);
     versions.delete(version.id);
     if (newest(registration) == null) forget(registration);
-    throw new TypeError(`${prefix}ServiceWorker script evaluation failed`);
+    throw new TypeError(
+      `${prefix}${version.isFetched ? "ServiceWorker script evaluation failed" : "ServiceWorker cannot be started"}`,
+    );
   }
   const previous = registration.installing;
   if (previous != null) makeRedundant(previous);
@@ -984,6 +996,7 @@ export class ServiceWorkerContainer extends EventTarget {
       scope.href,
       updateViaCache,
       prefix,
+      (message) => new DOMException(message, "SecurityError"),
     );
     let registration = registry.get(scope.href);
     if (registration == null) {

@@ -61,7 +61,6 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 import okhttp3.Call
 import okhttp3.Callback
-import okhttp3.Request
 import okhttp3.Response
 import org.json.JSONObject
 
@@ -369,20 +368,20 @@ public class NativiumView @JvmOverloads public constructor(
     updateEnv(width, height)
   }
 
-  internal fun workerScript(url: String): ByteArray? {
+  internal fun workerScript(url: String, redirect: Array<String?>): ByteArray? {
     if (url == DEV_ENGINE) return runCatching { context.assets.open("nativium-engine.hbc").use { it.readBytes() } }.getOrNull()
     val script = url.substringBefore('?')
     val bytecode = if (script.endsWith(".js") || script.endsWith(".mjs")) appFiles.asset("${script.substringBeforeLast('.')}.hbc") else null
     if (bytecode != null) return appFiles.bytes(bytecode)
-    val request = runCatching { Request.Builder().url(url).build() }.getOrNull() ?: return null
+    val call = scriptCall(http, url) ?: return null
     val done = CountDownLatch(1)
     var body: ByteArray? = null
-    http.newCall(request).enqueue(
+    call.enqueue(
       object : Callback {
         override fun onFailure(call: Call, e: IOException) = done.countDown()
 
         override fun onResponse(call: Call, response: Response) {
-          body = runCatching { response.use { if (it.isSuccessful) it.body.bytes() else null } }.getOrNull()
+          body = runCatching { scriptOf(response, redirect) }.getOrNull()
           done.countDown()
         }
       },

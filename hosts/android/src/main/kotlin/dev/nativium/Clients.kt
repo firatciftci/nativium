@@ -8,9 +8,26 @@ import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import java.util.concurrent.TimeUnit
 import okhttp3.Cache
+import okhttp3.Call
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
 import okio.Path.Companion.toOkioPath
+
+internal fun scriptCall(http: OkHttpClient, url: String): Call? {
+  val request = runCatching { Request.Builder().url(url).build() }.getOrNull() ?: return null
+  val client = http.newBuilder().followRedirects(false).followSslRedirects(false).build()
+  return client.newCall(request)
+}
+
+private val REDIRECTS = setOf(301, 302, 303, 307, 308)
+
+internal fun scriptOf(response: Response, redirect: Array<String?>): ByteArray? =
+  response.use {
+    if (it.code in REDIRECTS) redirect[0] = it.header("Location")
+    if (it.isSuccessful) it.body.bytes() else null
+  }
 
 @DevApi
 public object Clients {

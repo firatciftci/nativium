@@ -34,7 +34,7 @@ import {
   trust,
   uncaughtEvent,
 } from "./events.ts";
-import { isTrustworthy } from "./fetch.ts";
+import { isTrustworthy, MAX_REDIRECTS } from "./fetch.ts";
 import { FileReaderSync } from "./file-reader.ts";
 import { installFileSystem } from "./file-system.ts";
 import { FontFace, FontFaceSet, workerFonts } from "./font-faces.ts";
@@ -64,9 +64,11 @@ import {
 } from "./messaging.ts";
 import {
   evaluateModule,
+  FetchFailure,
   fetchModule,
   inlineModule,
   linkModule,
+  mainModules,
 } from "./modules.ts";
 import {
   NetworkInformation,
@@ -193,8 +195,8 @@ export function installWorkerScope(): void {
         reportError(error);
         evaluated(false);
       }
-    } catch {
-      evaluated(false);
+    } catch (error) {
+      evaluated(false, !(error instanceof FetchFailure));
       post(settings.port, FAILED, null, "");
       native.close?.();
     } finally {
@@ -208,20 +210,40 @@ export function installWorkerScope(): void {
     return new URL(url).pathname.includes("/__nativium/");
   }
 
-  function didRunScript(url: string, context = ""): boolean {
+  function canFollow(target: URL, isFirst: boolean): boolean {
+    if (service != null) return false;
+    return (
+      /^https?:$/u.test(target.protocol) &&
+      (!isFirst || target.origin === href.origin)
+    );
+  }
+
+  function didRunScript(url: string, context: string | null = null): boolean {
     const isModule = settings.type === "module";
     if (isModule && /^https?:/u.test(url) && !isBundled(url)) {
-      void runModule(async () => fetchModule(url));
+      void runModule(async () =>
+        fetchModule(url, null, mainModules, { mode: "same-origin" }),
+      );
       return true;
     }
-    const source =
-      !isModule || url.startsWith("blob:") || url.startsWith("data:")
-        ? native.read?.(url)
-        : null;
-    if (source == null) return native.load?.(url) === true;
-    if (isModule) void runModule(async () => inlineModule(source, url));
-    else runClassicScript(source, url, context);
-    return true;
+    let at = url;
+    for (let hops = 0; hops <= MAX_REDIRECTS; hops++) {
+      const source =
+        !isModule || at.startsWith("blob:") || at.startsWith("data:")
+          ? native.read?.(at)
+          : null;
+      if (source != null) {
+        if (isModule) void runModule(async () => inlineModule(source, url));
+        else runClassicScript(source, at, context ?? "");
+        return true;
+      }
+      const result = native.load?.(at);
+      if (typeof result !== "string") return result === true;
+      const target = URL.parse(result, at);
+      if (target == null || !canFollow(target, context == null)) return false;
+      at = target.href;
+    }
+    return false;
   }
 
   function importScripts(...urls: Array<unknown>): void {
@@ -251,6 +273,8 @@ export function installWorkerScope(): void {
         );
   }
 
+  if (service != null) mainModules.redirect = "error";
+
   const local = service?.local == null ? null : localService(service.local);
 
   function sendService(
@@ -262,11 +286,11 @@ export function installWorkerScope(): void {
     else local.send(value);
   }
 
-  function evaluated(isOk: boolean): void {
+  function evaluated(isOk: boolean, isFetched = true): void {
     if (service == null) return;
     const hasFetch =
       hasListeners(scope, "fetch") || typeof handler("onfetch") === "function";
-    sendService(["evaluated", isOk, hasFetch]);
+    sendService(["evaluated", isOk, hasFetch, isFetched]);
   }
 
   const reachable = {

@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-22: One rule decides which redirects a worker's scripts follow
+
+- The native script loaders (iOS, Android, and headless) don't follow redirects anymore. They report the target, and `didRunScript()` in `packages/core/src/web/worker-scope.ts` decides, so the rule is the same on every platform and for every start of a worker, with or without a page.
+- As in Chromium, the first script of a dedicated or shared worker follows redirects within its own origin, and what it imports may come from anywhere. A service worker follows none, for its first script and for its imports.
+- The Service Worker standard forbids redirects only for the first script. Chromium also refuses them for `importScripts()` and for module imports, with "ServiceWorker script evaluation failed" and "ServiceWorker cannot be started", so we do too.
+- `register()` rejects with `SecurityError` and `update()` with `TypeError`, with one message, as in Chromium.
+- In the iOS notification extension, `fetch()` now follows redirects in the shared code, as it does everywhere else, instead of in `URLSession`.
+
 ### 2026-12-22: Each package with native code gets its own Swift module and Gradle module, and its specs name their implementations
 
 - Two unrelated npm packages could break each other's build. The app compiled every package's Swift into its own target and every package's Kotlin into its own module, and the generated types shared `dev.nativium.specs`. With two packages that both have a module `Camera`, a class `CameraModule`, and a type `Options`, the linker refused the shared module name. With the module names made different, Xcode failed on `Filename "CameraModule.swift" used twice`, and Kotlin failed on redeclared types.

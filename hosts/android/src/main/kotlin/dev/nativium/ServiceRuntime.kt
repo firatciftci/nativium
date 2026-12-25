@@ -23,7 +23,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -76,13 +75,13 @@ internal class ServiceRuntime(private val context: Context, private val origin: 
   private fun reply(id: Int, text: String?) = synchronized(this) { if (handle != 0L) nativeReply(handle, id, text) }
 
   @Keep
-  fun workerScript(url: String): ByteArray? {
+  fun workerScript(url: String, redirect: Array<String?>): ByteArray? {
     if (isClosed) return null
     val script = url.substringBefore('?')
     val bytecode = if (script.endsWith(".js") || script.endsWith(".mjs")) files.asset("${script.substringBeforeLast('.')}.hbc") else null
     if (bytecode != null) return files.bytes(bytecode)
-    val request = runCatching { Request.Builder().url(url).build() }.getOrNull() ?: return null
-    return runCatching { http.newCall(request).execute().use { if (it.isSuccessful) it.body.bytes() else null } }.getOrNull()
+    val call = scriptCall(http, url) ?: return null
+    return runCatching { scriptOf(call.execute(), redirect) }.getOrNull()
   }
 
   @Keep

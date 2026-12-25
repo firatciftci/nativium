@@ -294,7 +294,7 @@ export type Host = Backend & {
   workerStart?: (port: number, options: string) => number;
   workerTerminate?: (id: number) => void;
   worker?: string;
-  load?: (url: string, global?: object) => boolean;
+  load?: (url: string, global?: object) => boolean | string;
   scriptBase?: string;
   read?: (url: string) => string | null;
   evaluate?: (source: string, url: string, map?: string) => unknown;

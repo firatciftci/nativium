@@ -43,7 +43,9 @@ jsi::Function hostFunction(jsi::Runtime &rt, const char *name, unsigned params, 
 }
 
 struct Life {
-  NSURLSession *session = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration];
+  NSURLSession *session = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration
+                                                        delegate:[SNManualRedirects new]
+                                                   delegateQueue:nil];
   std::atomic<bool> isClosed = false;
   int nextReply = 1;
 

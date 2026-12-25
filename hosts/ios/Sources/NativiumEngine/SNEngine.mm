@@ -43,6 +43,23 @@ using namespace facebook;
 
 static std::unique_ptr<nativium::WorkerNative> swiftWorkerNative(std::shared_ptr<nativium::WorkerPort> port);
 
+@interface SNManualRedirects ()
+@property(atomic, copy, nullable) NSString *target;
+@end
+
+@implementation SNManualRedirects
+
+- (void)URLSession:(NSURLSession *)session
+                          task:(NSURLSessionTask *)task
+    willPerformHTTPRedirection:(NSHTTPURLResponse *)response
+                    newRequest:(NSURLRequest *)request
+             completionHandler:(void (^)(NSURLRequest *_Nullable))completionHandler {
+  self.target = request.URL.absoluteString;
+  completionHandler(nil);
+}
+
+@end
+
 namespace {
 
 using Scratch = nativium::detail::Scratch;
@@ -170,7 +187,7 @@ std::shared_ptr<const facebook::jsi::Buffer> bufferOf(NSData *_Nullable data) {
   return data == nil ? nullptr : std::make_shared<DataBuffer>(data);
 }
 
-std::shared_ptr<const facebook::jsi::Buffer> fetchScript(const std::string &address, NSURL *_Nullable base, NSString *files) {
+std::shared_ptr<const facebook::jsi::Buffer> fetchScript(const std::string &address, std::string &redirect, NSURL *_Nullable base, NSString *files) {
   @autoreleasepool {
     if (address == "nativium-dev:engine") {
       NSString *engine = [NSBundle.mainBundle pathForResource:@"nativium-engine" ofType:@"hbc"];
@@ -191,8 +208,11 @@ std::shared_ptr<const facebook::jsi::Buffer> fetchScript(const std::string &addr
           if (error == nil && status >= 200 && status < 300) body = data;
           dispatch_semaphore_signal(done);
         }];
+    SNManualRedirects *redirects = [SNManualRedirects new];
+    task.delegate = redirects;
     [task resume];
     dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+    if (redirects.target != nil) redirect = redirects.target.UTF8String;
     return bufferOf(body);
   }
 }
@@ -264,7 +284,7 @@ std::shared_ptr<nativium::WorkerPlatform> SNMakeWorkerPlatform(NSString *baseURL
   platform->name = "ios";
   NSURL *base = baseURL.length == 0 ? nil : [NSURL URLWithString:baseURL];
   NSString *root = [files copy];
-  platform->fetch = [base, root](const std::string &url) { return fetchScript(url, base, root); };
+  platform->fetch = [base, root](const std::string &url, std::string &redirect) { return fetchScript(url, redirect, base, root); };
   __weak id<SNEngineDelegate> owner = delegate;
   platform->request = [owner](const nativium::SyncRequest &request) { return requestThrough(owner, request); };
   platform->log = [](nativium::LogLevel level, const std::string &message) {

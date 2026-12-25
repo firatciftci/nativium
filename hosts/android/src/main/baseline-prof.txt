@@ -1447,7 +1447,7 @@ SPLdev/nativium/NativeHost;->storageVersion(I)D
 SPLdev/nativium/NativeHost;->sync()V
 SPLdev/nativium/NativeHost;->themeColor()I
 SPLdev/nativium/NativeHost;->touchAction(I)I
-SPLdev/nativium/NativeHost;->workerScript(Ljava/lang/String;)[B
+SPLdev/nativium/NativeHost;->workerScript(Ljava/lang/String;[Ljava/lang/String;)[B
 Ldev/nativium/NativeModule;
 SPLdev/nativium/NativeModule;-><init>(Ljava/lang/String;Ljava/lang/String;Z)V
 SPLdev/nativium/NativeModule;-><init>(Ljava/lang/String;Ljava/lang/String;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
@@ -1879,7 +1879,7 @@ SPLdev/nativium/NativiumView;->updateBars()V
 SPLdev/nativium/NativiumView;->updateEnv(II)V
 SPLdev/nativium/NativiumView;->watchLongPress(Landroid/view/MotionEvent;)V
 SPLdev/nativium/NativiumView;->windowSize()Lkotlin/Pair;
-SPLdev/nativium/NativiumView;->workerScript$nativium(Ljava/lang/String;)[B
+SPLdev/nativium/NativiumView;->workerScript$nativium(Ljava/lang/String;[Ljava/lang/String;)[B
 Ldev/nativium/Network$$ExternalSyntheticLambda0;
 SPLdev/nativium/Network$$ExternalSyntheticLambda0;-><init>(Ldev/nativium/Network;Ljava/lang/String;[B)V
 SPLdev/nativium/Network$$ExternalSyntheticLambda0;->invoke(Ljava/lang/Object;)Ljava/lang/Object;

@@ -831,7 +831,7 @@ class BlockingFetch {
     env->GetJavaVM(&vm_);
     owner_ = env->NewGlobalRef(owner);
     jclass type = env->GetObjectClass(owner);
-    method_ = env->GetMethodID(type, "workerScript", "(Ljava/lang/String;)[B");
+    method_ = env->GetMethodID(type, "workerScript", "(Ljava/lang/String;[Ljava/lang/String;)[B");
     request_ = env->GetMethodID(type, "requestSync", "(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;[BDZ)[Ljava/lang/Object;");
     subtle_ = env->GetMethodID(type, "subtle", "(Ljava/lang/String;[[B)[[B");
     intlData_ = env->GetMethodID(type, "intlData", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
@@ -875,15 +875,27 @@ class BlockingFetch {
 
   void detach() const { vm_->DetachCurrentThread(); }
 
-  std::optional<std::vector<uint8_t>> fetch(const std::string& url) const {
+  std::optional<std::vector<uint8_t>> fetch(const std::string& url, std::string& redirect) const {
     JNIEnv* env = nullptr;
     if (vm_->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) return std::nullopt;
     jstring address = env->NewStringUTF(url.c_str());
-    auto bytes = static_cast<jbyteArray>(env->CallObjectMethod(owner_, method_, address));
+    jclass textType = env->FindClass("java/lang/String");
+    jobjectArray target = env->NewObjectArray(1, textType, nullptr);
+    env->DeleteLocalRef(textType);
+    auto bytes = static_cast<jbyteArray>(env->CallObjectMethod(owner_, method_, address, target));
     env->DeleteLocalRef(address);
     if (env->ExceptionCheck()) {
       env->ExceptionClear();
+      env->DeleteLocalRef(target);
       return std::nullopt;
+    }
+    auto location = static_cast<jstring>(env->GetObjectArrayElement(target, 0));
+    env->DeleteLocalRef(target);
+    if (location != nullptr) {
+      const char* text = env->GetStringUTFChars(location, nullptr);
+      redirect = text;
+      env->ReleaseStringUTFChars(location, text);
+      env->DeleteLocalRef(location);
     }
     if (bytes == nullptr) return std::nullopt;
     std::vector<uint8_t> out(static_cast<size_t>(env->GetArrayLength(bytes)));
@@ -1020,8 +1032,8 @@ std::shared_ptr<const nativium::WorkerPlatform> workerPlatform(const std::shared
                      {"wasm", "libnativium_wasm.so"},
                      {"audio", "libnativium_audio.so"},
                      {"webrtc", "libnativium_webrtc.so"}};
-  platform->fetch = [scripts](const std::string& url) -> std::shared_ptr<const facebook::jsi::Buffer> {
-    std::optional<std::vector<uint8_t>> bytes = scripts->fetch(url);
+  platform->fetch = [scripts](const std::string& url, std::string& redirect) -> std::shared_ptr<const facebook::jsi::Buffer> {
+    std::optional<std::vector<uint8_t>> bytes = scripts->fetch(url, redirect);
     return bytes ? std::make_shared<nativium::detail::Bytes>(std::move(*bytes)) : nullptr;
   };
   platform->request = [scripts](const nativium::SyncRequest& request) { return scripts->request(request); };

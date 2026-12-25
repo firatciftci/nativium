@@ -158,7 +158,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   fun run(assets: AssetManager, path: String, url: String) = nativeRun(handle, assets, path, url)
 
-  fun workerScript(url: String): ByteArray? = view.workerScript(url)
+  fun workerScript(url: String, redirect: Array<String?>): ByteArray? = view.workerScript(url, redirect)
 
   fun workerNatives(link: Long): WorkerNatives = WorkerNatives(view, link)
 

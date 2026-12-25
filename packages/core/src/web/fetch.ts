@@ -1243,7 +1243,7 @@ const REQUEST_BODY_HEADERS = [
   "content-location",
   "content-type",
 ];
-const MAX_REDIRECTS = 20;
+export const MAX_REDIRECTS = 20;
 const PREFLIGHT_SECONDS = 5;
 const PREFLIGHT_MAX_SECONDS = 7200;
 const PREFLIGHT_CHECK =

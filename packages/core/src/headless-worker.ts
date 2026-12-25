@@ -1,5 +1,5 @@
 import type { MessagePort } from "node:worker_threads";
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -28,9 +28,11 @@ import { transformModule } from "./web/module-transform.ts";
 import { analyzeScript } from "./web/script-parser.ts";
 import { functionFailure, syntaxFailure } from "./web/syntax-error.ts";
 
-const FETCH = `fetch(process.argv[1]).then(async (response) => {
-  if (!response.ok) process.exit(2);
-  process.stdout.write(Buffer.from(await response.arrayBuffer()));
+const REDIRECTED = 4;
+const FETCH = `fetch(process.argv[1], { redirect: "manual" }).then(async (response) => {
+  const location = [301, 302, 303, 307, 308].includes(response.status) ? response.headers.get("location") : null;
+  process.exitCode = location != null ? ${REDIRECTED} : response.ok ? 0 : 2;
+  process.stdout.write(location ?? Buffer.from(await response.arrayBuffer()));
 }, () => process.exit(3));`;
 
 const { runtime, options, source, relay, shares } = workerData as {
@@ -75,18 +77,21 @@ function requestSync(
   return [json, data];
 }
 
-function text(url: string): string | null {
-  if (url.startsWith("blob:")) return blobSource(url);
+function fetched(url: string): { source?: string | null; redirect?: string } {
+  if (url.startsWith("blob:")) return { source: blobSource(url) };
   try {
     if (url.startsWith("file:"))
-      return readFileSync(fileURLToPath(url), "utf8");
-    return execFileSync(process.execPath, ["-e", FETCH, url], {
-      maxBuffer: 1 << 28,
-      stdio: ["ignore", "pipe", "ignore"],
-    }).toString("utf8");
+      return { source: readFileSync(fileURLToPath(url), "utf8") };
   } catch {
-    return null;
+    return {};
   }
+  const { status, stdout } = spawnSync(process.execPath, ["-e", FETCH, url], {
+    maxBuffer: 1 << 28,
+    stdio: ["ignore", "pipe", "ignore"],
+    encoding: "utf8",
+  });
+  if (status === REDIRECTED) return { redirect: stdout };
+  return status === 0 ? { source: stdout } : {};
 }
 
 const host: Host = {
@@ -138,12 +143,12 @@ Object.assign(host, workers.host(), {
   codec,
   codecPush,
   load: (url: string) => {
-    const code = text(url);
-    if (code == null) return false;
+    const { source: code, redirect } = fetched(url);
+    if (code == null) return redirect ?? false;
     vm.runInContext(code, context, { filename: url });
     return true;
   },
-  read: text,
+  read: (url: string) => fetched(url).source ?? null,
   shareBuffer: (buffer: object): number => {
     const id = shareId(runtime);
     sharesInContext.postMessage({ id, buffer });

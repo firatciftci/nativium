@@ -204,7 +204,7 @@ class WorkerPort;
 
 struct WorkerPlatform {
   std::string name;
-  std::function<std::shared_ptr<const facebook::jsi::Buffer>(const std::string &url)> fetch;
+  std::function<std::shared_ptr<const facebook::jsi::Buffer>(const std::string &url, std::string &redirect)> fetch;
   bool isMemoryLimited = false;
   SyncTransport request;
   std::function<void(LogLevel level, const std::string &message)> log;
@@ -689,17 +689,17 @@ class Worker {
     }
   }
 
-  std::shared_ptr<const facebook::jsi::Buffer> fetchScript(const std::string &url) {
+  std::shared_ptr<const facebook::jsi::Buffer> fetchScript(const std::string &url, std::string &redirect) {
     bool isBlob = url.rfind("blob:", 0) == 0;
     if (isBlob || url.rfind("data:", 0) == 0) {
       std::optional<std::vector<uint8_t>> bytes = isBlob ? detail::blobBytes(url) : detail::dataBytes(url);
       return bytes ? std::make_shared<detail::Bytes>(std::move(*bytes)) : nullptr;
     }
-    return platform_->fetch ? platform_->fetch(url) : nullptr;
+    return platform_->fetch ? platform_->fetch(url, redirect) : nullptr;
   }
 
-  bool load(facebook::jsi::Runtime &rt, const std::string &url) {
-    std::shared_ptr<const facebook::jsi::Buffer> buffer = fetchScript(url);
+  bool load(facebook::jsi::Runtime &rt, const std::string &url, std::string &redirect) {
+    std::shared_ptr<const facebook::jsi::Buffer> buffer = fetchScript(url, redirect);
     if (buffer == nullptr) return false;
     rt.evaluateJavaScript(buffer, url);
     return true;
@@ -714,11 +714,15 @@ class Worker {
     children.install(rt, host);
     host.setProperty(rt, "load", detail::hostFunction(rt, "load", 1, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
       if (count < 1) return jsi::Value(false);
-      return jsi::Value(load(rt, args[0].asString(rt).utf8(rt)));
+      std::string redirect;
+      bool isLoaded = load(rt, args[0].asString(rt).utf8(rt), redirect);
+      if (isLoaded || redirect.empty()) return jsi::Value(isLoaded);
+      return jsi::Value(jsi::String::createFromUtf8(rt, redirect));
     }));
     host.setProperty(rt, "read", detail::hostFunction(rt, "read", 1, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
       if (count < 1) return jsi::Value::null();
-      std::shared_ptr<const jsi::Buffer> bytes = fetchScript(args[0].asString(rt).utf8(rt));
+      std::string redirect;
+      std::shared_ptr<const jsi::Buffer> bytes = fetchScript(args[0].asString(rt).utf8(rt), redirect);
       auto *root = jsi::castInterface<facebook::hermes::IHermesRootAPI>(facebook::hermes::makeHermesRootAPI());
       if (bytes == nullptr || (root != nullptr && root->isHermesBytecode(bytes->data(), bytes->size()))) return jsi::Value::null();
       return jsi::Value(jsi::String::createFromUtf8(rt, bytes->data(), bytes->size()));
@@ -901,7 +905,8 @@ class Worker {
                                         .call(rt, facebook::jsi::String::createFromUtf8(rt, options_));
       facebook::jsi::Object settings = parsed.asObject(rt);
       runtimeURL = settings.getProperty(rt, "runtime").asString(rt).utf8(rt);
-      if (load(rt, runtimeURL)) return;
+      std::string redirect;
+      if (load(rt, runtimeURL, redirect)) return;
       log(LogLevel::Error, "the worker runtime did not load from " + runtimeURL);
       static constexpr char failed[] = "2";
       sn_ports_post(runtime_, detail::id(settings.getProperty(rt, "port")),
@@ -1027,7 +1032,8 @@ inline void Workers::install(facebook::jsi::Runtime &rt, facebook::jsi::Object &
   host.setProperty(rt, "load", detail::hostFunction(rt, "load", 1, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
     if (count < 1 || !platform_->fetch) return jsi::Value(false);
     std::string url = args[0].asString(rt).utf8(rt);
-    std::shared_ptr<const jsi::Buffer> buffer = platform_->fetch(url);
+    std::string redirect;
+    std::shared_ptr<const jsi::Buffer> buffer = platform_->fetch(url, redirect);
     if (buffer == nullptr) return jsi::Value(false);
     auto *realms = jsi::castInterface<facebook::hermes::IHermesRealms>(&rt);
     if (realms != nullptr && count >= 2 && args[1].isObject() && !jsi::Object::strictEquals(rt, args[1].getObject(rt), rt.global()))

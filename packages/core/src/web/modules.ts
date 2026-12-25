@@ -37,6 +37,7 @@ type SpecifierMap = Map<string, string | null>;
 
 export type ModuleMap = {
   global: object | null;
+  redirect: RequestRedirect;
   records: Map<string, ModuleRecord>;
   fetching: Map<string, Promise<ModuleRecord>>;
   resolved: Set<string>;
@@ -58,6 +59,7 @@ const realmMaps = new WeakMap<object, ModuleMap>();
 function newMap(global: object | null): ModuleMap {
   return {
     global,
+    redirect: "follow",
     records: new Map(),
     fetching: new Map(),
     resolved: new Set(),
@@ -293,10 +295,11 @@ async function fetchRecord(
   url: string,
   type: string,
   map: ModuleMap,
+  init: RequestInit,
 ): Promise<ModuleRecord> {
   let response: Response;
   try {
-    response = await internalFetch(url);
+    response = await internalFetch(url, { redirect: map.redirect, ...init });
   } catch {
     throw new FetchFailure(`Failed to fetch module script: ${url}`);
   }
@@ -324,12 +327,13 @@ export async function fetchModule(
   url: string,
   type: string | null = null,
   map = mainModules,
+  init: RequestInit = {},
 ): Promise<ModuleRecord> {
   const key = `${type ?? "javascript"} ${url}`;
   const known = map.records.get(key);
   if (known != null) return known;
   const pending =
-    map.fetching.get(key) ?? fetchRecord(url, type ?? "javascript", map);
+    map.fetching.get(key) ?? fetchRecord(url, type ?? "javascript", map, init);
   map.fetching.set(key, pending);
   try {
     const record = await pending;
