@@ -30,7 +30,42 @@ type Item = {
   redirected: boolean;
   hasBody: boolean;
 };
-type State = { items: Array<Item>; next: number; isDeleted: boolean };
+type State = {
+  items: Array<Item>;
+  pending: number;
+  deletion: Promise<boolean> | null;
+};
+type Name = { order: number; created: Promise<void> };
+type Names = Map<string, Name>;
+type Sequence = { next: number };
+
+class Loaded<T> {
+  private loading: Promise<T> | null = null;
+  private readonly load: () => Promise<T>;
+  value: T | null = null;
+
+  constructor(load: () => Promise<T>) {
+    this.load = load;
+  }
+
+  private async read(): Promise<T> {
+    try {
+      return await this.load();
+    } catch (error) {
+      this.loading = null;
+      throw error;
+    }
+  }
+
+  get isLoading(): boolean {
+    return this.value == null && this.loading != null;
+  }
+
+  async run<R>(call: (value: T) => R | Promise<R>): Promise<R> {
+    this.value ??= await (this.loading ??= this.read());
+    return call(this.value);
+  }
+}
 
 const NAMES = 0x10;
 const ITEMS = 0x11;
@@ -89,20 +124,28 @@ function varyFields(headers: Array<[string, string]>): Array<string> {
     .filter((field) => field !== "");
 }
 
-function isMatch(query: Request, item: Item, options: QueryOptions): boolean {
-  if (options.ignoreMethod !== true && query.method !== "GET") return false;
-  const strip = options.ignoreSearch === true ? withoutSearch : stripFragment;
-  if (strip(query.url) !== strip(item.url)) return false;
-  if (options.ignoreVary === true) return true;
+function matches(
+  items: Array<Item>,
+  query: Request,
+  options: QueryOptions = {},
+): Array<Item> {
+  if (options.ignoreMethod !== true && query.method !== "GET") return [];
+  const isSearchIgnored = options.ignoreSearch === true;
+  const url = isSearchIgnored
+    ? withoutSearch(query.url)
+    : stripFragment(query.url);
   const headers = [...query.headers.entries()];
-  for (const field of varyFields(item.headers)) {
-    if (
-      field === "*" ||
-      headerValue(headers, field) !== headerValue(item.requestHeaders, field)
-    )
-      return false;
-  }
-  return true;
+  return items.filter(
+    (item) =>
+      (isSearchIgnored ? withoutSearch(item.url) : item.url) === url &&
+      (options.ignoreVary === true ||
+        varyFields(item.headers).every(
+          (field) =>
+            field !== "*" &&
+            headerValue(headers, field) ===
+              headerValue(item.requestHeaders, field),
+        )),
+  );
 }
 
 function checkRequest(request: Request, method: string): void {
@@ -132,6 +175,12 @@ function checkResponse(response: Response, method: string): void {
     );
 }
 
+function inOrder(names: Names): Array<string> {
+  return [...names]
+    .toSorted(([, first], [, second]) => first.order - second.order)
+    .map(([name]) => name);
+}
+
 const CACHE = Symbol("Cache");
 const cacheSlots = slotted<CacheCore>();
 const storageSlots = slotted<CacheStorageCore>();
@@ -143,65 +192,89 @@ function illegalConstructor(name: string): TypeError {
 class CacheCore {
   private readonly store: DataStore;
   private readonly name: string;
-  private readonly state: State;
+  private readonly sequence: Sequence;
+  readonly state: State;
 
-  constructor(store: DataStore, name: string, state: State) {
+  constructor(
+    store: DataStore,
+    name: string,
+    sequence: Sequence,
+    state: State,
+  ) {
     this.store = store;
     this.name = name;
+    this.sequence = sequence;
     this.state = state;
+  }
+
+  private found(
+    request: RequestInfo | undefined,
+    options: QueryOptions,
+  ): Array<Item> {
+    const { items } = this.state;
+    return request == null
+      ? [...items]
+      : matches(items, toRequest(request), options);
+  }
+
+  private async present(
+    found: Array<Item>,
+    kind: typeof ITEMS | typeof BODIES,
+    limit = Infinity,
+  ): Promise<Array<[Item, Uint8Array<ArrayBuffer> | null]>> {
+    const isCertain = this.state.pending === 0;
+    const items = isCertain ? found.slice(0, limit) : found;
+    if (items.length === 0) return [];
+    if (isCertain && kind === ITEMS) return items.map((item) => [item, null]);
+    const groups = await this.store.readRanges(
+      items.map(({ seq, hasBody }) => {
+        const key = itemKey(hasBody ? kind : ITEMS, this.name, seq);
+        return [key, successor(key)];
+      }),
+    );
+    const present: Array<[Item, Uint8Array<ArrayBuffer> | null]> = [];
+    for (const [index, item] of items.entries()) {
+      const entry = groups[index]?.[0];
+      if (entry == null && !isCertain) continue;
+      const body = entry?.[1] ?? new Uint8Array(0);
+      present.push([item, item.hasBody ? body : null]);
+    }
+    return present.slice(0, limit);
   }
 
   private async collect(
     request: RequestInfo | undefined,
     options: QueryOptions,
-    limit: number,
+    limit?: number,
   ): Promise<Array<Response>> {
-    const found: Array<Item> = [];
-    if (request == null) found.push(...this.state.items);
-    else {
-      const query = toRequest(request);
-      if (query.method !== "GET" && options.ignoreMethod !== true) return [];
-      for (const item of this.state.items)
-        if (isMatch(query, item, options)) found.push(item);
-    }
-    return Promise.all(
-      found.slice(0, limit).map(async (item) => this.response(item)),
-    );
-  }
-
-  private async response(item: Item): Promise<Response> {
-    let body: Uint8Array<ArrayBuffer> | null = null;
-    if (item.hasBody) {
-      const key = itemKey(BODIES, this.name, item.seq);
-      const [entry] = await this.store.read(key, successor(key));
-      body = entry?.[1] ?? new Uint8Array(0);
-    }
-    const response = new Response(body, {
-      status: item.status,
-      statusText: item.statusText,
-      headers: item.headers,
-    });
-    setReceivedHeaders(response, item.received);
-    return setResponse(response, {
-      url: item.responseURL,
-      redirected: item.redirected,
-      type: item.type,
+    const found = this.found(request, options);
+    const present = await this.present(found, BODIES, limit);
+    return present.map(([item, body]) => {
+      const response = new Response(body, {
+        status: item.status,
+        statusText: item.statusText,
+        headers: item.headers,
+      });
+      setReceivedHeaders(response, item.received);
+      return setResponse(response, {
+        url: item.responseURL,
+        redirected: item.redirected,
+        type: item.type,
+      });
     });
   }
 
   private async commit(
     puts: Array<{ request: Request; response: Response; body: Uint8Array }>,
   ): Promise<void> {
-    const state = this.state;
-    const before = [...state.items];
+    const { state } = this;
+    const added: Array<Item> = [];
+    const removed: Array<Item> = [];
     const ops: Array<StoreOp> = [];
     for (const { request, response, body } of puts) {
-      const replaced = state.items.filter((entry) =>
-        isMatch(request, entry, {}),
-      );
-      for (const item of replaced) this.remove(item, ops);
+      const replaced = matches(state.items, request);
       const item: Item = {
-        seq: state.next++,
+        seq: this.sequence.next++,
         url: stripFragment(request.url),
         method: request.method,
         requestHeaders: [...request.headers.entries()],
@@ -216,7 +289,9 @@ class CacheCore {
           !NULL_BODY_STATUS.has(response.status) && response.body != null,
       };
       state.items.push(item);
-      ops.push({
+      added.push(item);
+      removed.push(...replaced);
+      ops.push(...this.removal(replaced), {
         type: "put",
         key: itemKey(ITEMS, this.name, item.seq),
         value: encoder.encode(JSON.stringify(item)),
@@ -228,22 +303,37 @@ class CacheCore {
           value: body,
         });
     }
-    if (state.isDeleted) return;
+    await this.send(ops, added, removed);
+  }
+
+  private removal(items: Array<Item>): Array<StoreOp> {
+    return items.flatMap(({ seq }) => [
+      { type: "delete", key: itemKey(ITEMS, this.name, seq) },
+      { type: "delete", key: itemKey(BODIES, this.name, seq) },
+    ]);
+  }
+
+  private async send(
+    ops: Array<StoreOp>,
+    added: Array<Item>,
+    removed: Array<Item>,
+  ): Promise<void> {
+    const { state } = this;
+    let gone = new Set(added);
+    state.pending += 1;
     try {
-      await this.store.write(ops);
-    } catch (error) {
-      state.items = before;
-      throw error;
+      if (state.deletion == null || !(await state.deletion))
+        await this.store.write(ops);
+      gone = new Set(removed);
+    } finally {
+      state.pending -= 1;
+      if (gone.size > 0)
+        state.items = state.items.filter((item) => !gone.has(item));
     }
   }
 
-  private remove(item: Item, ops: Array<StoreOp>): void {
-    const index = this.state.items.indexOf(item);
-    if (index !== -1) this.state.items.splice(index, 1);
-    ops.push(
-      { type: "delete", key: itemKey(ITEMS, this.name, item.seq) },
-      { type: "delete", key: itemKey(BODIES, this.name, item.seq) },
-    );
+  hasCertainly(query: Request, options: QueryOptions): boolean {
+    return this.state.pending === 0 && this.found(query, options).length > 0;
   }
 
   async match(
@@ -258,7 +348,7 @@ class CacheCore {
     request?: RequestInfo,
     options: QueryOptions = {},
   ): Promise<Array<Response>> {
-    return this.collect(request, options, Infinity);
+    return this.collect(request, options);
   }
 
   async add(request: RequestInfo): Promise<void> {
@@ -306,28 +396,22 @@ class CacheCore {
   ): Promise<boolean> {
     const query = toRequest(request);
     if (query.method !== "GET" && options.ignoreMethod !== true) return false;
-    const ops: Array<StoreOp> = [];
-    const removed = this.state.items.filter((entry) =>
-      isMatch(query, entry, options),
-    );
-    for (const item of removed) this.remove(item, ops);
-    if (ops.length === 0) return false;
-    if (!this.state.isDeleted) await this.store.write(ops);
-    return true;
+    const found = this.found(query, options);
+    if (found.length === 0) return false;
+    const [present] = await Promise.all([
+      this.present(found, ITEMS),
+      this.send(this.removal(found), [], found),
+    ]);
+    return present.length > 0;
   }
 
   async keys(
     request?: RequestInfo,
     options: QueryOptions = {},
   ): Promise<Array<Request>> {
-    let items = this.state.items;
-    if (request != null) {
-      const query = toRequest(request);
-      if (query.method !== "GET" && options.ignoreMethod !== true) return [];
-      items = items.filter((item) => isMatch(query, item, options));
-    }
-    return items.map(
-      (item) =>
+    const present = await this.present(this.found(request, options), ITEMS);
+    return present.map(
+      ([item]) =>
         new Request(item.url, {
           method: item.method,
           headers: item.requestHeaders,
@@ -338,114 +422,212 @@ class CacheCore {
 
 class CacheStorageCore {
   private readonly store: DataStore;
-  private names: Promise<Map<string, number>> | null = null;
-  private readonly states = new Map<string, Promise<State>>();
+  private readonly sequence: Sequence = { next: 1 };
+  private readonly states = new Map<string, Loaded<State>>();
+  private readonly names = new Loaded(async () => this.directory());
+  private loads: Promise<void> = Promise.resolve();
 
   constructor(store: DataStore) {
     this.store = store;
   }
 
-  private async directory(): Promise<Map<string, number>> {
-    this.names ??= (async () => {
-      const prefix = namesPrefix();
-      const entries = await this.store.read(prefix, successor(prefix));
-      const names = new Map<string, number>();
-      const sorted: Array<[string, number]> = [];
-      for (const [key, value] of entries) {
-        const reader = new KeyReader(key);
-        reader.byte();
-        sorted.push([reader.string(), Number(decoder.decode(value))]);
-      }
-      sorted.sort((a, b) => a[1] - b[1]);
-      for (const [name, order] of sorted) names.set(name, order);
-      return names;
-    })();
-    return this.names;
+  private async directory(): Promise<Names> {
+    const prefix = namesPrefix();
+    const entries = await this.store.read(prefix, successor(prefix));
+    const names: Names = new Map();
+    for (const [key, value] of entries) {
+      const reader = new KeyReader(key);
+      reader.byte();
+      names.set(reader.string(), {
+        order: Number(decoder.decode(value)),
+        created: Promise.resolve(),
+      });
+    }
+    return names;
   }
 
   private async load(name: string): Promise<State> {
-    let state = this.states.get(name);
-    if (state == null) {
-      state = (async () => {
-        const prefix = itemKey(ITEMS, name);
-        const entries = await this.store.read(prefix, successor(prefix));
-        const items = entries.map(
-          ([, value]) => JSON.parse(decoder.decode(value)) as Item,
-        );
-        let next = 1;
-        for (const item of items) next = Math.max(next, item.seq + 1);
-        return { items, next, isDeleted: false };
-      })();
-      this.states.set(name, state);
-    }
+    const earlier = this.loads;
+    const state = this.list(name, earlier);
+    this.loads = (async () => {
+      await Promise.allSettled([state]);
+    })();
     return state;
   }
 
-  async open(cacheName: string): Promise<Cache> {
-    const name = cacheName;
-    const names = await this.directory();
-    if (!names.has(name)) {
-      let order = 0;
-      for (const value of names.values()) order = Math.max(order, value + 1);
-      names.set(name, order);
+  private async list(name: string, earlier: Promise<void>): Promise<State> {
+    const prefix = itemKey(ITEMS, name);
+    const entries = await this.store.read(prefix, successor(prefix));
+    await earlier;
+    const items = entries.map(
+      ([, value]) => JSON.parse(decoder.decode(value)) as Item,
+    );
+    for (const { seq } of items)
+      this.sequence.next = Math.max(this.sequence.next, seq + 1);
+    return { items, pending: 0, deletion: null };
+  }
+
+  private state(name: string): Loaded<State> {
+    const state =
+      this.states.get(name) ?? new Loaded(async () => this.load(name));
+    this.states.set(name, state);
+    return state;
+  }
+
+  private core(name: string, state: State): CacheCore {
+    return new CacheCore(this.store, name, this.sequence, state);
+  }
+
+  private async create(names: Names, name: string, entry: Name): Promise<void> {
+    try {
       await this.store.write([
         {
           type: "put",
           key: nameKey(name),
-          value: encoder.encode(String(order)),
+          value: encoder.encode(String(entry.order)),
         },
       ]);
+    } catch (error) {
+      if (names.get(name) === entry) {
+        names.delete(name);
+        this.states.delete(name);
+      }
+      throw error;
     }
-    return new Cache(
-      CACHE,
-      new CacheCore(this.store, name, await this.load(name)),
-    );
   }
 
-  async has(cacheName: string): Promise<boolean> {
-    const names = await this.directory();
-    return names.has(cacheName);
+  private async bodies(
+    name: string,
+    state: Loaded<State>,
+  ): Promise<Array<StoreOp> | null> {
+    try {
+      return await state.run(({ items }) =>
+        items.map(({ seq }) => ({
+          type: "delete",
+          key: itemKey(BODIES, name, seq),
+        })),
+      );
+    } catch {
+      return null;
+    }
   }
 
-  async delete(cacheName: string): Promise<boolean> {
-    const name = cacheName;
-    const names = await this.directory();
-    if (!names.delete(name)) return false;
-    const state = this.states.get(name);
-    this.states.delete(name);
-    if (state != null) {
-      const loaded = await state;
-      loaded.isDeleted = true;
-    }
-    await this.store.write([
-      { type: "delete", key: nameKey(name) },
-      prefixRange(itemKey(ITEMS, name)),
-      prefixRange(itemKey(BODIES, name)),
-    ]);
-    return true;
+  private async sweep(
+    names: Names,
+    name: string,
+    bodies: Promise<Array<StoreOp> | null>,
+  ): Promise<void> {
+    const listed = await bodies;
+    if (listed == null ? names.has(name) : listed.length === 0) return;
+    const ops = listed ?? [prefixRange(itemKey(BODIES, name))];
+    await Promise.allSettled([this.store.write(ops)]);
+  }
+
+  async open(name: string): Promise<Cache> {
+    return this.names.run(async (names) => {
+      let entry = names.get(name);
+      if (entry == null) {
+        const orders = Array.from(names.values(), ({ order }) => order);
+        entry = {
+          order: Math.max(-1, ...orders) + 1,
+          created: Promise.resolve(),
+        };
+        names.set(name, entry);
+        entry.created = this.create(names, name, entry);
+      }
+      const [cache] = await Promise.all([
+        this.state(name).run(
+          (state) => new Cache(CACHE, this.core(name, state)),
+        ),
+        entry.created,
+      ]);
+      return cache;
+    });
+  }
+
+  async has(name: string): Promise<boolean> {
+    return this.names.run((names) => names.has(name));
+  }
+
+  async delete(name: string): Promise<boolean> {
+    return this.names.run(async (names) => {
+      const entry = names.get(name);
+      if (entry == null) return false;
+      const state = this.states.get(name);
+      const isLoading = state?.isLoading === true;
+      const isListed = isLoading || state?.value != null;
+      const mark = (deletion: Promise<boolean> | null): void => {
+        if (state == null || !isListed) return;
+        void Promise.allSettled([
+          state.run((value) => {
+            value.deletion = deletion;
+          }),
+        ]);
+      };
+      names.delete(name);
+      this.states.delete(name);
+      const removed = this.store.write([
+        { type: "delete", key: nameKey(name) },
+        prefixRange(itemKey(ITEMS, name)),
+        ...(isLoading ? [] : [prefixRange(itemKey(BODIES, name))]),
+      ]);
+      const deletion = (async () => {
+        try {
+          await removed;
+          return true;
+        } catch {
+          const [created] = await Promise.allSettled([entry.created]);
+          if (created.status === "rejected" || names.has(name)) return true;
+          mark(null);
+          names.set(name, entry);
+          if (state != null) this.states.set(name, state);
+          return false;
+        }
+      })();
+      mark(deletion);
+      const bodies = isLoading ? this.bodies(name, state) : null;
+      await deletion;
+      await removed;
+      if (bodies != null) await this.sweep(names, name, bodies);
+      return true;
+    });
   }
 
   async keys(): Promise<Array<string>> {
-    const names = await this.directory();
-    return [...names.keys()];
+    return this.names.run((names) => inOrder(names));
   }
 
   async match(
     request: RequestInfo,
     options: QueryOptions & { cacheName?: string } = {},
   ): Promise<Response | undefined> {
-    const names = await this.directory();
-    if (options.cacheName != null) {
-      if (!names.has(options.cacheName)) return undefined;
-      const cache = await this.open(options.cacheName);
-      return cache.match(request, options);
-    }
-    for (const name of names.keys()) {
-      const cache = await this.open(name);
-      const response = await cache.match(request, options);
-      if (response != null) return response;
-    }
-    return undefined;
+    const query = toRequest(request);
+    return this.names.run(async (names) => {
+      const { cacheName } = options;
+      const searched = inOrder(names).filter(
+        (name) => cacheName == null || name === cacheName,
+      );
+      const found: Array<Promise<Response | undefined>> = [];
+      for (const name of searched) {
+        const state = this.state(name);
+        found.push(
+          state.run(async (loaded) =>
+            this.core(name, loaded).match(query, options),
+          ),
+        );
+        const { value } = state;
+        if (
+          value != null &&
+          this.core(name, value).hasCertainly(query, options)
+        )
+          break;
+      }
+      void Promise.allSettled(found);
+      for (const result of found) {
+        const response = await result;
+        if (response != null) return response;
+      }
+    });
   }
 }
 
@@ -527,6 +709,10 @@ export class CacheStorage {
 }
 
 idl(CacheStorage);
+
+export function cacheState(cache: Cache): object {
+  return cacheSlots.slot(cache).state;
+}
 
 export function createCacheStorage(store: DataStore): CacheStorage {
   return new CacheStorage(CACHE, new CacheStorageCore(store));

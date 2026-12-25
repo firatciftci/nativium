@@ -731,6 +731,28 @@ try {
       note,
     );
   }
+
+  await evaluate(`
+    globalThis.isOld = true;
+    caches.open("order").then((cache) => {
+      for (let index = 0; index < 1000; index++)
+        for (const value of ["older", "newer"])
+          void cache.put("/" + index, new Response(value));
+      setTimeout(() => location.reload(), 0);
+    });`);
+  await isEventually(
+    async () =>
+      (await evaluate(`globalThis.isOld == null && ${READY}`)) === true,
+    30_000,
+  );
+  const cached = await evaluate(
+    'caches.open("order").then((cache) => cache.matchAll()).then((all) => Promise.all(all.map((found) => found.text()))).then((all) => [all.length, ...new Set(all)].join())',
+  );
+  check(
+    "Cache Storage keeps every write the page didn't await, in order, when it reloads at once",
+    cached === "1000,newer",
+    cached,
+  );
 } finally {
   await dev.close();
   try {

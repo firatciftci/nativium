@@ -4,9 +4,11 @@ import dev.nativium.specs.SnStorageSpec
 import dev.nativium.specs.StoreEstimate
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 
 internal class StorageHost : SnStorageSpec() {
+  override val launchesOn = Dispatchers.Unconfined
   private val window: WindowState
     get() = Restoration.of(nativeView)
 

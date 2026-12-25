@@ -1,6 +1,6 @@
 import type { CacheStorage } from "./caches.ts";
 import type { IndexedDBGlobals } from "./parts/indexeddb/indexeddb.ts";
-import { Cache, fromWire, toWire } from "./caches.ts";
+import { Cache, cacheState, fromWire, toWire } from "./caches.ts";
 import { serveStorage, workerStorage } from "./messaging.ts";
 import { part } from "./parts.ts";
 
@@ -333,9 +333,16 @@ class Session {
     );
   }
 
+  private cacheHandle(cache: Cache): number {
+    const state = cacheState(cache);
+    const handle = this.handles.get(state) ?? this.handleOf(cache);
+    this.handles.set(state, handle);
+    return handle;
+  }
+
   private async cache(
     id: number,
-    cacheName: unknown,
+    handle: number | null,
     method: string,
     args: Array<unknown>,
   ): Promise<void> {
@@ -343,9 +350,8 @@ class Session {
       if (!CACHE_METHODS.has(method))
         throw new TypeError(`unknown method ${method}`);
       const target =
-        cacheName == null
-          ? this.engine.caches
-          : await this.engine.caches.open(String(cacheName));
+        handle == null ? this.engine.caches : this.objects.get(handle);
+      if (target == null) throw new TypeError(`unknown cache ${handle}`);
       const result: unknown = await Reflect.apply(
         Reflect.get(target, method) as (...values: Array<unknown>) => unknown,
         target,
@@ -355,7 +361,9 @@ class Session {
         "reply",
         id,
         true,
-        result instanceof Cache ? null : await toWire(result),
+        result instanceof Cache
+          ? this.cacheHandle(result)
+          : await toWire(result),
       ]);
     } catch (error) {
       this.reply(["reply", id, false, error]);
@@ -405,7 +413,12 @@ class Session {
         return;
       }
       case "caches": {
-        void this.cache(handle, rest[0], String(rest[1]), rest.slice(2));
+        void this.cache(
+          handle,
+          rest[0] as number | null,
+          String(rest[1]),
+          rest.slice(2),
+        );
         return;
       }
       default: {

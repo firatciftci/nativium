@@ -544,8 +544,10 @@ public abstract class NativeModule(
 
   protected fun <T> nativeAnswer(data: ByteArray?, read: (NativeReader) -> T): T? = modules?.answer(data, read)
 
+  internal open val launchesOn: CoroutineDispatcher = Dispatchers.Default
+
   protected fun nativeLaunch(call: Double, body: suspend () -> NativeResult) {
-    modules?.launch(call, body)
+    modules?.launch(call, launchesOn, body)
   }
 
   protected fun <T> nativeStream(call: Double, flow: Flow<T>, latest: Boolean, encode: suspend (T) -> NativeResult) {
@@ -724,8 +726,8 @@ internal class NativeModules(
     view.post { if (generation == this.generation) host.releaseSpec(id) }
   }
 
-  fun launch(call: Double, body: suspend () -> NativeResult) {
-    val job = scope.launch(start = CoroutineStart.LAZY) {
+  fun launch(call: Double, dispatcher: CoroutineDispatcher, body: suspend () -> NativeResult) {
+    val job = scope.launch(dispatcher, CoroutineStart.LAZY) {
       val outcome = runCatching { body() }
       withContext(home) {
         if (jobs.remove(call) == null) return@withContext

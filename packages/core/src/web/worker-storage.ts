@@ -72,7 +72,7 @@ const transactions = new WeakMap<object, TransactionCore>();
 const stores = new WeakMap<object, StoreCore>();
 const indexes = new WeakMap<object, IndexCore>();
 const cursors = new WeakMap<object, CursorCore>();
-const cacheNames = new WeakMap<object, string>();
+const cacheHandles = new WeakMap<object, number>();
 
 guardKeyRange(FDBKeyRange);
 
@@ -1600,14 +1600,12 @@ class IDBFactory {
 }
 
 async function cacheCall(
-  cacheName: string | null,
+  cache: number | null,
   method: string,
   args: Array<unknown>,
 ): Promise<unknown> {
   const wire = await Promise.all(args.map(async (arg) => toWire(arg)));
-  return fromWire(
-    await ask((id) => ["caches", id, cacheName, method, ...wire]),
-  );
+  return fromWire(await ask((id) => ["caches", id, cache, method, ...wire]));
 }
 
 function toRequest(input: RequestInfo): Request {
@@ -1615,13 +1613,13 @@ function toRequest(input: RequestInfo): Request {
 }
 
 class Cache {
-  constructor(token?: symbol, name = "") {
+  constructor(token?: symbol, handle = 0) {
     if (token !== TOKEN) throw illegal("Cache");
-    cacheNames.set(this, name);
+    cacheHandles.set(this, handle);
   }
 
   async #call(method: string, args: Array<unknown>): Promise<unknown> {
-    return cacheCall(coreOf(cacheNames, this), method, args);
+    return cacheCall(coreOf(cacheHandles, this), method, args);
   }
 
   async match(request: RequestInfo, options?: object): Promise<unknown> {
@@ -1679,9 +1677,8 @@ class CacheStorage {
   }
 
   async open(cacheName: string): Promise<Cache> {
-    const name = cacheName;
-    await cacheCall(null, "open", [name]);
-    return new Cache(TOKEN, name);
+    const handle = await cacheCall(null, "open", [cacheName]);
+    return new Cache(TOKEN, Number(handle));
   }
 
   async has(cacheName: string): Promise<unknown> {
