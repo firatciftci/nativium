@@ -14,7 +14,6 @@
     "ui/android-menu-twin-a11y",
     "ui/android-navigation-bar-twin-a11y",
     "ui/android-picker-confirm-label",
-    "ui/hidden-toolbar-a11y",
     "ui/ios-details-summary-a11y",
     "ui/ios-dialog-twin-a11y",
     "ui/ios-file-input-a11y",
@@ -200,10 +199,9 @@
         },
         "switch": {
           "item": "ui/ios-switch-label-a11y",
-          "bug": "switch labels Wi-Fi and Remember me aren't exposed as static text as Safari does, and the hidden UIToolbar shows up; the switch is drawn as a checkbox where Safari draws a green switch, and Safari's checkbox box includes its label (ui/ios-form-controls-drawn)",
+          "bug": "switch labels Wi-Fi and Remember me aren't exposed as static text as Safari does; the switch is drawn as a checkbox where Safari draws a green switch, and Safari's checkbox box includes its label (ui/ios-form-controls-drawn)",
           "differences": [
             "- staticText \"Wi-Fi\" [staticText]",
-            "+ toolbar \"Toolbar\"",
             "- staticText \"Remember me\" [staticText]",
             "drawn differently: switch \"Wi-Fi\" value=\"1\" [toggle]",
             "drawn differently: switch \"Remember me\" value=\"1\" [toggle]"
@@ -233,7 +231,6 @@
           "differences": [
             "+ other \"main\"",
             "+ button \"Photo\" value=\"no file selected\" [button]",
-            "+ toolbar \"Toolbar\"",
             "- collectionView \"\"",
             "- cell \"\"",
             "- button \"Photo Library\" [button]",
@@ -252,40 +249,25 @@
         },
         "progress": {
           "item": "ui/ios-form-controls-drawn",
-          "bug": "progress and meter bars are drawn as Chromium draws them, not as Safari does; the hidden UIToolbar is exposed as an extra toolbar (ui/hidden-toolbar-a11y)",
+          "bug": "progress and meter bars are drawn as Chromium draws them, not as Safari does",
           "differences": [
-            "+ toolbar \"Toolbar\"",
             "drawn differently: other \"Waiting\" value=\"0\"",
             "drawn differently: other \"Storage\" value=\"0.6\""
           ]
         },
-        "select-removed": {
-          "item": "ui/hidden-toolbar-a11y",
-          "bug": "the hidden UIToolbar is exposed as an extra toolbar",
-          "differences": ["+ toolbar \"Toolbar\""]
-        },
         "details": {
           "item": "ui/ios-details-summary-a11y",
-          "bug": "the details summary is one button named More where Safari names it \"More, More\" with a ▼ More value, and the hidden UIToolbar shows up",
+          "bug": "the details summary is one button named More where Safari names it \"More, More\" with a ▼ More value",
           "differences": [
             "+ button \"More\" [button]",
             "- button \"More, More\" [button]",
-            "- button \"More\" value=\"▼ More\" [button staticText]",
-            "+ toolbar \"Toolbar\""
+            "- button \"More\" value=\"▼ More\" [button staticText]"
           ]
         },
         "html-dialog": {
           "item": "ui/ios-form-controls-drawn",
-          "bug": "buttons are drawn as Chromium draws them, not as Safari does; the hidden UIToolbar is exposed as an extra toolbar (ui/hidden-toolbar-a11y)",
-          "differences": [
-            "+ toolbar \"Toolbar\"",
-            "drawn differently: button \"OK\" [button]"
-          ]
-        },
-        "html-popover": {
-          "item": "ui/hidden-toolbar-a11y",
-          "bug": "the hidden UIToolbar is exposed as an extra toolbar",
-          "differences": ["+ toolbar \"Toolbar\""]
+          "bug": "buttons are drawn as Chromium draws them, not as Safari does",
+          "differences": ["drawn differently: button \"OK\" [button]"]
         }
       },
       "android": {

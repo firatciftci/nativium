@@ -98,6 +98,8 @@ public final class NativiumSceneDelegate: UIResponder, UIWindowSceneDelegate {
 }
 
 open class NativiumNavigationController: UINavigationController {
+  private var bars: [UIView]?
+
   public init(root: UIViewController) {
     super.init(rootViewController: root)
     isNavigationBarHidden = true
@@ -112,6 +114,15 @@ open class NativiumNavigationController: UINavigationController {
   override open func viewDidLoad() {
     super.viewDidLoad()
     interactivePopGestureRecognizer?.isEnabled = false
+  }
+
+  override open func viewDidLayoutSubviews() {
+    super.viewDidLayoutSubviews()
+    guard let page = topViewController?.viewIfLoaded, page.isDescendant(of: view) else { return }
+    let containers = bars ?? view.subviews.filter { $0 !== navigationBar && !page.isDescendant(of: $0) }
+    bars = containers
+    let areHidden = isNavigationBarHidden && isToolbarHidden
+    for bar in containers { bar.accessibilityElementsHidden = areHidden }
   }
 
   override open var childForStatusBarStyle: UIViewController? { topViewController }

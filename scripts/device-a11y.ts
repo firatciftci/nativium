@@ -256,16 +256,6 @@ const accepted = new Set<string>(
     : [...CHROME_KNOWN, ...CHROME_TOLERATED],
 );
 
-const HIDDEN_TOOLBAR = /^\+[\s>]*toolbar "Toolbar"$/;
-const hidden = { toolbars: 0 };
-
-function known(lines: Array<string>): Array<string> {
-  if (platform !== "ios") return lines;
-  const rest = lines.filter((line) => !HIDDEN_TOOLBAR.test(line.trim()));
-  hidden.toolbars += lines.length - rest.length;
-  return rest;
-}
-
 let lab: Dev | undefined;
 
 async function drive(script: string, dev = lab): Promise<void> {
@@ -433,8 +423,8 @@ async function appLines(
     editorText(appReference?.flows[name] ?? []),
     editorText(actual),
   );
-  return known(
-    diff(wanted, got).filter((line) => !accepted.has(`app ${name}: ${line}`)),
+  return diff(wanted, got).filter(
+    (line) => !accepted.has(`app ${name}: ${line}`),
   );
 }
 
@@ -472,10 +462,8 @@ try {
         process.stdout.write(`${name}: ${idleEvents(device, 4)}\n`);
     }
     previous = actual.join("\n");
-    const lines = known(
-      diff(reference.pages[name] ?? [], actual).filter(
-        (line) => !accepted.has(`${name}: ${line}`),
-      ),
+    const lines = diff(reference.pages[name] ?? [], actual).filter(
+      (line) => !accepted.has(`${name}: ${line}`),
     );
     const planted = lines.find((line) => line.includes("planted fault"));
     if (isControl && planted != null)
@@ -512,9 +500,7 @@ try {
   for (const name of tableNames) {
     await drive(show(name));
     await delay(1500);
-    const lines = known(
-      diff(tableReference[name] ?? [], tableLines(await reader())),
-    );
+    const lines = diff(tableReference[name] ?? [], tableLines(await reader()));
     differences += lines.length;
     process.stdout.write(
       `tables ${name}: ${lines.length === 0 ? "matches" : `${lines.length} differences`}\n${lines.map((line) => `  ${line}\n`).join("")}`,
@@ -584,12 +570,6 @@ try {
   server.close();
   await lab?.close();
 }
-if (platform === "ios")
-  process.stdout.write(
-    hidden.toolbars > 0
-      ? `known: ${hidden.toolbars} extra toolbar "Toolbar" lines from the hidden UIToolbar (ui/hidden-toolbar-a11y)\n`
-      : `the known hidden toolbar difference (ui/hidden-toolbar-a11y) no longer appears: remove HIDDEN_TOOLBAR from scripts/device-a11y.ts\n`,
-  );
 for (const line of noted) process.stdout.write(`${line}\n`);
 if (isApps)
   for (const line of unstableEntries(allExpectations()))
