@@ -186,6 +186,7 @@ export function failedChecks(
     .filter(
       (line) =>
         /^ {2}\S.*: wanted .*, got /.test(line) ||
+        line.startsWith("  app error: ") ||
         /^ {2}step \d+ of \d+ failed$/.test(line) ||
         isNotRun(line) ||
         /^\S.* FAILED(?: \(uiWaits \d+\))?$/.test(line),

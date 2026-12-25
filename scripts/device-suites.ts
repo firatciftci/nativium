@@ -30,6 +30,7 @@ const A11Y_COVERS = [
 
 const LAYER = [
   "scripts/device.ts",
+  "scripts/app-errors.ts",
   "scripts/device-run.ts",
   "scripts/build-memory.ts",
   "scripts/android-sdk.ts",

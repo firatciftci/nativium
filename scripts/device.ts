@@ -10,7 +10,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { Op } from "#core/dev/protocol";
 import { Controller } from "#core/dev/controller";
 import { shareNewToken } from "#core/dev/token";
+import type { Excuse } from "./app-errors.ts";
 import { adbPath, emulator } from "./adb.ts";
+import { judgeAppErrors } from "./app-errors.ts";
 import { knownLoss, lossDuring } from "./device-health.ts";
 import { InfraError } from "./infra.ts";
 import { leased, simctl } from "./simctl.ts";
@@ -26,8 +28,6 @@ shareNewToken();
 
 const root = path.resolve(import.meta.dirname, "..");
 const cli = path.join(root, "packages/cli/src/cli.ts");
-
-const DEVICE_ERROR = /^\s*ERROR\s+\[[^\]]+\]/m;
 
 export const LAB_READY = 'document.querySelector(".status") != null';
 
@@ -155,8 +155,17 @@ export type Dev = {
   output: () => string;
   drive: (op: Op, args?: Array<string>, on?: string) => Promise<unknown>;
   driveText: (op: Op, args?: Array<string>, on?: string) => Promise<string>;
+  excuse: (why: string) => () => void;
   close: () => Promise<void>;
 };
+
+const judges = new Set<() => void>();
+const failed = new Set<string>();
+
+process.on("exit", (code) => {
+  for (const judge of judges) judge();
+  if (code === 0 && failed.size > 0) process.exitCode = 1;
+});
 
 export async function startDev(
   app: string,
@@ -206,6 +215,16 @@ export async function startDev(
   );
   const chunks: Array<string> = [];
   const output = () => chunks.join("");
+  const excuses: Array<Excuse> = [];
+  const errors = () => judgeAppErrors(output(), { platform, excuses });
+  const judge = () => {
+    judges.delete(judge);
+    const { counted, noted } = errors();
+    for (const line of [...noted, ...counted])
+      process.stdout.write(`${path.basename(app)}: ${line}\n`);
+    for (const line of counted) failed.add(line);
+  };
+  judges.add(judge);
   const local = await new Promise<RegExpExecArray>((resolve, reject) => {
     const timer = setTimeout(() => {
       reject(new Error(`the dev server didn't start:\n${output()}`));
@@ -246,13 +265,12 @@ export async function startDev(
       throw lossDuring(`drive ${op}`) ?? error;
     }
   };
-  const logged = output().length;
   if (
     ready != null &&
     !(await isEventually(
       async () => (await drive("eval", [ready])) === true,
       300_000,
-      { hasFailed: () => DEVICE_ERROR.test(output().slice(logged)) },
+      { hasFailed: () => errors().counted.length > 0 },
     ))
   ) {
     controller.close();
@@ -275,7 +293,16 @@ export async function startDev(
     drive,
     driveText: async (op, args, device) =>
       JSON.stringify(await drive(op, args, device), null, 2),
+    excuse: (why) => {
+      const excuse = { from: output().length, to: Infinity, why };
+      excuses.push(excuse);
+      return () => {
+        excuse.to = output().length;
+      };
+    },
     close: async () => {
+      await delay(500);
+      judge();
       controller.close();
       if (child.exitCode != null) return;
       const exited = new Promise<void>((resolve) => {

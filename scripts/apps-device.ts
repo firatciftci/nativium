@@ -36,6 +36,7 @@ import { phone, PHONE_ARGS } from "#oracle/phone";
 import { Hub } from "#vite/hub";
 import type { Step as FlowStep } from "./app-flow.ts";
 import { adbPath, emulator } from "./adb.ts";
+import { judgeAppErrors } from "./app-errors.ts";
 import { isEveryStepPassing } from "./app-flow.ts";
 import { APP_FOLDERS } from "./app-folders.ts";
 import { isUncounted } from "./device-plants.ts";
@@ -74,7 +75,12 @@ type App = {
   hasNativeCode?: boolean;
   isPacked?: boolean;
 };
-type Server = { drive: number; origin?: number; close: () => Promise<void> };
+type Server = {
+  drive: number;
+  origin?: number;
+  log: () => string;
+  close: () => Promise<void>;
+};
 
 const { values: options, positionals } = parseArgs({
   allowPositionals: true,
@@ -1970,7 +1976,7 @@ async function isWorking(
   app: App,
   target: Target,
   label: string,
-  logged: () => Promise<Array<string>>,
+  log: () => string,
 ): Promise<boolean> {
   const flow: Array<Step> = app.steps ?? [
     shows(text("h1"), app.title),
@@ -1993,11 +1999,7 @@ async function isWorking(
     target,
     say,
   );
-  const lines = await logged();
-  const errors = lines.filter((line) =>
-    /uncaught|exception|fatal|^error/i.test(line),
-  );
-  for (const line of errors.slice(0, 5)) say(`  ${line.trim()}`);
+  const hasNoErrors = await isQuiet(log);
   let waits = "";
   try {
     waits = await target.read(
@@ -2005,9 +2007,16 @@ async function isWorking(
     );
   } catch {}
   say(
-    `${label} ${hasPassed ? "ok" : "FAILED"}${/^\d+$/.test(waits) ? ` (uiWaits ${waits})` : ""}`,
+    `${label} ${hasPassed && hasNoErrors ? "ok" : "FAILED"}${/^\d+$/.test(waits) ? ` (uiWaits ${waits})` : ""}`,
   );
-  return hasPassed;
+  return hasPassed && hasNoErrors;
+}
+
+async function isQuiet(log: () => string): Promise<boolean> {
+  await delay(500);
+  const { counted, noted } = judgeAppErrors(log(), { platform });
+  for (const line of [...noted, ...counted]) say(`  ${line}`);
+  return counted.length === 0;
 }
 
 const BOUNCE = `(() => {
@@ -2045,19 +2054,8 @@ async function canBounce(target: Target): Promise<boolean> {
   return false;
 }
 
-function driverLogs(port: number): () => Promise<Array<string>> {
-  return async () => {
-    const logs = await drive(port, ["logs", "200"]);
-    try {
-      const entries = JSON.parse(logs) as Array<{
-        level: string;
-        text: string;
-      }>;
-      return entries.map(({ level, text }) => `${level} ${text}`);
-    } catch {
-      return logs.split("\n");
-    }
-  };
+function logFile(name: string): () => string {
+  return () => readFileSync(path.join(logs, `${name}.log`), "utf8");
 }
 
 async function devServer(name: string, app: App, cwd: string): Promise<Server> {
@@ -2074,9 +2072,10 @@ async function devServer(name: string, app: App, cwd: string): Promise<Server> {
     cwd,
     LOCAL_URL,
   );
-  const output = readFileSync(path.join(logs, `${name}.log`), "utf8");
+  const log = logFile(name);
   return {
-    drive: Number(LOCAL_URL.exec(output)?.[2]),
+    drive: Number(LOCAL_URL.exec(log())?.[2]),
+    log,
     close: async () => stop(child),
   };
 }
@@ -2106,6 +2105,7 @@ async function hub(name: string): Promise<Server> {
   relay.attach(server);
   return {
     drive: await listen(server, "127.0.0.1"),
+    log: () => lines.join("\n"),
     close: async () => {
       await Promise.race([
         relay.channel.close?.(),
@@ -2138,6 +2138,7 @@ async function files(folder: string, isOffline: boolean): Promise<Server> {
   });
   return {
     drive: await listen(server, "127.0.0.1"),
+    log: () => "",
     close: async () => {
       server.closeAllConnections();
       await new Promise((resolve) => server.close(resolve));
@@ -2203,6 +2204,7 @@ async function releaseServer(
   const relay = await hub(`${name}-hub`);
   return {
     drive: relay.drive,
+    log: relay.log,
     origin: listeningPort(origin.pid ?? 0),
     close: async () => {
       await relay.close();
@@ -2347,24 +2349,27 @@ async function phoneRelease(
     }
   const results = [
     await isWorkingOnPhone(cwd, server, `${name} release`, async (port) =>
-      isWorking(app, driven(port), `${name} release checks`, driverLogs(port)),
+      isWorking(app, driven(port), `${name} release checks`, server.log),
     ),
   ];
-  if (app.routes)
+  if (app.routes) {
+    const offline = await hub(`${name}-offline`);
     results.push(
       await isWorkingOnPhone(
         cwd,
-        await hub(`${name}-offline`),
+        offline,
         `${name} release without its origin`,
         async (port) =>
           (await isShowing(driven(port), text("h1"), app.title)) &&
-          isShowing(
+          (await isShowing(
             driven(port),
             `${FIND}("ul").querySelectorAll("li").length`,
             "2",
-          ),
+          )) &&
+          isQuiet(offline.log),
       ),
     );
+  }
   return results;
 }
 
@@ -2405,7 +2410,7 @@ async function isWorkingHeadless(
   });
   const errors: Array<string> = [];
   const onError = (error: unknown): void => {
-    errors.push(`uncaught ${String(error)}`);
+    errors.push(`[headless] Uncaught ${String(error)}`);
   };
   process.on("uncaughtException", onError);
   try {
@@ -2419,7 +2424,7 @@ async function isWorkingHeadless(
         },
       },
       `${name} release`,
-      async () => errors,
+      () => errors.join("\n"),
     );
   } finally {
     process.off("uncaughtException", onError);
@@ -2445,7 +2450,7 @@ async function isWorkingOnWeb(
     const context = await browser.newContext(phone());
     const page = await context.newPage();
     page.on("pageerror", (error) => {
-      errors.push(`uncaught ${error.message}`);
+      errors.push(`[web] Uncaught ${error.message}`);
     });
     await page.goto(`http://localhost:${server.origin ?? server.drive}/`);
     return await isWorking(
@@ -2457,7 +2462,7 @@ async function isWorkingOnWeb(
         },
       },
       `${name} release`,
-      async () => errors,
+      () => errors.join("\n"),
     );
   } finally {
     await browser.close();
@@ -2538,7 +2543,7 @@ async function runApp(name: string, app: App): Promise<Array<boolean>> {
         : { ...app, steps: [...(app.steps ?? []), ...app.devSteps] },
       driven(dev.drive),
       `${name} dev`,
-      driverLogs(dev.drive),
+      dev.log,
     );
     results.push(isDevWorking);
     if (!isDevWorking) keepViteCache(name, cwd);

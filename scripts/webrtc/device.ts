@@ -441,6 +441,12 @@ try {
       process.stdout.write(
         `resources before the first file: ${await resources()}\n${census("before the first file")}`,
       );
+    const endWpt =
+      files.length > 0
+        ? dev.excuse(
+            "testharness.js reports a WPT file's uncaught errors, and the suite compares its report with Chromium's",
+          )
+        : () => {};
     for (const [index, name] of files.entries()) {
       if (Date.now() > stop) {
         process.stdout.write(
@@ -533,6 +539,7 @@ try {
     if (isUnit("calls"))
       try {
         await reload();
+        endWpt();
         if (platform === "android")
           for (const permission of ["CAMERA", "RECORD_AUDIO"])
             shell(

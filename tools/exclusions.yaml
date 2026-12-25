@@ -1677,3 +1677,9 @@
   kind: environment guard
   reason: The job the stopped-suite control stops runs only inside that control's nested vitest, which it starts with NATIVIUM_SCHEDULER_TEST_NESTED set.
   track: scheduler
+
+- file: scripts/app-errors.ts
+  match: Uncaught the page is closed
+  kind: known difference
+  reason: "A bug of ours on iOS: a page that a reload replaced still runs its last task, and a call that task makes to the host reports an error. Chromium reports nothing."
+  track: native

@@ -166,7 +166,10 @@ export function classify(
   if (status == null)
     return { result: "infra", reason: "the suite was stopped by a signal" };
   if (!isControl) {
-    if (status !== 0) return { result: "fail" };
+    if (status !== 0) {
+      const reason = /^\S+: (app error: .*)$/m.exec(output)?.[1];
+      return { result: "fail", ...(reason != null && { reason }) };
+    }
     const ran = /^ran units: (.*)$/m.exec(output)?.[1]?.split(" ") ?? [];
     const unrun = units.filter((unit) => !ran.includes(unit));
     return unrun.length === 0
