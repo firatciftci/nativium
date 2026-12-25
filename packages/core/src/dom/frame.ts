@@ -375,8 +375,9 @@ class Frame {
   }
 
   private closeLocal(): void {
-    this.local?.close();
+    const { local } = this;
     this.local = null;
+    local?.close();
   }
 
   async read(): Promise<unknown> {

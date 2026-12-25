@@ -6,7 +6,6 @@ import {
   documentSelection,
   SNElement as ElementClass,
   frameHooks,
-  frameRootOf,
   frameViewport,
   hitElement,
   ownerOf,
@@ -414,7 +413,8 @@ export class FrameWindow extends EventTarget {
   }
 
   matchMedia(query: unknown): unknown {
-    return matchMediaIn(String(query), frameRootOf(this.#context.document));
+    if (this.closed) return null;
+    return matchMediaIn(String(query), this.#context.document);
   }
 
   postMessage(message: unknown, options?: unknown): void {

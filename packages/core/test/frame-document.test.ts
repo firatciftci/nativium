@@ -293,6 +293,107 @@ it("sizes viewport units and media queries by the frame's viewport", async () =>
   });
 });
 
+it("answers matchMedia in the task that inserts the frame", async () => {
+  await compare(async () => {
+    const frame = document.createElement("iframe");
+    frame.style.width = "200px";
+    document.body.append(frame);
+    const view = frame.contentWindow!;
+    const list = view.matchMedia("(max-width: 250px)");
+    return [list.matches, view.matchMedia("(min-width: 250px)").matches];
+  });
+});
+
+it("answers a removed frame's media queries", async () => {
+  await compare(async () => {
+    const frame = document.createElement("iframe");
+    frame.style.width = "200px";
+    document.body.append(frame);
+    const view = frame.contentWindow!;
+    const list = view.matchMedia("(max-width: 250px)");
+    const always = view.matchMedia("not print");
+    const heard: Array<boolean> = [];
+    list.addEventListener("change", (event) => {
+      heard.push(event.matches);
+    });
+    await new Promise((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(resolve));
+    });
+    const before = [list.matches, always.matches];
+    frame.remove();
+    const removed = [list.matches, always.matches];
+    document.body.append(document.createElement("p"));
+    await new Promise((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(resolve));
+    });
+    list.addEventListener("change", () => {
+      heard.push(false);
+    });
+    return {
+      before,
+      removed,
+      later: [list.matches, always.matches],
+      fresh: view.matchMedia("all"),
+      heard,
+    };
+  });
+});
+
+it("answers matchMedia from a frame's pagehide handler while the frame is removed", async () => {
+  await compare(async () => {
+    const answers: Array<unknown> = [];
+    for (const isLaidOut of [true, false]) {
+      const frame = document.createElement("iframe");
+      frame.style.cssText = "width: 200px; height: 100px; border: 0";
+      frame.srcdoc = "<p>Page</p>";
+      const loaded = new Promise((resolve) => {
+        frame.addEventListener("load", resolve);
+      });
+      document.body.append(frame);
+      await loaded;
+      const view = frame.contentWindow;
+      if (view == null) throw new Error("no frame window");
+      const queries = ["not print", "(width: 200px)"];
+      if (isLaidOut) frame.getBoundingClientRect();
+      const lists = queries.map((query) => view.matchMedia(query));
+      const answer = (): Array<unknown> => [
+        ...lists.map(({ matches }) => matches),
+        ...queries.map((query) => {
+          const list = view.matchMedia(query) as MediaQueryList | null;
+          return list == null ? null : list.matches;
+        }),
+      ];
+      view.addEventListener("pagehide", () => {
+        answers.push(answer());
+        document.body.getBoundingClientRect();
+        answers.push(answer());
+      });
+      frame.remove();
+      answers.push(answer());
+    }
+    return answers;
+  });
+});
+
+it("sends one pagehide to a removed frame whose handler reads layout", async () => {
+  await compare(async () => {
+    const frame = document.createElement("iframe");
+    frame.srcdoc = "<p>Page</p>";
+    const loaded = new Promise((resolve) => {
+      frame.addEventListener("load", resolve);
+    });
+    document.body.append(frame);
+    await loaded;
+    const heard: Array<string> = [];
+    frame.contentWindow?.addEventListener("pagehide", (event) => {
+      document.body.getBoundingClientRect();
+      heard.push(event.type);
+    });
+    frame.remove();
+    return heard;
+  });
+});
+
 it("renders an about:blank frame in quirks mode", async () => {
   await compare(async () => {
     const GIF =

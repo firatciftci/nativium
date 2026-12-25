@@ -16,6 +16,8 @@ import {
   document,
   elementById,
   flush,
+  frameHostOf,
+  frameRootOf,
   handlerDescriptors,
   html,
   HTMLDocument,
@@ -274,19 +276,19 @@ const WHOLE_VIEWPORT = 0xff_ff_ff_ff;
 const mediaQueries = slotted<{
   media: string;
   matches: boolean;
-  scope: number;
+  owner: SNDocument | undefined;
 }>();
 
 class MediaQueryList extends EventTarget {
   declare onchange: ((event: Event) => void) | null;
 
-  constructor(token?: symbol, media = "", scope = WHOLE_VIEWPORT) {
+  constructor(token?: symbol, media = "", owner?: SNDocument) {
     super();
     if (token !== INTERNAL) throw illegalConstructor("MediaQueryList");
     mediaQueries.slots.set(this, {
       media,
-      matches: doesMediaMatch(media, scope),
-      scope,
+      matches: doesMediaMatch(media, owner),
+      owner,
     });
   }
 
@@ -295,8 +297,8 @@ class MediaQueryList extends EventTarget {
   }
 
   get matches(): boolean {
-    const { media, scope } = mediaQueries.slot(this);
-    return doesMediaMatch(media, scope);
+    const { media, owner } = mediaQueries.slot(this);
+    return doesMediaMatch(media, owner);
   }
 
   addListener(listener: ((event: Event) => void) | null): void {
@@ -311,17 +313,24 @@ class MediaQueryList extends EventTarget {
 withEventHandlers(MediaQueryList, ["change"]);
 idl(MediaQueryList);
 
-function doesMediaMatch(media: string, scope: number): boolean {
-  return nativeHost()?.mediaMatches?.(media, scope) ?? false;
+function isFrameGone(owner: SNDocument | undefined): boolean {
+  return owner != null && frameHostOf(owner) == null;
+}
+
+function doesMediaMatch(media: string, owner: SNDocument | undefined): boolean {
+  if (isFrameGone(owner)) return false;
+  if (owner != null) flush();
+  const scope = owner == null ? null : frameRootOf(owner);
+  return nativeHost()?.mediaMatches?.(media, scope ?? WHOLE_VIEWPORT) ?? false;
 }
 
 const mediaLists = new Set<WeakRef<MediaQueryList>>();
 
 export function matchMediaIn(
   media: string,
-  scope = WHOLE_VIEWPORT,
+  owner?: SNDocument,
 ): MediaQueryList {
-  const list = new MediaQueryList(INTERNAL, media, scope);
+  const list = new MediaQueryList(INTERNAL, media, owner);
   mediaLists.add(new WeakRef(list));
   return list;
 }
@@ -383,7 +392,11 @@ function refreshMedia(): void {
       continue;
     }
     const query = mediaQueries.slot(list);
-    const isMatches = doesMediaMatch(query.media, query.scope);
+    if (isFrameGone(query.owner)) {
+      mediaLists.delete(reference);
+      continue;
+    }
+    const isMatches = doesMediaMatch(query.media, query.owner);
     if (isMatches === query.matches) continue;
     query.matches = isMatches;
     changed.push([list, query.media, isMatches]);

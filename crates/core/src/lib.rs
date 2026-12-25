@@ -1472,7 +1472,16 @@ impl Core {
         if !self.tree.has_frames() && self.frame_envs.is_empty() {
             return false;
         }
-        let mut envs = rustc_hash::FxHashMap::default();
+        let is_closing = |root: NodeId| {
+            self.tree.get(root).is_some_and(|node| node.host.is_some())
+                && !self.tree.is_composed_ancestor(HTML, root)
+        };
+        let mut envs: rustc_hash::FxHashMap<NodeId, Env> = self
+            .frame_envs
+            .iter()
+            .filter(|&(&root, _)| is_closing(root))
+            .map(|(&root, &env)| (root, env))
+            .collect();
         for node in &self.render {
             if node.id != node.style_of {
                 continue;
@@ -8456,7 +8465,12 @@ impl Core {
         if scope == op::NONE {
             style::media_matches(query, &self.env)
         } else {
-            style::media_matches(query, &self.frame_env(scope))
+            let env = self.frame_envs.get(&scope).copied().unwrap_or(Env {
+                width: 300.0,
+                height: 150.0,
+                ..self.env
+            });
+            style::media_matches(query, &env)
         }
     }
 }
