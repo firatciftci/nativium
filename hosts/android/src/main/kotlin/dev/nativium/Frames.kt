@@ -15,11 +15,9 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
-import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import dev.nativium.specs.FrameLink
 import dev.nativium.specs.FrameMessage
@@ -37,6 +35,7 @@ private val FRAMED_SCHEMES = setOf("http", "https", "about", "data", "blob", "ja
 @SuppressLint("SetJavaScriptEnabled", "ViewConstructor", "JavascriptInterface")
 internal class SnFrameView(context: Context, private val events: SnFrameEvents) : WebView(context), SnFrameViewSpec {
   private val main = Handler(Looper.getMainLooper())
+  private val probes = HashSet<WebView>()
   var label = ""
 
   init {
@@ -63,7 +62,7 @@ internal class SnFrameView(context: Context, private val events: SnFrameEvents) 
     }
   }
 
-  private inner class Navigation : WebViewClient() {
+  private inner class Navigation : SurvivingWebViewClient() {
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
       val url = request.url
       if (request.isForMainFrame) {
@@ -74,18 +73,18 @@ internal class SnFrameView(context: Context, private val events: SnFrameEvents) 
       events.open(FrameLink(url.toString()))
       return true
     }
-
-    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean = true
   }
 
   private inner class Windows : WebChromeClient() {
     override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
       val probe = WebView(view.context)
+      val discard = Runnable { if (probes.remove(probe)) probe.destroy() }
+      probes.add(probe)
       probe.webViewClient =
-        object : WebViewClient() {
+        object : SurvivingWebViewClient({ main.post(discard) }) {
           override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             events.open(FrameLink(request.url.toString()))
-            main.post { probe.destroy() }
+            main.post(discard)
             return true
           }
         }
@@ -139,6 +138,8 @@ internal class SnFrameView(context: Context, private val events: SnFrameEvents) 
   override fun close() {
     stopLoading()
     removeJavascriptInterface(HANDLER)
+    for (probe in probes) probe.destroy()
+    probes.clear()
     destroy()
   }
 }

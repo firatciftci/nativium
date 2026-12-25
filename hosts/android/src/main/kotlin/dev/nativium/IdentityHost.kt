@@ -11,7 +11,6 @@ import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -100,7 +99,7 @@ internal class IdentityHost : SnIdentitySpec() {
       val isDocumentStart = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
       if (isDocumentStart) WebViewCompat.addDocumentStartJavaScript(web, LOGIN_SCRIPT, setOf("*"))
       web.webViewClient =
-        object : WebViewClient() {
+        object : SurvivingWebViewClient({ finish() }) {
           override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             if (!isDocumentStart) view.evaluateJavascript(LOGIN_SCRIPT, null)
           }
