@@ -145,8 +145,10 @@ export default {
   ignoreExportsUsedInFile: true,
   ignoreBinaries: [
     "build",
+    "c++",
     "cbindgen",
     "clang",
+    "clang++",
     "cmake",
     "gn",
     "make",
