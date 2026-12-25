@@ -2,7 +2,7 @@ async (section, variant) => {
   const log = [];
   window.log = log;
   const wait = (time) => new Promise((resolve) => setTimeout(resolve, time));
-  const settle = async (element = null, act = null) => {
+  const settle = async (element = null, act = null, limit = 5000) => {
     if (element == null) {
       await wait(60);
       return;
@@ -11,18 +11,18 @@ async (section, variant) => {
       element.addEventListener("load", resolve, { once: true });
     });
     act?.(element);
-    await Promise.race([loaded, wait(300)]);
+    await Promise.race([loaded, wait(limit)]);
     await wait(30);
   };
   const REPORT = "try { parent.log.push('WHAT') } catch {}";
   const report = (what) => REPORT.replace("WHAT", what);
   const MARKUP = `<body onload="${report("body onload")}"><p id=p onclick="${report("onclick")}">x</p><script>${report("classic")}</script><script type=module>${report("module")}</script><script src="/script.js"></script>`;
   const results = {};
-  const frame = async (attributes) => {
+  const frame = async (attributes, limit = 5000) => {
     const element = document.createElement("iframe");
     for (const [name, value] of Object.entries(attributes))
       element.setAttribute(name, value);
-    await settle(element, () => document.body.append(element));
+    await settle(element, () => document.body.append(element), limit);
     return element;
   };
   const take = () => log.splice(0).toSorted();
@@ -250,9 +250,13 @@ async (section, variant) => {
           for (const type of ["submit", "invalid"])
             owner.addEventListener(type, () => log.push(type), true);
           let result;
-          await settle(element, () => {
-            result = attempt(() => submit(owner));
-          });
+          await settle(
+            element,
+            () => {
+              result = attempt(() => submit(owner));
+            },
+            flags === "" || name === "dialog" ? 300 : 5000,
+          );
           results[`form ${name}${flags}`] = [result, inner(element), take()];
           element.remove();
         }
@@ -296,8 +300,10 @@ async (section, variant) => {
         history.pushState(null, "", "/#next");
         const script = element.contentDocument.createElement("script");
         script.textContent = `{ const log = top.log; const URL = "${url}"; try { ${code} } catch (error) { log.push(error.name + ": " + error.message.replaceAll(top.location.origin, "")); } }`;
-        await settle(sibling, () =>
-          element.contentDocument.body.append(script),
+        await settle(
+          sibling,
+          () => element.contentDocument.body.append(script),
+          name === "reload" ? 5000 : 300,
         );
         const child = element.contentDocument.querySelector("iframe");
         results[`${name} ${flags}`] = [
@@ -456,8 +462,10 @@ async (section, variant) => {
         for (const way of ways) {
           const element = await frame({ srcdoc: "<p>kept</p>", ...sandbox });
           const before = element.contentDocument;
-          await settle(element, () =>
-            WAYS[way](element, new URL(to, location.href).href),
+          await settle(
+            element,
+            () => WAYS[way](element, new URL(to, location.href).href),
+            to === "file:///x" ? 5000 : 300,
           );
           results[`${way} ${to} ${sandbox.sandbox ?? ""}`] = [
             element.contentDocument === before,
@@ -466,7 +474,7 @@ async (section, variant) => {
           ];
           element.remove();
         }
-      const element = await frame({ src: "mailto:a@b.c" });
+      const element = await frame({ src: "mailto:a@b.c" }, 300);
       results["a frame that starts at mailto:"] = [
         inner(element),
         text(element),

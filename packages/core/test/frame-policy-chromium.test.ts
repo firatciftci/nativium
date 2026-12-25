@@ -4,6 +4,7 @@ import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it, vi } from "vitest";
 import { launch } from "@nativium/core/headless";
 import Counter from "./fixtures/Counter.ts";
+import { installLoadFrame } from "./fixtures/frame-load.ts";
 
 const CSP = "content-security-policy";
 const urls: Array<string> = [];
@@ -52,6 +53,7 @@ for (const server of servers) {
 }
 const [origin = "", other = ""] = urls;
 const browser = await chromium.connect(inject("chromium"));
+installLoadFrame();
 
 afterAll(async () => {
   await browser.close();
@@ -114,34 +116,47 @@ async function visit([names, ways, other]: [
   const travel = async (
     frame: HTMLIFrameElement,
   ): Promise<[string | null, string | null]> => {
-    history.back();
-    await wait(150);
+    await loadFrame(frame, () => {
+      history.back();
+    });
     const back = show(frame);
-    history.forward();
-    await wait(200);
+    await loadFrame(frame, () => {
+      history.forward();
+    });
     return [back, show(frame)];
   };
-  const run = async (address: string, isFirst: boolean): Promise<Seen> => {
+  const run = async (
+    address: string,
+    isFirst: boolean,
+    limit: number,
+  ): Promise<Seen> => {
     const frame = document.createElement("iframe");
     let loads = 0;
     const count = (): void => {
       loads += 1;
     };
-    if (isFirst) {
-      frame.src = address;
-      frame.addEventListener("load", count);
-    } else frame.srcdoc = "<p>first</p>";
-    document.body.append(frame);
-    if (!isFirst) {
-      await wait(120);
-      frame.addEventListener("load", count);
+    const append = (): void => {
+      document.body.append(frame);
+    };
+    if (isFirst) frame.src = address;
+    else {
+      frame.srcdoc = "<p>first</p>";
+      await loadFrame(frame, append);
     }
+    frame.addEventListener("load", count);
     const { length } = history;
     ran.length = 0;
     violations.length = 0;
-    if (!isFirst && frame.contentWindow != null)
-      frame.contentWindow.location.href = address;
-    await wait(250);
+    await loadFrame(
+      frame,
+      isFirst
+        ? append
+        : () => {
+            if (frame.contentWindow != null)
+              frame.contentWindow.location.href = address;
+          },
+      limit,
+    );
     const shown = show(frame);
     const added = history.length - length;
     const [back, forward] = added > 0 ? await travel(frame) : ["", ""];
@@ -152,7 +167,11 @@ async function visit([names, ways, other]: [
   const out: Record<string, Seen> = {};
   for (const name of names)
     for (const way of ways)
-      out[`${name}, ${way}`] = await run(addresses[name] ?? "", way === "src");
+      out[`${name}, ${way}`] = await run(
+        addresses[name] ?? "",
+        way === "src",
+        /mail|file/u.test(name) ? 1000 : 5000,
+      );
   document.removeEventListener("securitypolicyviolation", listen);
   return out;
 }
@@ -208,6 +227,7 @@ it.each(CASES)(
       if (text.startsWith("Framing")) logged.add(withoutID(text));
     });
     await page.goto(url);
+    await page.evaluate(installLoadFrame);
     requests.length = 0;
     const expected = await page.evaluate(visit, given);
     const expectedRequests = new Set(requests);
@@ -247,10 +267,6 @@ async function navigateFromInside(
   policies: Array<string>,
 ): Promise<Array<unknown>> {
   const out: Array<unknown> = [];
-  const wait = async (time: number): Promise<void> =>
-    new Promise((resolve) => {
-      setTimeout(resolve, time);
-    });
   const ran: Array<string> = [];
   Object.assign(globalThis, { ran });
   const body = ["", "app", "page"]
@@ -262,8 +278,9 @@ async function navigateFromInside(
     for (const by of ["app", "frame"]) {
       const frame = document.createElement("iframe");
       frame.src = `/inner?policy=${encodeURIComponent(policy)}`;
-      document.body.append(frame);
-      await wait(200);
+      await loadFrame(frame, () => {
+        document.body.append(frame);
+      });
       const inner = frame.contentWindow;
       const url = URL.createObjectURL(new Blob([body], { type: "text/html" }));
       ran.length = 0;
@@ -273,24 +290,28 @@ async function navigateFromInside(
       script.nonce = by === "app" ? "app" : "page";
       const target = by === "app" ? "frames[0].location" : "location";
       script.textContent = `setTimeout(() => { ${target}.href = ${JSON.stringify(url)}; }, 0)`;
-      from.body.append(script);
-      await wait(300);
+      await loadFrame(frame, () => {
+        from.body.append(script);
+      });
       out.push([policy, by, [...ran]]);
       ran.length = 0;
-      frame.contentWindow?.location.reload();
-      await wait(300);
+      await loadFrame(frame, () => {
+        frame.contentWindow?.location.reload();
+      });
       out.push(["reload", by, [...ran]]);
       ran.length = 0;
-      history.back();
-      await wait(300);
+      await loadFrame(frame, () => {
+        history.back();
+      });
       out.push([
         "back",
         by,
         frame.contentDocument?.querySelector("p")?.textContent,
       ]);
       ran.length = 0;
-      history.forward();
-      await wait(300);
+      await loadFrame(frame, () => {
+        history.forward();
+      });
       out.push(["forward", by, [...ran]]);
       frame.remove();
     }
@@ -303,6 +324,7 @@ it("gives a blob: page the policies of whoever navigated to it, also after a rel
   const inner = ["script-src 'nonce-page'"];
   const page = await browser.newPage();
   await page.goto(url);
+  await page.evaluate(installLoadFrame);
   const expected = await page.evaluate(navigateFromInside, inner);
   await page.close();
   expect(expected).toEqual([
@@ -332,19 +354,17 @@ async function sendOn([other, isLazy]: [string, boolean]): Promise<
     violations.push(event.blockedURI);
   };
   document.addEventListener("securitypolicyviolation", listen);
-  const wait = async (): Promise<void> =>
-    new Promise((resolve) => {
-      setTimeout(resolve, 200);
-    });
   const frame = document.createElement("iframe");
   if (isLazy) frame.loading = "lazy";
   frame.src = "data:text/html,refused";
-  document.body.append(frame);
-  await wait();
+  await loadFrame(frame, () => {
+    document.body.append(frame);
+  });
   for (const url of ["/inner", `${other}/refused`, `${other}/plain`]) {
     out.push(frame.contentDocument?.URL ?? null, [...violations]);
-    if (frame.contentWindow != null) frame.contentWindow.location.href = url;
-    await wait();
+    await loadFrame(frame, () => {
+      if (frame.contentWindow != null) frame.contentWindow.location.href = url;
+    });
   }
   document.removeEventListener("securitypolicyviolation", listen);
   return out;
@@ -356,6 +376,7 @@ it("loads an allowed page in a frame that was refused one, as Chromium does", as
   for (const isLazy of [false, true]) {
     const page = await browser.newPage();
     await page.goto(url);
+    await page.evaluate(installLoadFrame);
     const expected = await page.evaluate(sendOn, [other, isLazy] as [
       string,
       boolean,
@@ -400,11 +421,10 @@ it("checks a lazy sandboxed blob: frame once it's near the viewport", async () =
       new Blob(["<p>refused</p>"], { type: "text/html" }),
     );
     document.body.append(frame);
-    await new Promise((resolve) => {
-      setTimeout(resolve, 200);
-    });
+    await vi.waitFor(() => {
+      expect(errors).toHaveBeenCalledTimes(1);
+    }, 5000);
     expect(() => app.natives.frame(frame)).toThrow();
-    expect(errors).toHaveBeenCalledTimes(1);
     expect(frame.contentDocument).toBeNull();
   } finally {
     errors.mockRestore();
@@ -415,15 +435,13 @@ it("checks a lazy sandboxed blob: frame once it's near the viewport", async () =
 async function reachIn(): Promise<Array<string>> {
   const frame = document.createElement("iframe");
   frame.srcdoc = "<p>first</p>";
-  document.body.append(frame);
-  await new Promise((resolve) => {
-    setTimeout(resolve, 120);
+  await loadFrame(frame, () => {
+    document.body.append(frame);
   });
   const held = frame.contentWindow;
   if (held == null) return [];
-  held.location.href = "/inner";
-  await new Promise((resolve) => {
-    setTimeout(resolve, 300);
+  await loadFrame(frame, () => {
+    held.location.href = "/inner";
   });
   const attempts = [
     (): unknown => held.document,
@@ -451,6 +469,7 @@ it("closes a refused frame's window to the page that held it, as Chromium does",
   const url = `${origin}/app?policy=${encodeURIComponent(policy)}`;
   const page = await browser.newPage();
   await page.goto(url);
+  await page.evaluate(installLoadFrame);
   const expected = await page.evaluate(reachIn);
   await page.close();
   expect(expected[0]).toBe("SecurityError");

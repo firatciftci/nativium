@@ -6,6 +6,7 @@ import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it, vi } from "vitest";
 import { launch } from "@nativium/core/headless";
 import Counter from "./fixtures/Counter.ts";
+import { installLoadFrame } from "./fixtures/frame-load.ts";
 
 const CSP = "content-security-policy";
 const requests: Array<string> = [];
@@ -33,6 +34,7 @@ await new Promise<void>((resolve) => {
 });
 const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 const browser = await chromium.connect(inject("chromium"));
+installLoadFrame();
 
 afterAll(async () => {
   await browser.close();
@@ -50,6 +52,7 @@ async function compare<T, Given>(
   const url = `${origin}/app?policy=${encodeURIComponent(policy)}`;
   const page = await browser.newPage();
   await page.goto(url);
+  await page.evaluate(installLoadFrame);
   requests.length = 0;
   const value = await page.evaluate(
     run as (given: unknown) => Promise<T>,
@@ -63,12 +66,11 @@ async function compare<T, Given>(
   const warnings = vi.spyOn(console, "warn").mockReturnValue();
   try {
     requests.length = 0;
-    const found = { value: await run(given), requests: [] as Array<string> };
-    await new Promise((resolve) => {
-      setTimeout(resolve, 100);
-    });
-    found.requests = [...requests];
-    return { expected, found };
+    const foundValue = await run(given);
+    await vi.waitFor(() => {
+      expect(requests.length).toBeGreaterThanOrEqual(expected.requests.length);
+    }, 5000);
+    return { expected, found: { value: foundValue, requests: [...requests] } };
   } finally {
     errors.mockRestore();
     warnings.mockRestore();
@@ -78,30 +80,28 @@ async function compare<T, Given>(
 
 async function leaveSandbox(ways: Array<string>): Promise<Array<unknown>> {
   const out: Array<unknown> = [];
-  const wait = async (): Promise<void> =>
-    new Promise((resolve) => {
-      setTimeout(resolve, 250);
-    });
   const policy = encodeURIComponent("sandbox allow-scripts allow-same-origin");
   for (const way of ways) {
     const frame = document.createElement("iframe");
     frame.src = `/page?policy=${policy}`;
-    document.body.append(frame);
-    await wait();
-    const run = async (text: string): Promise<void> => {
+    const run = (text: string): void => {
       const script = frame.contentDocument?.createElement("script");
       if (script == null) return;
       script.textContent = text;
       frame.contentDocument?.body.append(script);
-      await wait();
     };
-    await run(
-      way === "blob"
-        ? 'location.href = URL.createObjectURL(new Blob(["<p>blob</p>"], { type: "text/html" }))'
-        : 'location.href = "about:blank"',
-    );
+    await loadFrame(frame, () => {
+      document.body.append(frame);
+    });
+    await loadFrame(frame, () => {
+      run(
+        way === "blob"
+          ? 'location.href = URL.createObjectURL(new Blob(["<p>blob</p>"], { type: "text/html" }))'
+          : 'location.href = "about:blank"',
+      );
+    });
     const { length } = history;
-    await run(
+    run(
       'try { top.location.hash = "escaped"; frameElement.title = "escaped"; } catch (error) { frameElement.title = error.name; }',
     );
     out.push([
@@ -140,10 +140,6 @@ async function call([names, body]: [Array<string>, string]): Promise<
   Record<string, Array<string>>
 > {
   const out: Record<string, Array<string>> = {};
-  const wait = async (): Promise<void> =>
-    new Promise((resolve) => {
-      setTimeout(resolve, 250);
-    });
   const ran: Array<string> = [];
   const markup = ["app", "page"]
     .map(
@@ -160,8 +156,9 @@ async function call([names, body]: [Array<string>, string]): Promise<
   for (const name of names) {
     const frame = document.createElement("iframe");
     frame.src = `/page?policy=${policy}&body=${encodeURIComponent(body)}`;
-    document.body.append(frame);
-    await wait();
+    await loadFrame(frame, () => {
+      document.body.append(frame);
+    });
     Object.assign(globalThis, { ran });
     ran.length = 0;
     const url = URL.createObjectURL(new Blob([markup], { type: "text/html" }));
@@ -170,14 +167,17 @@ async function call([names, body]: [Array<string>, string]): Promise<
       (url: string) => void
     >;
     const run = inner[name.replace("frame ", "")];
-    if (name.startsWith("frame ")) {
+    await loadFrame(frame, () => {
+      if (!name.startsWith("frame ")) {
+        if (run != null) setTimeout(run, 0, url);
+        return;
+      }
       const script = frame.contentDocument?.createElement("script");
-      if (script == null) continue;
+      if (script == null) return;
       script.nonce = "page";
       script.textContent = `setTimeout(${name.slice(6)}, 0, ${JSON.stringify(url)})`;
       frame.contentDocument?.body.append(script);
-    } else if (run != null) setTimeout(run, 0, url);
-    await wait();
+    });
     out[name] = [...ran];
     frame.remove();
   }
@@ -277,10 +277,6 @@ async function disguise([names, body]: [Array<string>, string]): Promise<
   Record<string, Array<string>>
 > {
   const out: Record<string, Array<string>> = {};
-  const wait = async (time: number): Promise<void> =>
-    new Promise((resolve) => {
-      setTimeout(resolve, time);
-    });
   const policy = encodeURIComponent("script-src 'nonce-page' 'unsafe-eval'");
   const markup = ["app", "page"]
     .map(
@@ -298,8 +294,9 @@ async function disguise([names, body]: [Array<string>, string]): Promise<
     const by = index < names.length ? "app" : "page";
     const frame = document.createElement("iframe");
     frame.src = `/page?policy=${policy}&body=${encodeURIComponent(body)}`;
-    document.body.append(frame);
-    await wait(150);
+    await loadFrame(frame, () => {
+      document.body.append(frame);
+    });
     const ran: Array<string> = [];
     Object.assign(globalThis, { ran });
     const url = URL.createObjectURL(new Blob([markup], { type: "text/html" }));
@@ -308,10 +305,11 @@ async function disguise([names, body]: [Array<string>, string]): Promise<
     script.nonce = "page";
     const text = `ways[${JSON.stringify(name)}](${JSON.stringify(url)})`;
     script.textContent = by === "app" ? `globalThis.go = () => ${text}` : text;
-    frame.contentDocument?.body.append(script);
-    const inner = frame.contentWindow as unknown as { go?: () => void };
-    inner.go?.();
-    await wait(200);
+    await loadFrame(frame, () => {
+      frame.contentDocument?.body.append(script);
+      const inner = frame.contentWindow as unknown as { go?: () => void };
+      inner.go?.();
+    });
     for (const { owner, name: property, descriptor } of properties)
       if (descriptor == null) Reflect.deleteProperty(owner, property);
       else Reflect.defineProperty(owner, property, descriptor);
@@ -346,25 +344,24 @@ it("never takes a looser policy than Chromium when a page hides which script nav
 
 async function move(ways: Array<string>): Promise<Array<unknown>> {
   const out: Array<unknown> = [];
-  const wait = async (): Promise<void> =>
-    new Promise((resolve) => {
-      setTimeout(resolve, 200);
-    });
-  const add = (body: string): HTMLIFrameElement => {
+  const add = async (body: string): Promise<HTMLIFrameElement> => {
     const frame = document.createElement("iframe");
     frame.src = `/page?body=${encodeURIComponent(body)}`;
-    document.body.append(frame);
+    await loadFrame(frame, () => {
+      document.body.append(frame);
+    });
     return frame;
   };
   const script = document.createElement("script");
   script.nonce = "app";
   script.src = "/shared.js";
-  document.body.append(script);
-  const twin = add('<script src="/shared.js"></script>');
-  await wait();
+  await new Promise((resolve) => {
+    script.addEventListener("load", resolve);
+    document.body.append(script);
+  });
+  const twin = await add('<script src="/shared.js"></script>');
   for (const way of ways) {
-    const frame = add("");
-    await wait();
+    const frame = await add("");
     if (way === "after the twin closed") twin.remove();
     const ran: Array<string> = [];
     Object.assign(globalThis, { ran });
@@ -375,16 +372,17 @@ async function move(ways: Array<string>): Promise<Array<unknown>> {
     const inner = frame.contentWindow;
     if (inner == null) return out;
     const url = URL.createObjectURL(blob);
-    if (way === "assign") inner.location.assign(url);
-    else if (way === "bound")
-      setTimeout(inner.location.assign.bind(inner.location, url), 0);
-    else {
-      const app = globalThis as unknown as {
-        shared: (frame: Window, url: string) => void;
-      };
-      app.shared(inner, url);
-    }
-    await wait();
+    await loadFrame(frame, () => {
+      if (way === "assign") inner.location.assign(url);
+      else if (way === "bound")
+        setTimeout(inner.location.assign.bind(inner.location, url), 0);
+      else {
+        const app = globalThis as unknown as {
+          shared: (frame: Window, url: string) => void;
+        };
+        app.shared(inner, url);
+      }
+    });
     out.push([
       way,
       frame.contentDocument?.querySelector("p")?.textContent ?? null,
@@ -417,13 +415,11 @@ async function post(actions: Array<string>): Promise<Array<unknown>> {
     const frame = document.createElement("iframe");
     const form = `<form method="post" action="${action}"><input name="secret" value="1"></form>`;
     frame.src = `/inner?body=${encodeURIComponent(form)}`;
-    document.body.append(frame);
-    await new Promise((resolve) => {
-      setTimeout(resolve, 200);
+    await loadFrame(frame, () => {
+      document.body.append(frame);
     });
-    frame.contentDocument?.forms[0]?.submit();
-    await new Promise((resolve) => {
-      setTimeout(resolve, 250);
+    await loadFrame(frame, () => {
+      frame.contentDocument?.forms[0]?.submit();
     });
     out.push([
       frame.contentDocument?.querySelector("p")?.textContent ?? null,
@@ -473,9 +469,8 @@ async function observe(paths: Array<string>): Promise<Array<string>> {
   for (const path of paths) {
     const frame = document.createElement("iframe");
     frame.src = path;
-    document.body.append(frame);
-    await new Promise((resolve) => {
-      setTimeout(resolve, 150);
+    await loadFrame(frame, () => {
+      document.body.append(frame);
     });
     frame.remove();
   }
@@ -496,10 +491,6 @@ it("reports a refused frame to a ReportingObserver, and once to report-uri, as C
 
 async function reloadBlank(ways: Array<string>): Promise<Array<unknown>> {
   const out: Array<unknown> = [];
-  const wait = async (): Promise<void> =>
-    new Promise((resolve) => {
-      setTimeout(resolve, 150);
-    });
   for (const way of ways) {
     const frame = document.createElement("iframe");
     if (way.startsWith("src")) frame.setAttribute("src", way.slice(4));
@@ -507,14 +498,16 @@ async function reloadBlank(ways: Array<string>): Promise<Array<unknown>> {
     frame.addEventListener("load", () => {
       loads += 1;
     });
-    document.body.append(frame);
-    await wait();
+    await loadFrame(frame, () => {
+      document.body.append(frame);
+    });
     const inner = frame.contentWindow;
     if (inner == null) return [];
     if (way === "replaceState") inner.history.replaceState({ a: 1 }, "");
-    if (way === "navigation") Reflect.get(inner, "navigation").reload();
-    else inner.location.reload();
-    await wait();
+    await loadFrame(frame, () => {
+      if (way === "navigation") Reflect.get(inner, "navigation").reload();
+      else inner.location.reload();
+    });
     out.push([way, frame.contentDocument?.URL ?? null, loads]);
     frame.remove();
   }
@@ -544,9 +537,8 @@ async function openAgain(blocked: string): Promise<Array<unknown>> {
       queueMicrotask(resolve);
     });
   frame.removeAttribute("sandbox");
-  frame.src = "/last";
-  await new Promise((resolve) => {
-    setTimeout(resolve, 300);
+  await loadFrame(frame, () => {
+    frame.src = "/last";
   });
   try {
     return [
@@ -578,17 +570,19 @@ async function redirect(targets: Array<string>): Promise<Array<unknown>> {
         loads += 1;
       });
       const src = `/start?to=${encodeURIComponent(to)}`;
+      const append = (): void => {
+        document.body.append(frame);
+      };
       if (isFirst) frame.src = src;
-      else frame.srcdoc = "<p>kept</p>";
-      document.body.append(frame);
-      await new Promise((resolve) => {
-        setTimeout(resolve, 150);
-      });
-      if (!isFirst && frame.contentWindow != null)
-        frame.contentWindow.location.href = src;
-      await new Promise((resolve) => {
-        setTimeout(resolve, 200);
-      });
+      else {
+        frame.srcdoc = "<p>kept</p>";
+        await loadFrame(frame, append);
+      }
+      const go = (): void => {
+        frame.contentWindow?.location.assign(src);
+      };
+      const limit = to.startsWith("javascript:") ? 1000 : 5000;
+      await loadFrame(frame, isFirst ? append : go, limit);
       out.push([
         to.split(":", 1)[0],
         frame.contentDocument?.URL ?? null,
@@ -629,16 +623,18 @@ it("lets go of a frame's earlier pages", { timeout: 60_000 }, async () => {
     const link = encodeURIComponent('<a href="">next</a>');
     const frame = document.createElement("iframe");
     frame.src = `/page0?body=${link}`;
-    document.body.append(frame);
-    await wait(100);
+    await loadFrame(frame, () => {
+      document.body.append(frame);
+    });
     for (let index = 1; index < 12; index += 1) {
       const page = frame.contentDocument;
       if (page == null) throw new Error("the frame has no page");
       pages.push(new WeakRef(page));
       const anchor = page.querySelector("a");
       anchor?.setAttribute("href", `/page${index}?body=${link}`);
-      anchor?.click();
-      await wait(80);
+      await loadFrame(frame, () => {
+        anchor?.click();
+      });
     }
   };
   try {
