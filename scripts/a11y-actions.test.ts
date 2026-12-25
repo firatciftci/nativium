@@ -1,10 +1,13 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
 import { flowLogger } from "#oracle/a11y-pages";
-import { eventsByStep, jdk, jdkHomes } from "./a11y-actions.ts";
+import type { Outcome } from "./a11y-actions.ts";
+import { eventsByStep, jdk, jdkHomes, runFlow } from "./a11y-actions.ts";
+import { SnapshotServer } from "./a11y-snapshot.ts";
 
 it("finds a JDK 17 or later with a compiler among the system's and Gradle's JVMs when JAVA_HOME is unset, skipping a runtime without javac, as on a Linux host", () => {
   const folder = mkdtempSync(path.join(os.tmpdir(), "jvms-"));
@@ -97,4 +100,34 @@ it("leaves an event that arrives after its step ended, or never, out of that ste
     [0, ["focusin a", "click a"]],
     [1, ["1 earlier events missing here", "click b"]],
   ]);
+});
+
+it("fails a flow when an extra event arrives after its last step has been read", async () => {
+  const server = new SnapshotServer();
+  await server.start();
+  const extra: { sent?: Promise<void> } = {};
+  const perform = async (
+    _serial: string,
+    _steps: unknown,
+    log = "",
+  ): Promise<Outcome> => {
+    const send = async (body: string, wait = 0): Promise<void> => {
+      await delay(wait);
+      await fetch(log, { method: "POST", body });
+    };
+    await send("step 0");
+    await send("1 click close");
+    extra.sent = send("2 click close", 900);
+    return { elements: null, steps: [[]] };
+  };
+  try {
+    const steps = [{ action: "click" as const, find: "Close" }];
+    expect(await runFlow("", server, "closing", steps, perform)).toEqual([
+      "  click close",
+      "  click close",
+    ]);
+    await extra.sent;
+  } finally {
+    server.close();
+  }
 });

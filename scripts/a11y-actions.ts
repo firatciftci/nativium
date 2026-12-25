@@ -292,11 +292,12 @@ export async function runFlow(
   server: SnapshotServer,
   name: string,
   steps: Array<A11yStep>,
+  perform = act,
 ): Promise<Array<string>> {
   await delay(1000);
   server.takeLog(name);
-  const outcome = await act(serial, steps, server.logUrl(name));
-  await delay(500);
+  const outcome = await perform(serial, steps, server.logUrl(name));
+  await server.settled(name);
   const events = eventsByStep(server.takeLog(name));
   const lines: Array<string> = [];
   for (const [index, step] of steps.entries()) {

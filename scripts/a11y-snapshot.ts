@@ -178,6 +178,17 @@ export class SnapshotServer {
     return entries;
   }
 
+  async settled(name: string, quiet = 1500, limit = 10_000): Promise<void> {
+    const deadline = Date.now() + limit;
+    let seen = -1;
+    for (;;) {
+      const { length } = this.logs.get(name) ?? [];
+      if (length === seen || Date.now() > deadline) return;
+      seen = length;
+      await delay(quiet);
+    }
+  }
+
   logUrl(name: string): string {
     return `http://127.0.0.1:${this.port}/log/${name}`;
   }
