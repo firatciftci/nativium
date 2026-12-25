@@ -10,7 +10,7 @@
     "specs": "node scripts/specs.ts",
     "header": "cbindgen --config crates/core/cbindgen.toml --crate nativium-core --output crates/core/include/nativium.h crates/core && cbindgen --config crates/crypto/cbindgen.toml --crate nativium-crypto --output crates/core/include/nativium_crypto.h crates/crypto",
     "build:node": "node scripts/build-node.ts",
-    "pack": "node scripts/pack.ts",
+    "pack": "node scripts/binding.ts && node scripts/pack.ts",
     "starters": "node scripts/starters.ts",
     "advisories": "node scripts/advisories.ts",
     "dev-app:ios": "node scripts/binding.ts && node scripts/build-dev-ios.ts",

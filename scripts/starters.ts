@@ -75,7 +75,7 @@ function packages(copy?: string): string {
         );
       const packing = path.join(cache, "packing");
       rmSync(packing, { recursive: true, force: true });
-      run(process.execPath, ["scripts/pack.ts", packing, "--for=mac"]);
+      run("pnpm", ["run", "pack", packing, "--for=mac"]);
       const now = keyed();
       if (now === directory) renameSync(packing, directory);
       directory = now;
