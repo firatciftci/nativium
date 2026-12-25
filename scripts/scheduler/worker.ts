@@ -2960,7 +2960,12 @@ type Usage = Record<
 const usageFile = path.join(values.root, "checkouts.json");
 const BUILD_OUTPUT = new Set(["target", "dist", ".nativium"]);
 const RECLAIM_EVERY = seconds(600);
-const reclaim = { isRunning: false, last: 0, total: 0 };
+const reclaim = {
+  isRunning: false,
+  last: 0,
+  total: 0,
+  held: [] as Array<string>,
+};
 const reclaimed: Array<{ checkout: string; size: number; at: number }> = [];
 const measured: Array<{ id: number; disk: number }> = [];
 
@@ -3021,6 +3026,10 @@ function isInUse(name: string): boolean {
   return false;
 }
 
+function isTaken(name: string): boolean {
+  return isInUse(name) || reclaim.held.includes(name);
+}
+
 async function baseline(): Promise<void> {
   for (const name of checkouts()) {
     if (usage()[name] != null || isInUse(name)) continue;
@@ -3073,7 +3082,12 @@ async function keeps(
 ): Promise<string | null> {
   const changed = isPlanted("reclaim-unclean")
     ? ""
-    : await git(dir, ["status", "--porcelain", "--untracked-files=all"]);
+    : await git(dir, [
+        "--no-optional-locks",
+        "status",
+        "--porcelain",
+        "--untracked-files=all",
+      ]);
   if (changed.trim() !== "") return "it has uncommitted or untracked changes";
   const branches = await git(dir, [
     "for-each-ref",
@@ -3124,6 +3138,7 @@ async function reclaimOne(name: string, known: Usage): Promise<void> {
   const outputs = await buildOutput(dir);
   if (outputs.length === 0) return;
   const size = (await sizeOf(outputs)) ?? 0;
+  if (isTaken(name) && !isPlanted("reclaim-taken")) return;
   for (const output of outputs)
     rmSync(output, { recursive: true, force: true });
   rmSync(warmStamp(name), { force: true });
@@ -3137,12 +3152,9 @@ async function reclaimOne(name: string, known: Usage): Promise<void> {
   );
 }
 
-async function reclaimTo(target: number, held: Array<string>): Promise<void> {
+async function reclaimTo(target: number): Promise<void> {
   reclaim.isRunning = true;
   try {
-    const busy = new Set(held);
-    for (const local of locals.values())
-      if (local.checkout != null) busy.add(local.checkout);
     const known = usage();
     const ordered = checkouts().toSorted(
       (left, right) => lastUse(known, left) - lastUse(known, right),
@@ -3150,7 +3162,7 @@ async function reclaimTo(target: number, held: Array<string>): Promise<void> {
     for (const name of ordered) {
       const free = diskNow()?.free ?? 0;
       if (free >= target && !isPlanted("reclaim-past-low")) break;
-      if (busy.has(name)) continue;
+      if (isTaken(name)) continue;
       try {
         await reclaimOne(name, known);
       } catch (error) {
@@ -3245,12 +3257,13 @@ async function pollOnce(): Promise<void> {
   }
   reclaimed.splice(0, sent);
   measured.splice(0, samples);
+  if (order != null) reclaim.held = order.held;
   if (
     order != null &&
     !reclaim.isRunning &&
     Date.now() - reclaim.last >= RECLAIM_EVERY
   )
-    void reclaimTo(order.target, order.held);
+    void reclaimTo(order.target);
   for (const { id, attempt } of stops) {
     const local = locals.get(`${id}-${attempt}`);
     if (local != null) stop(local);

@@ -246,6 +246,7 @@ type Planted = {
   reclaimed: Array<string>;
   kept: Array<string>;
   status: string;
+  ended: string;
 };
 
 function repo(
@@ -276,17 +277,79 @@ function repo(
   extra(git);
 }
 
+function head(dir: string): string {
+  return execFileSync("git", ["-C", dir, "rev-parse", "HEAD"], {
+    encoding: "utf8",
+  }).trim();
+}
+
 const controls = new Map([
   ["reclaim-held", ["busy"]],
   ["reclaim-unclean", ["dirty", "untracked"]],
   ["reclaim-unpushed", ["unpushed"]],
+  ["reclaim-taken", ["older"]],
 ]);
+
+function heldWalk(scheduler: Scheduler, dir: string): string {
+  const walk = path.join(scheduler.root, "walk");
+  const hook = path.join(scheduler.root, "hold-walk.sh");
+  writeFileSync(
+    hook,
+    `#!/bin/sh\nmkdir ${walk} 2>/dev/null || exit 1\nuntil [ -e ${walk}/go ]; do sleep 0.05; done\nexit 1\n`,
+    { mode: 0o755 },
+  );
+  execFileSync("git", ["-C", dir, "config", "core.fsmonitor", hook]);
+  return walk;
+}
+
+async function startDuring(
+  scheduler: Scheduler,
+  checkouts: string,
+  walk: string,
+): Promise<number> {
+  await reached(
+    () => existsSync(walk),
+    60_000,
+    () => scheduler.status(),
+  );
+  const queued = await post(scheduler, {
+    class: "fast",
+    command: ["true"],
+    dims: { pool: "elsewhere" },
+    checkout: "newer",
+    commit: head(path.join(checkouts, "newer")),
+    wait: 1800,
+  });
+  followed(scheduler, queued.body.id ?? 0);
+  const { body } = await post(scheduler, {
+    class: "fast",
+    command: [
+      "sh",
+      "-c",
+      `touch ${walk}/started; until [ -e ${walk}/end ]; do sleep 0.05; done; test -e target/blob`,
+    ],
+    checkout: "older",
+    commit: head(path.join(checkouts, "older")),
+    staged: ["w1-host"],
+    wait: 1800,
+  });
+  const id = body.id ?? 0;
+  followed(scheduler, id);
+  await reached(
+    () => existsSync(path.join(walk, "started")),
+    60_000,
+    () => scheduler.status(),
+  );
+  writeFileSync(path.join(walk, "go"), "");
+  return id;
+}
 
 async function reclaimRun(
   plant: string,
   free: number,
   settled: number,
   unit = 30_000,
+  isJoined = false,
 ): Promise<Planted> {
   const scheduler = await cluster(plant);
   const dir = path.join(scheduler.root, "w1");
@@ -347,10 +410,18 @@ async function reclaimRun(
     path.join(scheduler.root, "w1-disk"),
     `${free} 1000000 ${unit}`,
   );
+  const walk = isJoined
+    ? heldWalk(scheduler, path.join(checkouts, "older"))
+    : null;
   await scheduler.worker("w1", { slots: 1 });
+  const joined =
+    walk == null ? null : await startDuring(scheduler, checkouts, walk);
   const log = (): string =>
     readFileSync(path.join(scheduler.root, "w1.log"), "utf8");
-  const allowed = new Set(["older", "newer", ...(controls.get(plant) ?? [])]);
+  const allowed = new Set([
+    ...(isJoined ? [] : ["older", "newer"]),
+    ...(controls.get(plant) ?? []),
+  ]);
   const reclaimedNow = (): Array<string> =>
     [
       ...log().matchAll(
@@ -364,12 +435,22 @@ async function reclaimRun(
     60_000,
     log,
   );
-  await reached(
-    () => scheduler.status().includes("reclaimed build"),
-    60_000,
-    () => scheduler.status(),
-  );
+  if (reclaimedNow().length > 0)
+    await reached(
+      () => scheduler.status().includes("reclaimed build"),
+      60_000,
+      () => scheduler.status(),
+    );
+  if (walk != null && joined != null) {
+    writeFileSync(path.join(walk, "end"), "");
+    await reached(
+      () => jobLine(scheduler, joined).startsWith(`job ${joined} done `),
+      60_000,
+      () => scheduler.status(),
+    );
+  }
   const status = scheduler.status();
+  const ended = joined == null ? "" : jobLine(scheduler, joined);
   scheduler.stop();
   const reclaimed = reclaimedNow();
   const kept = names.filter((name) =>
@@ -378,7 +459,7 @@ async function reclaimRun(
   for (const name of names)
     if (!existsSync(path.join(checkouts, name, "source.txt")))
       reclaimed.push(`${name} lost its source`);
-  return { reclaimed, kept, status };
+  return { reclaimed, kept, status, ended };
 }
 
 describe("disk reclaim", () => {
@@ -412,5 +493,19 @@ describe("disk reclaim", () => {
     ]);
     expect(kept.reclaimed).toEqual(["older"]);
     expect(planted.reclaimed).toEqual(["older", "newer"]);
+  });
+
+  it("keeps the build output of a checkout that a job starts in, or is queued for, after the reclaim began; the planted control deletes it under the running job", async ({
+    expect,
+  }) => {
+    const [kept, planted] = await Promise.all([
+      reclaimRun("", 140_000, 3, 30_000, true),
+      reclaimRun("reclaim-taken", 140_000, 1, 30_000, true),
+    ]);
+    expect(kept.reclaimed).toEqual([]);
+    expect(kept.kept).toEqual(expect.arrayContaining(["older", "newer"]));
+    expect(kept.ended).toContain("exit 0");
+    expect(planted.reclaimed).toEqual(["older"]);
+    expect(planted.ended).toContain("exit 1");
   });
 });

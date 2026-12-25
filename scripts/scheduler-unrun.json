@@ -384,8 +384,8 @@
         "fixture": "196ed2259ad79c3e"
       },
       "scheduler-space.test.ts": {
-        "test": "7c72df68e70b8002",
-        "fixture": "196ed2259ad79c3e"
+        "test": "7ec22f089c0dc4b1",
+        "fixture": "08de3ba13b55f2e3"
       },
       "scheduler-stall.test.ts": {
         "test": "ca353595d4b88ec5",
@@ -452,6 +452,10 @@
       "scheduler-mount-boundary.test.ts": {
         "test": "a3c72c2174089fbf",
         "fixture": "ed7918fd3aa3cdab"
+      },
+      "scheduler-space.test.ts": {
+        "test": "7ec22f089c0dc4b1",
+        "fixture": "08de3ba13b55f2e3"
       }
     }
   }
