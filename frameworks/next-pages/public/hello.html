@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <title>Hello</title>
+  </head>
+  <body class="app">
+    <h1>Hello</h1>
+    <p class="message"></p>
+    <a class="home" href="/">Home</a>
+    <script>
+      document.querySelector(".message").textContent =
+        `${document.title} ${getComputedStyle(document.body).paddingTop}`;
+    </script>
+  </body>
+</html>

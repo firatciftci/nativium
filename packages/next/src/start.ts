@@ -1,5 +1,5 @@
 import { serverData } from "@nativium/core/integration";
-import { loadAppPage } from "@nativium/core/internal/navigation";
+import { loadAppPage, showPage } from "@nativium/core/internal/navigation";
 
 type Props = Record<string, unknown>;
 type NextData = {
@@ -42,12 +42,14 @@ type Globals = {
 type Found =
   | { kind: "page"; url: URL; document: Document; data: NextData }
   | { kind: "app"; url: URL }
+  | { kind: "other"; url: URL; page: Parameters<typeof showPage>[0] }
   | { kind: "outside"; url: URL }
   | { kind: "nothing" };
 
 const NEXT_DATA = "__NEXT_DATA__";
 const CONTAINER = "__next";
 const FLIGHT = "text/x-component";
+const FLIGHT_QUERY = "_rsc";
 const NO_STORE = "no-store";
 const KEPT_HEADERS = [
   "cache-control",
@@ -61,6 +63,17 @@ const SCRIPT_TYPES = new Set(["", "text/javascript", "application/javascript"]);
 const DATA_REQUEST = "x-nextjs-data";
 const DEPLOYMENT = "x-nextjs-deployment-id";
 const globals = globalThis as Globals;
+
+class OtherAnswer extends TypeError {
+  readonly response: Response;
+
+  constructor(response: Response) {
+    super(
+      `'${response.url}' answered ${response.status} with something other than a page of this app, which a release build shows only from a server on https`,
+    );
+    this.response = response;
+  }
+}
 
 function isAppRouterPage({ headers }: Response, body: string): boolean {
   return (
@@ -98,14 +111,11 @@ function isSameForEveryone(data: NextData | null): boolean {
 
 async function checked(response: Response): Promise<Response> {
   if (response.type === "opaqueredirect") return response;
-  const { url, status, statusText } = response;
-  const body = await response.text();
+  const { status, statusText } = response;
+  const body = await response.clone().text();
   const data = dataOf(parsed(body));
   const isApp = isAppRouterPage(response, body);
-  if (data == null && !isApp)
-    throw new TypeError(
-      `'${url}' answered ${status} with a page that isn't this app's`,
-    );
+  if (data == null && !isApp) throw new OtherAnswer(response);
   const headers = new Headers();
   for (const name of KEPT_HEADERS) {
     const value = response.headers.get(name);
@@ -132,6 +142,7 @@ function pageRequests(refresh: () => Promise<void>): {
 async function find(
   { first, next }: ReturnType<typeof pageRequests>,
   hasApp: boolean,
+  isTrusted: boolean,
 ): Promise<Found> {
   const shown = { isApp: false, isRedirected: false };
   const request: typeof fetch = async (input, init) => {
@@ -142,7 +153,13 @@ async function find(
     return first(input, init);
   };
   const page = await loadAppPage(new URL(location.href), async (url, init) => {
-    const response = await request(url, init);
+    let response: Response;
+    try {
+      response = await request(url, init);
+    } catch (error) {
+      if (isTrusted && error instanceof OtherAnswer) return error.response;
+      throw error;
+    }
     if (response.type === "opaqueredirect") {
       shown.isRedirected = true;
       return response;
@@ -161,7 +178,7 @@ async function find(
   const document = parsed(page.markup);
   const data = dataOf(document);
   return data == null
-    ? { kind: "nothing" }
+    ? { kind: "other", url, page }
     : { kind: "page", url, document, data };
 }
 
@@ -258,10 +275,12 @@ export async function start({
   pages,
   app,
   failure,
+  isTrusted,
 }: {
   pages: () => Promise<Pages>;
   app: (() => Promise<unknown>) | null;
   failure: string;
+  isTrusted: boolean;
 }): Promise<void> {
   const hydrated = new Promise<void>((resolve) => {
     globals.__NEXT_HYDRATED_CB = resolve;
@@ -275,13 +294,13 @@ export async function start({
       globals.__NEXT_DATA__ === launch.data &&
       location.href === href;
     if (!isCurrent()) return;
-    const found = await find(requests, app != null);
+    const found = await find(requests, app != null, isTrusted);
     if (!isCurrent()) return;
     if (found.kind === "outside") location.assign(found.url);
     else if (found.kind === "page" && found.data.isFallback !== true)
       await render(await pages(), found, isCurrent);
   });
-  const found = await find(requests, app != null);
+  const found = await find(requests, app != null, isTrusted);
   if (found.kind === "outside") {
     location.assign(found.url);
     return;
@@ -289,6 +308,10 @@ export async function start({
   if (found.kind !== "nothing") moveTo(found.url);
   if (found.kind === "app") {
     await app?.();
+    return;
+  }
+  if (found.kind === "other") {
+    showPage(found.page, () => null);
     return;
   }
   refuseOtherOrigins();
@@ -300,18 +323,50 @@ export async function start({
   });
 }
 
-export function showErrorPages(): void {
+function addressOf({ redirected, url }: Response): URL {
+  const address = new URL(redirected ? url : location.href);
+  address.searchParams.delete(FLIGHT_QUERY);
+  return address;
+}
+
+async function showOther(response: Response): Promise<void> {
+  const page = await loadAppPage(addressOf(response), async () => response);
+  if (page.kind === "outside") location.assign(page.url);
+  if (page.kind !== "engine") return;
+  moveTo(page.url);
+  showPage(page, () => null);
+}
+
+async function didLeave(request: typeof fetch): Promise<boolean> {
+  const page = await loadAppPage(new URL(location.href), request);
+  if (page.kind !== "outside") return false;
+  location.assign(page.url);
+  return true;
+}
+
+export function showServedPages(isTrusted: boolean): void {
   const network = fetch;
   let isStarting = true;
   const shown: typeof fetch = async (input, init) => {
-    const response = await network(input, init);
     if (!isStarting || new Headers(init?.headers).get("rsc") !== "1")
-      return response;
+      return network(input, init);
     isStarting = false;
+    let response: Response;
+    try {
+      response = await network(input, init);
+    } catch (error) {
+      if (await didLeave(network)) return new Promise<never>(() => {});
+      throw error;
+    }
+    const isOwn = addressOf(response).origin === location.origin;
     const type = response.headers.get("content-type") ?? "";
-    return response.ok || !type.startsWith(FLIGHT)
-      ? response
-      : new Response(response.body, { headers: response.headers });
+    if (isOwn && type.startsWith(FLIGHT))
+      return response.ok
+        ? response
+        : new Response(response.body, { headers: response.headers });
+    if (isOwn && !isTrusted) return response;
+    void showOther(response);
+    return new Promise<never>(() => {});
   };
   Object.assign(globalThis, { fetch: shown });
 }

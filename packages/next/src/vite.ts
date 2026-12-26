@@ -49,6 +49,7 @@ function modulesOf(
   isBuild: boolean,
   { hasApp, hasPages }: Routers,
 ): Record<string, Array<string>> {
+  const trusted = isBuild ? "isSecureContext" : "true";
   const app = [
     ...(isBuild
       ? [`import "${DATA}";`]
@@ -65,13 +66,14 @@ function modulesOf(
           `  pages: () => import("${PAGES}"),`,
           `  app: ${hasApp ? `() => import("${APP}")` : "null"},`,
           `  failure: ${JSON.stringify(failurePage(root))},`,
+          `  isTrusted: ${trusted},`,
           "});",
         ]
       : app,
     [APP]: app,
     [SETUP]: [
-      'import { showErrorPages } from "@nativium/next/start";',
-      "showErrorPages();",
+      'import { showServedPages } from "@nativium/next/start";',
+      `showServedPages(${trusted});`,
       "globalThis.__webpack_chunk_load__ = async () => {};",
       'document.documentElement.id = "__next_error__";',
     ],

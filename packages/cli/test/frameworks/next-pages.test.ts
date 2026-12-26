@@ -32,6 +32,13 @@ import {
 } from "./harness.ts";
 import { testRedirects } from "./redirects.ts";
 import { copyApp, env } from "./release.ts";
+import {
+  overHttp,
+  refuseServedPages,
+  showServedPages,
+  signIn,
+  staysOffline,
+} from "./served-pages.ts";
 import { testOnVm } from "./vm.ts";
 
 type Run = (code: string) => unknown;
@@ -72,6 +79,8 @@ const ADDRESSES = {
   "/old": "/about | About | From the server | en /about",
   "/about?to=login":
     "/about?from=login | About | From the server | en /about?from=login",
+  "/hello.html": "/hello.html | Hello | Hello 0px | ",
+  "/api/page": "/api/page | Sign in | From an API route | ",
 };
 
 const STORED: Record<
@@ -183,13 +192,15 @@ async function walk(
   }, SETTLE);
 }
 
-it("runs a Pages Router app in development", async () => {
+async function inDevelopment(
+  use: (run: Run, tapOn: (selector: string) => unknown) => Promise<void>,
+): Promise<void> {
   const { child, output, started } = devServer(root, ["headless"]);
   let controller: Controller | null = null;
   try {
     const connected = await Controller.connect(await started);
     controller = connected;
-    await walk(
+    await use(
       async (code) => connected.drive("eval", [code], "headless"),
       async (selector) => connected.drive("tap", [selector], "headless"),
     );
@@ -199,6 +210,14 @@ it("runs a Pages Router app in development", async () => {
     controller?.close();
     await stop(child);
   }
+}
+
+it("runs a Pages Router app in development", async () => {
+  await inDevelopment(walk);
+}, 300_000);
+
+it("shows answers that aren't Next.js pages in development", async () => {
+  await inDevelopment(showServedPages);
 }, 300_000);
 
 describe("a release build of a Pages Router app", () => {
@@ -245,12 +264,34 @@ describe("a release build of a Pages Router app", () => {
     await rendersWithoutOrigin(bundle, "Next.js");
   }, 120_000);
 
+  it("stays in the app when a page can't be asked for without a connection", async () => {
+    await staysOffline(bundle, "Failed: 500");
+  }, 120_000);
+
   it("walks its pages and calls an API route", async () => {
     await open(async (host) =>
       walk(
         (code) => host.evaluate(code),
         (selector) => host.evaluate(tap(selector)),
       ),
+    );
+  }, 120_000);
+
+  it("shows answers that aren't Next.js pages", async () => {
+    await open(async (host) => showServedPages((code) => host.evaluate(code)));
+  }, 120_000);
+
+  it("signs in where an API route redirects to another origin", async () => {
+    await open(async (host) => signIn(host, "/api/elsewhere"));
+  }, 120_000);
+
+  it("runs no answer that isn't a Next.js page when http could have changed it", async () => {
+    await open(
+      async (host) => {
+        await refuseServedPages((code) => host.evaluate(code));
+        expect(host.evaluate(SCREEN)).toBe("/hello.html | Failed: 500 |  | ");
+      },
+      { from: overHttp(origin) },
     );
   }, 120_000);
 
@@ -304,7 +345,7 @@ describe("a release build of a Pages Router app", () => {
           host.evaluate('location.href = "/about"');
           await shows(
             (code) => host.evaluate(code),
-            "/about | Failed: 500 |  | ",
+            "/about | Sign in to the Wi-Fi |  | ",
           );
         }, start);
         front.close();
