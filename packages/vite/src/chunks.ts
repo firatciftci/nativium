@@ -82,6 +82,10 @@ export function nativeChunks(): Plugin {
   return {
     name: "nativium:chunks",
     apply: "build",
+    outputOptions: (options) =>
+      options.format === "cjs"
+        ? { ...options, codeSplitting: { groups: [] } }
+        : null,
     renderChunk(source, chunk, options) {
       if (options.format !== "cjs") return null;
       const code = new MagicString(source);
