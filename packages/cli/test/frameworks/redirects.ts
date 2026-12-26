@@ -175,8 +175,10 @@ export function testRedirects(
         await statesOf(evaluate, 1500);
         state.isRedirecting = true;
         await evaluate(tap(".about"));
-        const theirs = await statesOf(evaluate, 4000);
-        expect(ours.at(-1)).toBe(theirs.at(-1));
+        await statesOf(evaluate, 4000);
+        await vi.waitFor(async () => {
+          expect(await evaluate(STATE)).toBe(ours.at(-1));
+        }, SETTLE);
       } else expect(ours.filter((shown) => FOREIGN.test(shown))).toEqual([]);
       for (const isRedirecting of [true, false]) {
         state.isRedirecting = isRedirecting;
