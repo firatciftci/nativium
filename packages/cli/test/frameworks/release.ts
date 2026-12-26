@@ -174,6 +174,7 @@ export function copyApp(app: string, copy: string): void {
     recursive: true,
     filter: (source) => source === app || !GENERATED.has(path.basename(source)),
   });
+  mkdirSync(path.join(copy, ".git"), { recursive: true });
   const source = path.join(app, "node_modules");
   const modules = path.join(copy, "node_modules");
   mkdirSync(modules);
