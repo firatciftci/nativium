@@ -117,11 +117,30 @@ final class Transport: NSObject, URLSessionDataDelegate {
   ) -> URLRequest {
     var request = URLRequest(url: target)
     request.httpMethod = method
-    request.httpShouldHandleCookies = credentials
     for pair in headers where pair.count == 2 {
       request.addValue(pair[1], forHTTPHeaderField: pair[0])
     }
+    let isCrossSite = isCrossSite(request)
+    request.httpShouldHandleCookies = credentials && !isCrossSite
+    if credentials, isCrossSite {
+      let sent = (HTTPCookieStorage.shared.cookies(for: target) ?? []).filter { $0.sameSitePolicy != .sameSiteStrict }
+      for (name, value) in HTTPCookie.requestHeaderFields(with: sent) {
+        request.setValue(value, forHTTPHeaderField: name)
+      }
+    }
     return request
+  }
+
+  private nonisolated static func isCrossSite(_ request: URLRequest?) -> Bool {
+    request?.value(forHTTPHeaderField: "Sec-Fetch-Site") == "cross-site"
+  }
+
+  private nonisolated static func storeCookies(_ response: URLResponse) {
+    guard let response = response as? HTTPURLResponse, let url = response.url,
+      let fields = response.allHeaderFields as? Dictionary<String, String>
+    else { return }
+    let cookies = HTTPCookie.cookies(withResponseHeaderFields: fields, for: url)
+    HTTPCookieStorage.shared.setCookies(cookies, for: url, mainDocumentURL: url)
   }
 
   private static let creation = Mutex<(next: Int, order: Dictionary<String, Int>)>((0, [:]))
@@ -307,6 +326,7 @@ final class Transport: NSObject, URLSessionDataDelegate {
   }
 
   private func responded(_ task: URLSessionDataTask, _ response: URLResponse) -> URLSession.ResponseDisposition {
+    if Self.isCrossSite(task.originalRequest) { Self.storeCookies(response) }
     let kept = keepalives.removeValue(forKey: task.taskIdentifier)
     let hop = kept.flatMap { KeepaliveHop.after($0.state, response) }
     guard let id = requests[task.taskIdentifier] else {

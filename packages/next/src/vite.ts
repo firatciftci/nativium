@@ -22,6 +22,7 @@ const PAGES = "virtual:nativium/next-pages";
 const ROOT = "virtual:nativium/next-root";
 const APP_ENTRY = "virtual:vinext-app-browser-entry";
 const PAGES_ENTRY = "virtual:vinext-client-entry";
+const BASE = 'process.env.__NEXT_ROUTER_BASEPATH ?? ""';
 const BUILD_LIFECYCLE = "__vinextBuildLifecycle";
 const WEB_ONLY = new Set([
   "rsc:virtual:vite-rsc/assets-manifest",
@@ -97,6 +98,7 @@ function modulesOf(
           'import { start } from "@nativium/next/start";',
           ...address,
           "void start({",
+          `  base: ${BASE},`,
           `  pages: () => import("${PAGES}"),`,
           `  app: ${hasApp ? `() => import("${APP}")` : "null"},`,
           `  failure: ${JSON.stringify(failurePage(root))},`,
@@ -122,10 +124,12 @@ function modulesOf(
     [DATA]: [
       'import { serverData } from "@nativium/core/integration";',
       'import { appRouterInstance } from "vinext/shims/app-router-navigation";',
+      'import { pageOf } from "@nativium/next/start";',
       "serverData({",
       '  match: (_, headers) => headers.get("rsc") === "1",',
       '  types: ["text/x-component"],',
       "  headers: /^x-(?:nextjs|vinext)-/iu,",
+      `  page: (url) => pageOf(url, ${BASE}),`,
       "  refresh: () => appRouterInstance.refresh(),",
       "});",
     ],

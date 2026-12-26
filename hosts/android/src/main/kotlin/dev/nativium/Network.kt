@@ -30,6 +30,7 @@ internal interface NetworkSink {
 internal class Network(shared: OkHttpClient, private val home: Handler, private val host: () -> NetworkSink) {
   private val client = shared.newBuilder().followRedirects(false).followSslRedirects(false).build()
   private val anonymous = client.newBuilder().cookieJar(CookieJar.NO_COOKIES).build()
+  private val crossSite = client.newBuilder().cookieJar((client.cookieJar as? Cookies)?.crossSite ?: CookieJar.NO_COOKIES).build()
   private val calls = ConcurrentHashMap<Int, Any>()
   private val unanswered = ConcurrentHashMap.newKeySet<Call>()
   private val hops = ConcurrentHashMap<Int, KeepaliveHop>()
@@ -63,7 +64,7 @@ internal class Network(shared: OkHttpClient, private val home: Handler, private 
       } catch (error: IllegalArgumentException) {
         return failure(error.message ?: error.toString(), false)
       }
-    val chosen = LocalNetwork.withoutWaiting(clientFor(credentials))
+    val chosen = LocalNetwork.withoutWaiting(clientFor(credentials, request))
     val timed = if (timeout > 0) chosen.newBuilder().callTimeout(timeout.toLong(), TimeUnit.MILLISECONDS).build() else chosen
     val done = CountDownLatch(1)
     var reply = failure("no response", false)
@@ -99,7 +100,12 @@ internal class Network(shared: OkHttpClient, private val home: Handler, private 
     return reply
   }
 
-  private fun clientFor(credentials: Boolean): OkHttpClient = if (credentials) client else anonymous
+  private fun clientFor(credentials: Boolean, request: Request): OkHttpClient =
+    when {
+      !credentials -> anonymous
+      request.header("Sec-Fetch-Site") == "cross-site" -> crossSite
+      else -> client
+    }
 
   private fun failure(message: String, isTimeout: Boolean): Array<Any?> =
     arrayOf(JSONObject().put("error", message).put("isTimeout", isTimeout).toString(), null)
@@ -128,7 +134,7 @@ internal class Network(shared: OkHttpClient, private val home: Handler, private 
   ) {
     val call =
       try {
-        clientFor(credentials).newCall(build(method, url, headers, body))
+        build(method, url, headers, body).let { clientFor(credentials, it).newCall(it) }
       } catch (error: IllegalArgumentException) {
         val token = Any()
         calls[id] = token
@@ -207,7 +213,7 @@ internal class Network(shared: OkHttpClient, private val home: Handler, private 
       } catch (_: IllegalArgumentException) {
         return
       }
-    val call = clientFor(hop.hasCredentials).newCall(request)
+    val call = clientFor(hop.hasCredentials, request).newCall(request)
     unanswered.add(call)
     call.enqueue(
       object : Callback {

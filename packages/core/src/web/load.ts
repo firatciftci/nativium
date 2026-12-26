@@ -1,6 +1,8 @@
 import type { Sandbox } from "#dom/sandbox";
+import type { Recorded } from "#routes";
 import { isOpaque, sandboxWithin } from "#dom/sandbox";
 import type { Policy, PolicyList } from "./csp.ts";
+import type { BodyInit as EngineBody } from "./fetch.ts";
 import type { Fetcher, ServedPage } from "./page.ts";
 import {
   framingRefusal,
@@ -8,8 +10,17 @@ import {
   sandboxFlags,
   startingPolicies,
 } from "./csp.ts";
+import { saveAnswer } from "./download.ts";
+import { AbortSignal } from "./events.ts";
+import {
+  browserFetch,
+  receivedHeaders,
+  Request,
+  setBrowserInitiated,
+  setUserAgentHeader,
+} from "./fetch.ts";
 import { logError } from "./messaging.ts";
-import { essenceOf, follow, isLocalURL, loadPage } from "./page.ts";
+import { essenceOf, follow, isLocalURL, loadPage, markupOf } from "./page.ts";
 
 export type Source = {
   url: string;
@@ -68,10 +79,28 @@ const INHERITING_PROTOCOLS = new Set(["blob:", "data:"]);
 const NETWORK_PROTOCOLS = new Set(["http:", "https:"]);
 const UNFETCHED_PROTOCOLS = new Set(["about:", "javascript:"]);
 
+const SERVERLESS_ORIGIN = "https://localhost";
+const KNOWN_PAGE_LIMIT = 10_000;
+const NAVIGATION_HEADERS: Array<[string, string]> = [
+  ["accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"],
+  ["sec-fetch-dest", "document"],
+  ["sec-fetch-mode", "navigate"],
+  ["upgrade-insecure-requests", "1"],
+];
+
 const APP_ANSWERS = new Set<ResponseType>(["basic", "default"]);
 
-export const engine: { address: () => string } = {
+export type Page = "fixed" | "parametric";
+type Known = Page | null;
+
+export const engine: {
+  address: () => string;
+  pageAt: (url: URL) => Known | Promise<Known>;
+  changed: () => void;
+} = {
   address: () => "about:blank",
+  pageAt: () => "parametric",
+  changed: () => {},
 };
 
 export function framedSchemes(): Array<string> {
@@ -286,11 +315,248 @@ export async function load(
   }
 }
 
+export type Answer = Recorded & { url: string };
+
+export type Landing =
+  | { kind: "start"; url: URL; answer: Answer | null; isAnswered: boolean }
+  | { kind: "leave"; url: URL }
+  | { kind: "stay"; isFailed: boolean };
+
+const DONE: Landing = { kind: "stay", isFailed: false };
+const FAILED: Landing = { kind: "stay", isFailed: true };
+
+export const elsewhere: Source = {
+  url: "",
+  origin: "null",
+  referrer: "",
+  policies: null,
+  self: "",
+  sandbox: null,
+};
+
+export const answers: { isRead: boolean; carried: Answer | null } = {
+  isRead: false,
+  carried: null,
+};
+
+function takeAnswer(url: URL): Response | null {
+  const { carried } = answers;
+  answers.isRead = true;
+  answers.carried = null;
+  if (carried?.url !== url.href) return null;
+  const { status, headers, body } = carried;
+  return new Response(body, { status, headers });
+}
+
+async function settled(known: Promise<Known>): Promise<Known> {
+  try {
+    return await known;
+  } catch {
+    return null;
+  }
+}
+
+function pageOf(url: URL): Known | Promise<Known> {
+  if (!NETWORK_PROTOCOLS.has(url.protocol) || appOrigin() === SERVERLESS_ORIGIN)
+    return "fixed";
+  try {
+    const known = engine.pageAt(url);
+    return known == null || typeof known === "string" ? known : settled(known);
+  } catch {
+    return null;
+  }
+}
+
+export function canStartAtOnce(url: URL): boolean {
+  return pageOf(url) === "fixed";
+}
+
+function navigationFetch(
+  { origin, referrer }: Source,
+  signal: AbortSignal,
+  purpose: string | null = null,
+): Fetcher {
+  return async (url, { method = "GET", body = null, redirect = "manual" }) => {
+    const send = browserFetch.current as
+      | ((request: Request) => Promise<Response>)
+      | null;
+    if (send == null) throw new TypeError("the app has no network");
+    const request = new Request(url, {
+      method,
+      ...(body != null && { body: body as EngineBody }),
+      redirect,
+      credentials: "include",
+      referrer,
+      signal,
+    });
+    setBrowserInitiated(request);
+    for (const [name, value] of NAVIGATION_HEADERS)
+      setUserAgentHeader(request, name, value);
+    if (purpose != null) setUserAgentHeader(request, "sec-purpose", purpose);
+    const isOwn = isSameOrigin(origin, appOrigin());
+    const site = isOwn ? "same-origin" : "cross-site";
+    setUserAgentHeader(
+      request,
+      "sec-fetch-site",
+      purpose == null ? site : "none",
+    );
+    if (!isOwn && method === "POST")
+      setUserAgentHeader(request, "origin", origin);
+    if (method === "GET") return send(request);
+    engine.changed();
+    try {
+      return await send(request);
+    } finally {
+      engine.changed();
+    }
+  };
+}
+
+async function read(
+  response: Response,
+): Promise<{
+  headers: Headers;
+  bytes: ArrayBuffer;
+  text: string;
+  markup: string | null;
+}> {
+  const headers = new Headers(receivedHeaders(response) ?? response.headers);
+  const bytes = await response.arrayBuffer();
+  const isAttached = /^\s*attachment\b/iu.test(
+    headers.get("content-disposition") ?? "",
+  );
+  if (isAttached && response.ok)
+    return { headers, bytes, text: "", markup: null };
+  const text = new TextDecoder().decode(bytes);
+  const markup = markupOf(
+    headers.get("content-type") ?? "",
+    text,
+    headers.get("x-content-type-options")?.toLowerCase() !== "nosniff",
+  );
+  return { headers, bytes, text, markup };
+}
+
+async function landed(
+  { url, response }: { url: URL; response: Response },
+  known: Known,
+): Promise<Landing> {
+  const { status } = response;
+  if (status === 204 || status === 205) return DONE;
+  if (known != null && status >= 500)
+    return { kind: "start", url, answer: null, isAnswered: true };
+  const { headers, bytes, text, markup } = await read(response);
+  if (markup == null && response.ok) {
+    saveAnswer(bytes, response, url);
+    return DONE;
+  }
+  if (markup == null)
+    return { kind: "start", url, answer: null, isAnswered: true };
+  if (known == null && !answers.isRead)
+    console.warn(
+      `The app's server answered '${url.href}' with a page of its own. Nativium can't show it yet, so the app started at that address instead.`,
+    );
+  return {
+    kind: "start",
+    url,
+    answer: { url: url.href, status, headers: [...headers], body: text },
+    isAnswered: true,
+  };
+}
+
+export async function ask({
+  url,
+  initiator,
+  body,
+  signal,
+}: {
+  url: URL;
+  initiator: Source | null;
+  body: BodyInit | null;
+  signal: AbortSignal;
+}): Promise<Landing> {
+  const origin = appOrigin();
+  if (body != null && url.origin !== origin) {
+    lostBody(url);
+    return FAILED;
+  }
+  const source = initiator ?? elsewhere;
+  const known = body == null ? await pageOf(url) : null;
+  const start = { kind: "start" as const, answer: null };
+  if (known === "fixed") return { ...start, url, isAnswered: false };
+  let isAnswered = false;
+  const limited =
+    known == null
+      ? signal
+      : AbortSignal.any([signal, AbortSignal.timeout(KNOWN_PAGE_LIMIT)]);
+  const stopAt = async (
+    next: URL,
+    kept: BodyInit | null,
+  ): Promise<Landing | null> => {
+    isAnswered = true;
+    if (!canSendForm(source.form ?? null, url, next)) return FAILED;
+    if (next.origin === origin)
+      return kept == null && (await pageOf(next)) === "fixed"
+        ? { ...start, url: next, isAnswered }
+        : null;
+    if (kept == null) return { kind: "leave", url: next };
+    lostBody(next);
+    return FAILED;
+  };
+  try {
+    const answer = await follow(
+      url,
+      body,
+      stopAt,
+      navigationFetch(source, limited),
+    );
+    return answer.kind === "stopped" ? answer.at : await landed(answer, known);
+  } catch (error) {
+    signal.throwIfAborted();
+    if (known != null) return { ...start, url, isAnswered };
+    logError(
+      `'${url.href}' didn't load: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return FAILED;
+  }
+}
+
+export async function prerenderTarget(
+  url: URL,
+  initiator: Source,
+  signal: AbortSignal,
+): Promise<URL | null> {
+  if ((await pageOf(url)) == null) return null;
+  const origin = appOrigin();
+  try {
+    const answer = await follow<{ url: URL | null }>(
+      url,
+      null,
+      async (next) => {
+        const known = next.origin === origin ? await pageOf(next) : null;
+        if (known === "parametric") return null;
+        return { url: known == null ? null : next };
+      },
+      navigationFetch(initiator, signal, "prefetch;prerender"),
+    );
+    if (answer.kind === "stopped") return answer.at.url;
+    if (!answer.response.ok) return null;
+    const { markup } = await read(answer.response);
+    return markup == null ? null : answer.url;
+  } catch {
+    return null;
+  }
+}
+
 export async function loadAppPage(
   url: URL,
-  fetcher: Fetcher,
+  fetcher: (
+    url: string,
+    init: RequestInit,
+    answer: Response | null,
+  ) => Promise<Response>,
 ): Promise<Verdict> {
   const address = engine.address();
+  const carried = { answer: takeAnswer(url) };
   return load(
     {
       kind: "page",
@@ -309,7 +575,11 @@ export async function loadAppPage(
       body: null,
     },
     undefined,
-    fetcher,
+    async (to, init) => {
+      const { answer } = carried;
+      carried.answer = null;
+      return fetcher(to, init, answer);
+    },
   );
 }
 

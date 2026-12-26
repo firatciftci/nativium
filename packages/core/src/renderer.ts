@@ -134,6 +134,7 @@ import {
 import { cookiesChanged } from "./web/cookie-store.ts";
 import { internalFetch } from "./web/csp.ts";
 import Device from "./web/device.native.ts";
+import { saveAnswer } from "./web/download.ts";
 import Editor from "./web/editor.native.ts";
 import {
   accelerator,
@@ -7880,8 +7881,7 @@ function writeRawAttribute(
   slots(element).attributes.set(name, text);
   slotAttributeChanged(element, name);
   attributeChanged(element, name, text);
-  if (name === "src" && slots(element).tag === "img")
-    imageSourceChanged(element, text);
+  imageAttributeChanged(element, name, text);
   if (name === "style") bridge.syncBase();
   bridgeAttribute(element, name, bridged);
   hiddenSet(element, name);
@@ -7896,7 +7896,8 @@ export function isBlockedImage(element: SNElement): boolean {
 
 function bridgedText(element: SNElement, name: string, text: string): string {
   if (name === "style") return appliedStyleText(element, text);
-  if (name !== "src" || slots(element).tag !== "img") return text;
+  const isImage = slots(element).tag === "img" || isImageButton(element);
+  if (name !== "src" || !isImage) return text;
   blockedImages.delete(element);
   if (
     text === "" ||
@@ -7905,6 +7906,19 @@ function bridgedText(element: SNElement, name: string, text: string): string {
     return text;
   blockedImages.add(element);
   return "data:,";
+}
+
+function imageAttributeChanged(
+  element: SNElement,
+  name: string,
+  text: string,
+): void {
+  if (name === "src" && slots(element).tag === "img")
+    imageSourceChanged(element, text);
+  if (name !== "type" || !isImageButton(element)) return;
+  const source = slots(element).attributes.get("src");
+  if (source != null)
+    bridgeAttribute(element, "src", bridgedText(element, "src", source));
 }
 
 function imageSourceChanged(element: SNElement, text: string): void {
@@ -8983,22 +8997,9 @@ function formSubmitted(form: SNElement, submitter: SNElement | null): void {
       send,
     });
     if (handled != null) return handled;
-    if (ownerOf(form) === document) void postForm(form, send, leave);
-    else leave(action, body);
+    leave(action, body);
     return null;
   });
-}
-
-async function postForm(
-  form: SNElement,
-  send: FormPost["send"],
-  leave: (href: string) => void,
-): Promise<void> {
-  const sent = await send();
-  if (sent == null) return;
-  const { url, response } = sent;
-  if (response != null) leave(url.href);
-  else navigationHooks.leave?.(url.href, form);
 }
 
 function submitNavigation(
@@ -9021,37 +9022,12 @@ function submitNavigation(
   }, 0);
 }
 
-function downloadName(requested: string, response: Response, url: URL): string {
-  const disposition = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(
-    response.headers.get("content-disposition") ?? "",
-  )?.[1];
-  const segment =
-    url.protocol === "data:" ? "" : (url.pathname.split("/").pop() ?? "");
-  for (const candidate of [requested, disposition ?? "", segment]) {
-    let name = candidate;
-    try {
-      name = decodeURIComponent(candidate);
-    } catch {}
-    name = name.replaceAll(/[/\\:]/g, "_").trim();
-    if (name !== "" && name !== "." && name !== "..") return name;
-  }
-  return "download";
-}
-
 function download(anchor: SNElement, url: URL): void {
   const requested = slots(anchor).attributes.get("download") ?? "";
   void internalFetch(url.href)
     .then(async (response) => {
-      if (!response.ok) return;
-      const blob = await response.blob();
-      if (Files.supported)
-        Files.save(
-          new globalThis.File(
-            [new Uint8Array(await blob.arrayBuffer())],
-            downloadName(requested, response, url),
-            { type: blob.type },
-          ),
-        );
+      if (response.ok)
+        saveAnswer(await response.arrayBuffer(), response, url, requested);
     })
     .catch(() => {});
 }

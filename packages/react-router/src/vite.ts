@@ -85,9 +85,10 @@ function contextOf(config: ResolvedConfig | null): Context {
 function manifestOf(
   context: Context,
   root: string,
-): { manifest: Manifest; files: Record<string, string> } {
+): { manifest: Manifest; files: Record<string, string>; pages: Array<string> } {
   const { appDirectory, routes } = context.reactRouterConfig;
   const files: Record<string, string> = {};
+  const pages: Array<string> = [];
   const manifest: Manifest = {
     entry: { module: "", imports: [] },
     url: "",
@@ -99,6 +100,7 @@ function manifestOf(
     const module = `/${normalizePath(path.relative(root, file))}`;
     const names = exportsOf(file);
     files[module] = file;
+    if (names.has("default")) pages.push(route.id);
     manifest.routes[route.id] = {
       id: route.id,
       ...(route.parentId != null && { parentId: route.parentId }),
@@ -120,7 +122,7 @@ function manifestOf(
       hydrateFallbackModule: undefined,
     };
   }
-  return { manifest, files };
+  return { manifest, files, pages };
 }
 
 function entryPlugin(): Plugin {
@@ -141,7 +143,7 @@ function entryPlugin(): Plugin {
     load(id) {
       if (id !== RESOLVED_ENTRY || config == null) return null;
       const context = contextOf(config);
-      const { manifest, files } = manifestOf(context, config.root);
+      const { manifest, files, pages } = manifestOf(context, config.root);
       for (const file of Object.values(files)) this.addWatchFile(file);
       const { basename, ssr, future } = context.reactRouterConfig;
       const modules = Object.entries(files)
@@ -158,7 +160,7 @@ function entryPlugin(): Plugin {
               'import "virtual:react-router/inject-hmr-runtime";',
             ]),
         `import { startReactRouter } from ${JSON.stringify(START)};`,
-        `void startReactRouter({ ${modules} }, ${JSON.stringify({ manifest, basename, ssr, future })});`,
+        `void startReactRouter({ ${modules} }, ${JSON.stringify({ manifest, pages, basename, ssr, future })});`,
       ].join("\n");
     },
   };

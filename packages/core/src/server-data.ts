@@ -1,9 +1,10 @@
 import type { HostStorage } from "./host.ts";
 import type { Recorded, Routes } from "./routes.ts";
+import type { Page } from "./web/load.ts";
 import { nativeHost } from "./connection.ts";
 import { PAGE_DATA, ROUTES } from "./routes.ts";
 import { redirectTargetOf } from "./web/fetch.ts";
-import { appOrigin, isAppAnswer } from "./web/load.ts";
+import { appOrigin, engine, isAppAnswer } from "./web/load.ts";
 import { essenceOf } from "./web/page.ts";
 
 type Entry = Recorded & { version: string; time: number };
@@ -77,10 +78,12 @@ function storedAnswers(
   return { entries, write, writesElsewhere: () => count() - writes };
 }
 
-function control({ headers }: Recorded): string {
-  return (
-    headers.find(([name]) => name.toLowerCase() === "cache-control")?.[1] ?? ""
-  );
+function headerOf({ headers }: Recorded, wanted: string): string {
+  return headers.find(([name]) => name.toLowerCase() === wanted)?.[1] ?? "";
+}
+
+function typeOf(recorded: Recorded): string {
+  return essenceOf(headerOf(recorded, "content-type"));
 }
 
 function seconds(value: string, directive: string): number {
@@ -92,7 +95,7 @@ function seconds(value: string, directive: string): number {
 }
 
 function isServableStale(entry: Entry): boolean {
-  const value = control(entry);
+  const value = headerOf(entry, "cache-control");
   const window =
     seconds(value, "max-age") + seconds(value, "stale-while-revalidate");
   return (
@@ -119,11 +122,23 @@ function replay({ status, headers, body }: Recorded): Response {
   return new Response(body, { status, headers });
 }
 
+function kindOf(pattern: string | null): Page | null {
+  if (pattern == null) return null;
+  return /[$*:[]/u.test(pattern) ? "parametric" : "fixed";
+}
+
+async function laterKindOf(
+  pattern: Promise<string | null>,
+): Promise<Page | null> {
+  return kindOf(await pattern);
+}
+
 export function serverData({
   match,
   isForEveryone = () => false,
   types = [],
   headers: replayed,
+  page,
   version,
   refresh,
 }: {
@@ -131,6 +146,7 @@ export function serverData({
   isForEveryone?: (url: URL) => boolean;
   types?: Array<string>;
   headers?: RegExp;
+  page?: (url: URL) => string | null | Promise<string | null>;
   version?: string;
   refresh: (url: URL) => Promise<void> | void;
 }): void {
@@ -151,6 +167,17 @@ export function serverData({
 
   const isShared = (key: string): boolean =>
     isForEveryone(new URL(key, location.origin));
+
+  engine.changed = () => {
+    changes += 1;
+  };
+
+  engine.pageAt = async (url) => {
+    const recorded = responses[url.pathname + url.search];
+    if (recorded != null && typeOf(recorded) === "text/html") return "fixed";
+    const pattern = page?.(url) ?? null;
+    return pattern instanceof Promise ? laterKindOf(pattern) : kindOf(pattern);
+  };
 
   const canChangeServer = (
     input: RequestInfo | URL,
@@ -185,10 +212,8 @@ export function serverData({
       return URL.parse(target.location, launch)?.origin === appOrigin()
         ? "drop"
         : "ignore";
-    const recorded = responses[key]?.headers.find(
-      ([name]) => name.toLowerCase() === "content-type",
-    )?.[1];
-    const allowed = recorded == null ? types : [...types, essenceOf(recorded)];
+    const recorded = responses[key];
+    const allowed = recorded == null ? types : [...types, typeOf(recorded)];
     const isDenied = DENIED.has(status);
     const isGone = isDenied || GONE.has(status);
     if (
@@ -285,11 +310,11 @@ export function serverData({
 
   const cached: typeof fetch = async (input, init) => {
     if (canChangeServer(input, init)) {
-      changes += 1;
+      engine.changed();
       try {
         return await network(input, init);
       } finally {
-        changes += 1;
+        engine.changed();
       }
     }
     const key = keyOf(input, init);

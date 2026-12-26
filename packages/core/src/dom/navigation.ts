@@ -2,7 +2,7 @@ import type { Host } from "#host";
 import type { LinkNavigation, SNDocument, SNElement } from "#renderer";
 import type { DOMStringList } from "#web/dom-string-list";
 import type { FormData } from "#web/form-data";
-import type { Source } from "#web/load";
+import type { Answer, Source } from "#web/load";
 import { afterEntry } from "#dev/state";
 import {
   autofocusDelegate,
@@ -51,7 +51,7 @@ import {
 } from "#web/events";
 import { idl, slotted } from "#web/idl";
 import { fromCodeUnits } from "#web/keys";
-import { placeOf } from "#web/load";
+import { answers, ask, canStartAtOnce, elsewhere, placeOf } from "#web/load";
 import { navigationTiming } from "#web/performance";
 import { beforeActivation, isPrerendering } from "#web/prerender";
 import { urlChanged } from "#web/rendering";
@@ -72,6 +72,11 @@ import {
   registration,
 } from "./realms.ts";
 import { canNavigateTop, sandboxOf, sandboxWithin } from "./sandbox.ts";
+import {
+  dropPrefetched,
+  dropPrerendered,
+  prerenderedAt,
+} from "./speculation.ts";
 import {
   carryTransition,
   holdIncoming,
@@ -1702,7 +1707,7 @@ type NavigateParams = {
   intercepted: (isDeferred: boolean) => void;
   natural: ((isDeferred: boolean) => void) | null;
   crossDocument: (() => void) | null;
-  isStaying?: boolean;
+  staying?: { is: boolean };
   hasUAVisualTransition?: boolean;
 };
 
@@ -1788,7 +1793,7 @@ function runNavigation(owner: SessionHistory, params: NavigateParams): void {
   const isIntercepted = slot.interception !== "none";
   if (!isIntercepted && params.crossDocument != null) {
     params.crossDocument();
-    if (params.isStaying === true && view.ongoing === ongoing)
+    if (params.staying?.is === true && view.ongoing === ongoing)
       view.ongoing = null;
     return;
   }
@@ -2007,6 +2012,8 @@ export function hideLeaving(
   });
 }
 
+const arrivals: { current: AbortController | null } = { current: null };
+
 function leave(
   owner: SessionHistory,
   url: URL,
@@ -2033,6 +2040,53 @@ function leave(
     return;
   }
   if (!isUnloadFired) beforeUnload(owner);
+  arrivals.current?.abort();
+  const isOld = type === "reload" || type === "traverse";
+  const shown = isOld || body != null ? null : prerenderedAt(url.href);
+  if (shown == null) dropPrerendered(url.href);
+  if (shown != null) depart(owner, new URL(shown), type, commit, null);
+  else if (isOld || (body == null && canStartAtOnce(url)))
+    depart(owner, url, type, commit, null);
+  else void arrive(owner, { url, initiator, body }, type, commit);
+}
+
+async function arrive(
+  owner: SessionHistory,
+  request: { url: URL; initiator: Source | null; body: BodyInit | null },
+  type: NavigationType,
+  commit: (url: URL) => void,
+): Promise<void> {
+  const { view } = owner;
+  const { ongoing } = view;
+  const controller = new AbortController();
+  const { signal } = controller;
+  arrivals.current = controller;
+  try {
+    const landing = await ask({ ...request, signal });
+    if (signal.aborted) return;
+    if (landing.kind === "start") {
+      dropPrerendered(landing.url.href);
+      if (landing.isAnswered) dropPrefetched();
+      depart(owner, landing.url, type, commit, landing.answer);
+      return;
+    }
+    if (view.ongoing === ongoing) {
+      if (landing.kind === "stay" && !landing.isFailed) view.ongoing = null;
+      else abortOngoing(view);
+    }
+    if (landing.kind === "leave") leaveTopPage(landing.url);
+  } catch (error) {
+    if (!signal.aborted) throw error;
+  }
+}
+
+function depart(
+  owner: SessionHistory,
+  url: URL,
+  type: NavigationType,
+  commit: (url: URL) => void,
+  answer: Answer | null,
+): void {
   owner.current.scroll = scrollOf(owner);
   owner.current.formState = saveFormState();
   const from = owner.current;
@@ -2057,7 +2111,8 @@ function leave(
       viewTransition,
     }),
   );
-  carry(carryTransition(viewTransition));
+  carry("transition", carryTransition(viewTransition));
+  carry("answer", answers.isRead ? JSON.stringify(answer) : null);
   hideLeaving(owner.host.document(), (event) => {
     owner.host.fire(event);
   });
@@ -2190,6 +2245,12 @@ function navigateTo(
     sameDocument: isFragment,
   };
   const instead = link?.instead;
+  const staying = {
+    is:
+      instead != null ||
+      isLeavingApp ||
+      (!owner.isTop && placeOf(url, null) === "outside"),
+  };
   runNavigation(owner, {
     type,
     destination,
@@ -2214,6 +2275,7 @@ function navigateTo(
       : instead != null
         ? () => {
             const loading = instead((href, body) => {
+              staying.is = false;
               leaveTo(
                 owner,
                 new URL(href, current),
@@ -2243,10 +2305,7 @@ function navigateTo(
           : () => {
               leaveTopPage(url);
             },
-    isStaying:
-      instead != null ||
-      isLeavingApp ||
-      (!owner.isTop && placeOf(url, null) === "outside"),
+    staying,
   });
 }
 
@@ -2287,6 +2346,7 @@ function traverse(
 ): void {
   const { view } = owner;
   if (!owner.entries.includes(target) || target === owner.current) return;
+  if (owner.isTop) arrivals.current?.abort();
   if (view.ongoing != null) {
     abortOngoing(view);
     microtask(() => {
@@ -2716,12 +2776,17 @@ function topSession(): SessionHistory {
 }
 
 function leaveTopPage(url: URL): void {
+  if (/^https?:$/u.test(url.protocol)) dropPrerendered();
   leaveApp(url, (arrival) => {
-    navigateTo(session, arrival, {
-      handling: "auto",
-      initiator: sourceOf(document),
-    });
+    dropPrerendered();
+    dropPrefetched();
+    abortOngoing(session.view);
+    leaveTo(session, arrival, "push", elsewhere);
   });
+}
+
+export function navigateFromView(url: URL): void {
+  navigateTo(session, url, { handling: "auto", initiator: elsewhere });
 }
 
 export const navigation = session.view.navigation;
@@ -2809,22 +2874,24 @@ export function installNavigation(): void {
   };
 }
 
-function carry(text: string | null): void {
-  if (Storage.supported)
-    Storage.setSession(SESSION_HISTORY, "transition", text);
+function carry(key: "transition" | "answer", text: string | null): void {
+  if (Storage.supported) Storage.setSession(SESSION_HISTORY, key, text);
+}
+
+function carried(key: "transition" | "answer"): string | null {
+  if (!Storage.supported) return null;
+  const text = Storage.session(SESSION_HISTORY)[key] ?? null;
+  if (text != null) carry(key, null);
+  return text;
 }
 
 function reveal(): void {
-  const carried = Storage.supported
-    ? (Storage.session(SESSION_HISTORY).transition ?? null)
-    : null;
-  if (carried != null) {
-    carry(null);
-    holdIncoming(carried);
-  }
+  const transition = carried("transition");
+  if (transition != null) holdIncoming(transition);
+  answers.carried = JSON.parse(carried("answer") ?? "null") as Answer | null;
   afterEntry(() => {
     unheldFrame(() => {
-      const viewTransition = incomingTransition(carried);
+      const viewTransition = incomingTransition(transition);
       fireOnWindow(new PageRevealEvent("pagereveal", { viewTransition }));
       revealTransition(viewTransition);
     });

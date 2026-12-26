@@ -27,8 +27,15 @@ const PIN = "1111";
 const TOKEN = "planted-token";
 const results: Array<[string, boolean]> = [];
 const asked: Array<string> = [];
-const server = createServer((request) => {
-  asked.push(request.url ?? "");
+const server = createServer(({ url = "" }, response) => {
+  if (!url.startsWith("/frame")) {
+    asked.push(url);
+    return;
+  }
+  response.setHeader("content-type", "text/html");
+  response.end(
+    '<script>top.location = new URL(location).searchParams.get("to")</script>',
+  );
 });
 
 function check(name: string, got: unknown, expected: unknown): void {
@@ -52,8 +59,24 @@ function appFolder(): string {
       type: "module",
     }),
     "public/worker.js": "skipWaiting();\n",
-    "vite.config.ts":
-      'import { nativium } from "@nativium/vite";\n\nexport default { plugins: [nativium({ entry: "/main.ts" })] };\n',
+    "vite.config.ts": `import { nativium } from "@nativium/vite";
+
+const cookies = {
+  name: "cookies",
+  configureServer({ middlewares }) {
+    middlewares.use("/cookies", (request, response) => {
+      const site = request.headers["sec-fetch-site"];
+      const rest = "; Path=/; Max-Age=3600";
+      response.writeHead(204, {
+        "set-cookie": ["own=planted-" + site + rest, "foreign=planted-foreign; Domain=victim.test" + rest],
+      });
+      response.end();
+    });
+  },
+};
+
+export default { plugins: [cookies, nativium({ entry: "/main.ts" })] };
+`,
   };
   mkdirSync(path.join(folder, "public"));
   for (const [name, text] of Object.entries(files))
@@ -254,6 +277,22 @@ try {
             isExcluded(path.join(library, folder), data),
         ).join(","),
         FOLDERS.join(","),
+      );
+      await evaluate(
+        `(() => { const frame = document.createElement("iframe"); const host = location.hostname === "localhost" ? "127.0.0.1" : "localhost"; frame.src = "http://" + host + ":${port}/frame?to=" + encodeURIComponent(location.origin + "/cookies"); document.body.append(frame); })()`,
+      );
+      check(
+        "a load that another site started stores the answer's cookie",
+        await isEventually(async () => {
+          await delay(1000);
+          return filesWith("planted-cross-site", library).length > 0;
+        }, 90_000),
+        true,
+      );
+      check(
+        "it doesn't store a cookie for another domain",
+        filesWith("planted-foreign", library).length,
+        0,
       );
       check("a secure value can't move to another phone", items("ck"), movable);
     } else {

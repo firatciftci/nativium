@@ -39,6 +39,13 @@ type Globals = {
   __VINEXT_LOCALES__?: Array<string> | undefined;
   __VINEXT_DEFAULT_LOCALE__?: string | undefined;
 };
+type Route = { patternParts: Array<string>; pageId: string | null };
+type Runtime = {
+  bootstrap: {
+    routeManifest: { segmentGraph: { routes: Map<string, Route> } } | null;
+  };
+  functions: { loadRouteManifest?: () => Promise<boolean> | null };
+};
 type Found =
   | { kind: "page"; url: URL; document: Document; data: NextData }
   | { kind: "app"; url: URL }
@@ -127,15 +134,19 @@ async function checked(response: Response): Promise<Response> {
   return new Response(isApp ? "" : body, { status, statusText, headers });
 }
 
-function pageRequests(refresh: () => Promise<void>): {
-  first: typeof fetch;
-  next: typeof fetch;
-} {
+function pageRequests(
+  base: string,
+  refresh: () => Promise<void>,
+): { first: typeof fetch; next: typeof fetch } {
   const network = fetch;
   const next: typeof fetch = async (input, init) =>
     checked(await network(input, init));
   Object.assign(globalThis, { fetch: next });
-  serverData({ match: () => true, refresh });
+  serverData({
+    match: () => true,
+    page: (url) => pagesRouterPageOf(url, base),
+    refresh,
+  });
   const first = fetch;
   Object.assign(globalThis, { fetch: network });
   return { first, next };
@@ -154,25 +165,30 @@ async function find(
       } catch {}
     return first(input, init);
   };
-  const page = await loadAppPage(new URL(location.href), async (url, init) => {
-    let response: Response;
-    try {
-      response = await request(url, init);
-    } catch (error) {
-      if (isTrusted && error instanceof OtherAnswer) return error.response;
-      throw error;
-    }
-    if (response.type === "opaqueredirect") {
-      shown.isRedirected = true;
-      return response;
-    }
-    const { status, statusText, headers } = response;
-    const body = await response.text();
-    shown.isApp = hasApp && isAppRouterPage(response, body);
-    return shown.isApp
-      ? new Response("", { headers })
-      : new Response(body, { status, statusText, headers });
-  });
+  const page = await loadAppPage(
+    new URL(location.href),
+    async (url, init, answer) => {
+      let response: Response;
+      try {
+        response = await (answer == null
+          ? request(url, init)
+          : checked(answer));
+      } catch (error) {
+        if (isTrusted && error instanceof OtherAnswer) return error.response;
+        throw error;
+      }
+      if (response.type === "opaqueredirect") {
+        shown.isRedirected = true;
+        return response;
+      }
+      const { status, statusText, headers } = response;
+      const body = await response.text();
+      shown.isApp = hasApp && isAppRouterPage(response, body);
+      return shown.isApp
+        ? new Response("", { headers })
+        : new Response(body, { status, statusText, headers });
+    },
+  );
   if (page.kind === "outside") return { kind: "outside", url: page.url };
   if (page.kind !== "engine") return { kind: "nothing" };
   const { url } = page;
@@ -274,11 +290,13 @@ async function render(
 }
 
 export async function start({
+  base,
   pages,
   app,
   failure,
   isTrusted,
 }: {
+  base: string;
   pages: () => Promise<Pages>;
   app: (() => Promise<unknown>) | null;
   failure: string;
@@ -288,7 +306,7 @@ export async function start({
     globals.__NEXT_HYDRATED_CB = resolve;
   });
   const launch: { data: NextData | null } = { data: null };
-  const requests = pageRequests(async () => {
+  const requests = pageRequests(base, async () => {
     await hydrated;
     const { href } = location;
     const isCurrent = (): boolean =>
@@ -371,4 +389,77 @@ export function showServedPages(isTrusted: boolean): void {
     return new Promise<never>(() => {});
   };
   Object.assign(globalThis, { fetch: shown });
+}
+
+function isMatch(pattern: Array<string>, segments: Array<string>): boolean {
+  for (const [index, part] of pattern.entries()) {
+    const isParameter = part.startsWith(":");
+    if (isParameter && part.endsWith("*")) return true;
+    if (index >= segments.length) return false;
+    if (isParameter && part.endsWith("+")) return true;
+    if (!isParameter && part !== segments[index]) return false;
+  }
+  return pattern.length === segments.length;
+}
+
+function segmentsOf({ pathname }: URL, base: string): Array<string> | null {
+  return pathname === base || pathname.startsWith(`${base}/`)
+    ? pathname.slice(base.length).split("/").filter(Boolean)
+    : null;
+}
+
+function patternFor(
+  segments: Array<string>,
+  routes: Iterable<Route>,
+): string | null {
+  let found: string | null = null;
+  for (const { patternParts, pageId } of routes) {
+    if (!isMatch(patternParts, segments)) continue;
+    const pattern = `/${patternParts.join("/")}`;
+    if (!pattern.includes(":")) return pageId == null ? null : pattern;
+    if (pageId != null) found = pattern;
+  }
+  return found;
+}
+
+function routeOfFile(pageId: string): Route {
+  return {
+    pageId,
+    patternParts: pageId
+      .split("/")
+      .filter(Boolean)
+      .map((part) =>
+        part
+          .replace(/^\[\[\.{3}(.+)\]\]$/u, ":$1*")
+          .replace(/^\[\.{3}(.+)\]$/u, ":$1+")
+          .replace(/^\[(.+)\]$/u, ":$1"),
+      ),
+  };
+}
+
+function pagesRouterPageOf(url: URL, base: string): string | null {
+  const segments = segmentsOf(url, base);
+  if (segments == null) return null;
+  const [first = ""] = segments;
+  if (globals.__VINEXT_LOCALES__?.includes(first) === true) segments.shift();
+  return patternFor(
+    segments,
+    Object.keys(globals.__VINEXT_PAGE_LOADERS__ ?? {}).map((pageId) =>
+      routeOfFile(pageId),
+    ),
+  );
+}
+
+export async function pageOf(url: URL, base: string): Promise<string | null> {
+  const segments = segmentsOf(url, base);
+  if (segments == null) return null;
+  const runtime = Reflect.get(
+    globalThis,
+    Symbol.for("vinext.navigationRuntime"),
+  ) as Runtime | undefined;
+  await runtime?.functions.loadRouteManifest?.();
+  return patternFor(
+    segments,
+    runtime?.bootstrap.routeManifest?.segmentGraph.routes.values() ?? [],
+  );
 }

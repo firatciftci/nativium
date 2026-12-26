@@ -31,6 +31,14 @@ const PAGE_DATA_TEST = `const isPageData = () => {
   }
 };`;
 
+function pageTest(base: string): string {
+  return `const base = ${JSON.stringify(base)};
+const pageOf = ({ pathname }) =>
+  pathname.startsWith(base)
+    ? (window.useNuxtApp?.().$router?.resolve(\`/\${pathname.slice(base.length)}\`).matched?.at(-1)?.path ?? null)
+    : null;`;
+}
+
 function entryPlugin(entry: string, setup: () => string): Plugin {
   return {
     name: "nativium:nuxt-entry",
@@ -99,8 +107,10 @@ export default defineNuxtModule<Options>({
           `root.id = ${JSON.stringify(app.rootAttrs.id ?? "__nuxt")};`,
           "document.body.append(root);",
           PAGE_DATA_TEST,
+          pageTest(app.baseURL),
           "serverData({",
           "  match: isPageData,",
+          "  page: pageOf,",
           '  types: ["application/json"],',
           '  refresh: () => root.__vue_app__?.$nuxt.hooks.callHookParallel("app:data:refresh"),',
           "});",

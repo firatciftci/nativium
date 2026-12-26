@@ -104,6 +104,8 @@ The app stores a response only if its `cache-control` has `private` and `stale-w
 
 Apart from those four, the app doesn't store or show at launch a response with an error status, a response that was redirected to another origin, or a response of the wrong type. The right types are those in `types` and, for a recorded URL, the type of the recorded response. The code that sent the request still gets the response.
 
+`page` returns the pattern of the route that shows a URL, such as `/posts/[id]`, or `null` if the framework has no page there. When something navigates to a URL with a full page load, the app starts right away on a page without parameters. For a page with parameters, and for a URL that has no page, it [asks your server first](web-apis#addresses-on-your-server). A pattern has parameters if it contains `$`, `*`, `:`, or `[`. Without `page`, the app asks first for every URL that the build didn't record.
+
 `version` identifies the build that the stored responses belong to. By default, the name changes with every build.
 
 SvelteKit's integration passes a test for the requests that SvelteKit's client sends as `match`, the two media types of `__data.json` as `types`, and `invalidateAll` as `refresh`.
@@ -116,6 +118,7 @@ export function serverData(options: {
   isForEveryone?: (url: URL) => boolean;
   types?: Array<string>;
   headers?: RegExp;
+  page?: (url: URL) => string | null | Promise<string | null>;
   version?: string;
   refresh: (url: URL) => Promise<void> | void;
 }): void;

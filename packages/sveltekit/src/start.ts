@@ -29,6 +29,10 @@ type Client = {
     result: ActionResult,
     shouldRefreshAll: boolean,
   ) => Promise<void>;
+  get_navigation_intent: (
+    url: URL,
+    isInvalidating: boolean,
+  ) => Promise<{ route: { id: string } } | undefined>;
   handle_error: (
     error: unknown,
     event: { params: Record<string, string>; route: { id: null }; url: URL },
@@ -174,6 +178,11 @@ export async function startKit(kit: Kit, payload: Payload): Promise<void> {
       isData(url) || isEnv(url) || url.pathname.startsWith(`${folder}/remote/`),
     isForEveryone: isEnv,
     types: DATA_TYPES,
+    page: async (url) => {
+      const client = await kit.client();
+      const intent = await client.get_navigation_intent(url, false);
+      return intent?.route.id ?? null;
+    },
     version: payload.version,
     refresh: async () => {
       await ready.promise;

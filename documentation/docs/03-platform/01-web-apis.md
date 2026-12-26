@@ -130,6 +130,37 @@ A link to a page of your app navigates the app. A link to another origin opens e
 
 Clicking a link with `download` opens the platform's save dialog.
 
+### Addresses on your server
+
+A full page load starts the app again at the new address. A plain link, `location.assign()`, and a plain form each cause one. If your build has a page there and its path has no parameters, the app starts right away.
+
+For any other address on your app's origin, the app first sends your server the request that a browser would, with the app's cookies. The response decides what happens next:
+
+- A redirect to a page of your app starts the app on that page.
+- A redirect to another origin opens that page, as a link to it would.
+- A file opens the platform's save dialog, and the app stays on the page.
+- With status 204 or 205, the app stays on the page.
+- Any other response starts the app at that address.
+
+This way, a sign-in address that sends people to a provider, the address they come back to, and a sign-out address work as they do on the web.
+
+A page that your speculation rules prerendered keeps the data it loaded at that time, even if the person signs out before opening it. After signing out with `fetch()`, reload the page or start a full page load of an address that isn't prerendered, or have your server answer with `Clear-Site-Data: "prerenderCache"`, as on the web. Have that answer expire the session cookie itself, with `Max-Age=0`, because the header [doesn't delete cookies in the app](known-differences).
+
+If your build has a page at the address, the app starts there even when the server can't be reached, answers with a 5xx status, or takes longer than 10 seconds. Otherwise, the app stays on the page and the console says why.
+
+The current page stays on screen and keeps running until the server answers. To show that something is loading, listen for `navigate`, as you would in a browser. If the load fails, the app stays on the page and fires `navigateerror`. As in a browser, no event says that a file was saved or that the answer was empty:
+
+```js
+navigation.addEventListener("navigate", (event) => {
+  bar.hidden = event.destination.sameDocument;
+});
+navigation.addEventListener("navigateerror", () => {
+  bar.hidden = true;
+});
+```
+
+When a page your build knows redirects only on the server, such as `/dashboard` to `/login` for someone who's signed out, the app doesn't see that redirect. Check the sign-in state when the page loads its data.
+
 ### Sign-in popups and redirects
 
 OAuth and OpenID Connect sign-ins work in a popup or with a redirect, as they do in a browser. When the app opens a page on another origin, the system's sign-in browser displays it if the query includes both a `client_id` and a `redirect_uri` that points to the app's origin.

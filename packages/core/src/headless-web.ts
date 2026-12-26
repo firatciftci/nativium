@@ -89,7 +89,9 @@ async function send(
   jar: CookieJar | null,
 ): Promise<globalThis.Response> {
   const headers = new Headers(init.headers);
-  const cookie = jar?.getCookieStringSync(url) ?? "";
+  const isCrossSite = headers.get("sec-fetch-site") === "cross-site";
+  const sameSiteContext = isCrossSite ? "lax" : "strict";
+  const cookie = jar?.getCookieStringSync(url, { sameSiteContext }) ?? "";
   if (cookie !== "") headers.set("cookie", cookie);
   const response = await nodeFetch(url, {
     ...init,

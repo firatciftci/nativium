@@ -23,6 +23,7 @@ import { RouterProvider } from "react-router/dom";
 
 type Payload = {
   manifest: Manifest;
+  pages: Array<string>;
   basename: string;
   ssr: boolean;
   future: Record<string, unknown>;
@@ -60,23 +61,19 @@ function App({
 
 export async function startReactRouter(
   modules: Modules,
-  { manifest, basename, ssr: isServerRendered, future }: Payload,
+  { manifest, pages, basename, ssr: isServerRendered, future }: Payload,
 ): Promise<void> {
   registerModules(modules);
   const isSpaMode = !isServerRendered;
   const routeModules: RouteModules = {};
-  const matched =
-    matchRoutes(
-      createClientRoutes(
-        manifest.routes,
-        routeModules,
-        null,
-        isServerRendered,
-        isSpaMode,
-      ),
-      location,
-      basename,
-    ) ?? [];
+  const table = createClientRoutes(
+    manifest.routes,
+    routeModules,
+    null,
+    isServerRendered,
+    isSpaMode,
+  );
+  const matched = matchRoutes(table, location, basename) ?? [];
   await Promise.all(
     matched.map(async ({ route }) => {
       const entry = manifest.routes[route.id];
@@ -141,6 +138,12 @@ export async function startReactRouter(
     match: ({ pathname }) => pathname.endsWith(".data"),
     types: ["text/x-script"],
     headers: /^x-remix-/u,
+    page: ({ pathname }) => {
+      const found = matchRoutes(table, pathname, basename) ?? [];
+      return pages.includes(found.at(-1)?.route.id ?? "")
+        ? found.map(({ route }) => route.path ?? "").join("/")
+        : null;
+    },
     refresh: async () => router.revalidate(),
   });
   router.initialize();

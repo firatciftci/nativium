@@ -135,8 +135,7 @@ export default function Packaged({ isOutside }: { isOutside: boolean }) {
 import { useRouter } from "next/router";
 export const usePath = () => useRouter().asPath;`,
   "node_modules/site-tools/package.json": MODULE,
-  "node_modules/site-tools/index.js":
-    "export const address = import.meta.url;",
+  "node_modules/site-tools/index.js": "export const address = import.meta.url;",
 };
 const INTERNAL_IMPORTS = {
   "pages/inside.tsx": `
@@ -605,6 +604,37 @@ describe("a release build of a Pages Router app", () => {
       front.close();
     }
   }, 120_000);
+
+  it.each([
+    ["a page without parameters", "/about", LINKS.about],
+    ["a page with parameters", "/posts/first", LINKS.post],
+    ["an address of the server's", "/old", ADDRESSES["/old"]],
+  ])(
+    "asks the server once for a full load of %s",
+    { timeout: 120_000 },
+    async (_, address, expected) => {
+      const asked: Array<string> = [];
+      const front = await changed(origin, (url, page) => {
+        if (!url.startsWith("/_next/")) asked.push(url);
+        return { page };
+      });
+      try {
+        await open(
+          async (host) => {
+            await delay(500);
+            asked.length = 0;
+            host.evaluate(`location.href = ${JSON.stringify(address)}`);
+            await shows((code) => host.evaluate(code), expected);
+            await delay(500);
+            expect(asked.filter((url) => url === address)).toEqual([address]);
+          },
+          { from: front.origin },
+        );
+      } finally {
+        front.close();
+      }
+    },
+  );
 
   it("goes to a page without loading the app again, though the server was deployed since", async () => {
     const front = await changed(origin, (_, page) => ({

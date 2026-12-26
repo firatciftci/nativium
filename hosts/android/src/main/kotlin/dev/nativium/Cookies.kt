@@ -19,9 +19,15 @@ internal class Cookies(context: Context) : CookieJar {
   override fun loadForRequest(url: HttpUrl): List<Cookie> =
     pairs(url.toString()).mapNotNull { Cookie.parse(url, it) }
 
+  val crossSite: CookieJar =
+    object : CookieJar by this {
+      override fun loadForRequest(url: HttpUrl): List<Cookie> = laxPairs(url.toString()).mapNotNull { Cookie.parse(url, it) }
+    }
+
   override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
     for (cookie in cookies) {
-      if (cookie.httpOnly) remember(cookie.name)
+      if (cookie.httpOnly) remember(HTTP_ONLY, cookie.name)
+      if (cookie.sameSite.equals("strict", ignoreCase = true)) remember(STRICT, cookie.name)
       manager.setCookie(url.toString(), cookie.toString())
     }
     manager.flush()
@@ -36,6 +42,7 @@ internal class Cookies(context: Context) : CookieJar {
     val parts = line.split(';')
     if (parts.drop(1).any { it.trim().equals("HttpOnly", ignoreCase = true) }) return
     if (hidden(url)(parts.first().substringBefore('=', "").trim())) return
+    if (isStrict(line)) remember(STRICT, parts.first().substringBefore('=', "").trim())
     manager.setCookie(url, line)
     manager.flush()
   }
@@ -77,8 +84,16 @@ internal class Cookies(context: Context) : CookieJar {
   private fun pairs(url: String): List<String> =
     manager.getCookie(url)?.split(';')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()
 
+  private fun laxPairs(url: String): List<String> =
+    if (WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO))
+      CookieManagerCompat.getCookieInfo(manager, url).filterNot(::isStrict).map { it.substringBefore(';').trim() }
+    else pairs(url).filterNot { isRemembered(STRICT, it.substringBefore('=')) }
+
+  private fun isStrict(line: String): Boolean =
+    line.split(';').drop(1).any { it.filterNot(Char::isWhitespace).equals("SameSite=Strict", ignoreCase = true) }
+
   private fun hidden(url: String): (String) -> Boolean {
-    if (!WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO)) return ::isRemembered
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO)) return { isRemembered(HTTP_ONLY, it) }
     val names =
       CookieManagerCompat.getCookieInfo(manager, url)
         .filter { info -> info.split(';').drop(1).any { it.trim().equals("HttpOnly", ignoreCase = true) } }
@@ -88,15 +103,16 @@ internal class Cookies(context: Context) : CookieJar {
   }
 
   @Synchronized
-  private fun remember(name: String) {
-    val names = known.getStringSet(HTTP_ONLY, emptySet()) ?: emptySet()
-    if (name !in names) known.edit().putStringSet(HTTP_ONLY, names + name).apply()
+  private fun remember(kind: String, name: String) {
+    val names = known.getStringSet(kind, emptySet()) ?: emptySet()
+    if (name !in names) known.edit().putStringSet(kind, names + name).apply()
   }
 
-  private fun isRemembered(name: String): Boolean = name in (known.getStringSet(HTTP_ONLY, emptySet()) ?: emptySet())
+  private fun isRemembered(kind: String, name: String): Boolean = name in (known.getStringSet(kind, emptySet()) ?: emptySet())
 
   private companion object {
     const val HTTP_ONLY = "httpOnly"
+    const val STRICT = "strict"
     val SAME_SITE = setOf("strict", "lax", "none")
   }
 }

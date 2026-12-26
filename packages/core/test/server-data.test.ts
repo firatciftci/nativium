@@ -2,6 +2,7 @@ import type { AddressInfo } from "node:net";
 import { createServer } from "node:http";
 import { afterAll, expect, it, vi } from "vitest";
 import { nativeHost } from "#renderer";
+import { engine } from "#web/load";
 import { launch } from "@nativium/core/headless";
 import { serverData } from "@nativium/core/integration";
 import Counter from "./fixtures/Counter.ts";
@@ -833,6 +834,48 @@ it("keeps an answer that is the same for everyone for the next launch, whatever 
       await pause();
       expect(screen.refreshes).toBe(0);
     });
+});
+
+it("tells which addresses are the app's own pages from the patterns that the framework names", async () => {
+  const app = launch(Counter, { url: `http://${own}/` });
+  const network = fetch;
+  const { pageAt } = engine;
+  const patterns = new Map<string, string>([
+    ["/about", "/about"],
+    ["/posts/1", "/posts/[id]"],
+    ["/users/1", "/users/:id"],
+    ["/files/a/b", "/files/$"],
+    ["/docs/a", "/docs/*"],
+  ]);
+  try {
+    for (const isAsync of [false, true]) {
+      serverData({
+        match: () => false,
+        page: async ({ pathname }) => {
+          const pattern = patterns.get(pathname) ?? null;
+          return isAsync ? Promise.resolve(pattern) : pattern;
+        },
+        refresh() {},
+      });
+      const kinds = await Promise.all(
+        [...patterns.keys(), "/api/session"].map(async (path) =>
+          engine.pageAt(new URL(path, `http://${own}/`)),
+        ),
+      );
+      expect(kinds).toEqual([
+        "fixed",
+        "parametric",
+        "parametric",
+        "parametric",
+        "parametric",
+        null,
+      ]);
+    }
+  } finally {
+    engine.pageAt = pageAt;
+    Object.assign(globalThis, { fetch: network });
+    await app.destroy();
+  }
 });
 
 it.each([404, 410])(

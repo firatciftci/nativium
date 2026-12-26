@@ -117,7 +117,10 @@ type Stopped<Stop> = { kind: "stopped"; at: Stop };
 export async function follow<Stop>(
   start: URL,
   form: BodyInit | null,
-  stopAt: (next: URL, body: BodyInit | null) => Stop | null,
+  stopAt: (
+    next: URL,
+    body: BodyInit | null,
+  ) => Stop | null | Promise<Stop | null>,
   request: Fetcher = internalFetch,
 ): Promise<Answer | Stopped<Stop>> {
   let url = start;
@@ -138,7 +141,7 @@ export async function follow<Stop>(
         cause: next.protocol,
       });
     if (target.status !== 307 && target.status !== 308) body = null;
-    const at = stopAt(next, body);
+    const at = await stopAt(next, body);
     if (at != null) return { kind: "stopped", at };
     url = next;
   }

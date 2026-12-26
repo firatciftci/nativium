@@ -4,10 +4,19 @@ import { createElement } from "react";
 import { createRoot } from "react-dom/client";
 
 type Run = (...args: Array<unknown>) => unknown;
-type RouteOptions = { beforeLoad?: Run; loader?: Run | { handler?: Run } };
+type Route = {
+  fullPath: string;
+  lazyFn?: unknown;
+  options: {
+    beforeLoad?: Run;
+    component?: unknown;
+    loader?: Run | { handler?: Run };
+  };
+};
 type Router = {
+  getMatchedRoutes: (pathname: string) => [unknown, unknown, Route | undefined];
   invalidate: () => Promise<void>;
-  routesById: Record<string, { options: RouteOptions }>;
+  routesById: Record<string, Route>;
 };
 type StartOptions = { serverFns?: { fetch?: typeof fetch } };
 
@@ -84,6 +93,12 @@ export function startTanStack(): void {
     match: (_, headers) => running.pageFetch && headers.has("x-tsr-serverfn"),
     types: ["application/json"],
     headers: /^x-tss-/u,
+    page: ({ pathname }) => {
+      const route = router?.getMatchedRoutes(pathname)[2];
+      return route?.options.component == null && route?.lazyFn == null
+        ? null
+        : route.fullPath;
+    },
     refresh: async () => router?.invalidate(),
   });
   createRoot(document).render(createElement(StartClient));

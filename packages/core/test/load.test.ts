@@ -1,8 +1,19 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { LoadRequest, Source } from "#web/load";
+import type { Request } from "#web/fetch";
+import type { Landing, LoadRequest, Page, Source } from "#web/load";
 import { parentOf, sourceOf } from "#dom/csp";
 import { document } from "#renderer";
-import { admit, load, placeOf } from "#web/load";
+import { AbortController } from "#web/events";
+import { browserFetch, Response } from "#web/fetch";
+import {
+  admit,
+  answers,
+  ask,
+  engine,
+  load,
+  loadAppPage,
+  placeOf,
+} from "#web/load";
 import { launch } from "@nativium/core/headless";
 import Counter from "./fixtures/Counter.ts";
 
@@ -116,4 +127,123 @@ it("answers without waiting for a page that needs no request", () => {
     kind: "refused",
     isShown: true,
   });
+});
+
+const ANSWERS = {
+  page: async () =>
+    new Response("<h1>Hi</h1>", { headers: { "content-type": "text/html" } }),
+  failure: async () => new Response("Broken", { status: 503 }),
+  empty: async () => new Response(null, { status: 204 }),
+  down: async (): Promise<Response> => {
+    throw new TypeError("Failed to fetch");
+  },
+  never: async ({ signal }: Request) =>
+    new Promise<Response>((_, reject) => {
+      signal?.addEventListener("abort", () => {
+        reject(signal.reason);
+      });
+    }),
+};
+
+async function landing(
+  page: Page | null | typeof engine.pageAt,
+  answer: keyof typeof ANSWERS,
+): Promise<[landing: Landing, requests: number]> {
+  const { pageAt } = engine;
+  const { current } = browserFetch;
+  const fetched = vi.fn(ANSWERS[answer]);
+  engine.pageAt = typeof page === "function" ? page : () => page;
+  browserFetch.current = fetched;
+  try {
+    const found = await ask({
+      url: new URL(`${APP}/page`),
+      initiator: sourceOf(document),
+      body: null,
+      signal: new AbortController().signal,
+    });
+    return [found, fetched.mock.calls.length];
+  } finally {
+    engine.pageAt = pageAt;
+    browserFetch.current = current;
+  }
+}
+
+it("starts at a page the build knows without asking, and asks first when the address has parameters or isn't known", async () => {
+  const asked = { status: 200, body: "<h1>Hi</h1>" };
+  expect(await landing("fixed", "page")).toMatchObject([
+    { kind: "start", answer: null },
+    0,
+  ]);
+  for (const page of ["parametric", null] as const)
+    expect(await landing(page, "page")).toMatchObject([
+      { kind: "start", answer: asked },
+      1,
+    ]);
+});
+
+function malformed(): never {
+  throw new URIError("URI malformed");
+}
+
+it("asks the server when the framework fails to say which page an address is", async () => {
+  for (const page of [malformed, async () => malformed()])
+    expect(await landing(page, "page")).toMatchObject([
+      { kind: "start", answer: { status: 200 } },
+      1,
+    ]);
+});
+
+it("shows an answer that the page before carried only at its own address", async () => {
+  const shown = async (href: string): Promise<string | null> => {
+    answers.carried = {
+      url: `${APP}/page`,
+      status: 200,
+      headers: [],
+      body: "carried",
+    };
+    const given: Array<globalThis.Response | null> = [];
+    await loadAppPage(new URL(href), async (_, __, answer) => {
+      given.push(answer);
+      return new globalThis.Response("<p>x</p>", {
+        headers: { "content-type": "text/html" },
+      });
+    });
+    expect(given).toHaveLength(1);
+    return (await given[0]?.text()) ?? null;
+  };
+  expect(await shown(`${APP}/page`)).toBe("carried");
+  expect(await shown(`${APP}/other`)).toBeNull();
+  expect(await shown(`${APP}/page?a=1`)).toBeNull();
+});
+
+it("starts at a page the build knows when the server is down or fails, and otherwise stays", async () => {
+  for (const answer of ["down", "failure"] as const)
+    expect(await landing("parametric", answer)).toMatchObject([
+      { kind: "start", answer: null },
+      1,
+    ]);
+  expect(errors).not.toHaveBeenCalled();
+  expect(await landing(null, "down")).toEqual([
+    { kind: "stay", isFailed: true },
+    1,
+  ]);
+  expect(errors).toHaveBeenCalledOnce();
+});
+
+it("starts at a page the build knows when the server doesn't answer in time", async () => {
+  vi.useFakeTimers();
+  try {
+    const waiting = landing("parametric", "never");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await waiting).toMatchObject([{ kind: "start", answer: null }, 1]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("stays on the page when the answer has no content", async () => {
+  expect(await landing(null, "empty")).toEqual([
+    { kind: "stay", isFailed: false },
+    1,
+  ]);
 });

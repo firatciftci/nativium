@@ -51,7 +51,7 @@ import {
 import { shell } from "./frame-shell.ts";
 import { decode, encode } from "./frame-wire.ts";
 import { treeHooks } from "./lists.ts";
-import { canReach, navigatingSource } from "./navigation.ts";
+import { canReach, navigateFromView, navigatingSource } from "./navigation.ts";
 import { canOpenOutside, openFromView, openOutside } from "./popup.ts";
 import { incumbentWindow } from "./realms.ts";
 import { canLeaveApp, isOpaque, sandboxOf, sandboxWithin } from "./sandbox.ts";
@@ -542,7 +542,8 @@ class Frame {
           });
       },
       onnavigate: ({ url }) => {
-        location.assign(url);
+        const next = URL.parse(url);
+        if (next != null) navigateFromView(next);
       },
       onmessage: ({ data }) => {
         this.receive(data);

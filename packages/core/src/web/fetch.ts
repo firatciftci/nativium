@@ -1576,6 +1576,21 @@ function lastPolicy(header: string | null): string {
   return policy;
 }
 
+export const siteData: { clear: ((types: Array<string>) => void) | null } = {
+  clear: null,
+};
+
+function clearSiteData(flow: Flow, current: URL, wire: Wire): void {
+  const header = wire.headers.get("clear-site-data");
+  if (
+    header != null &&
+    flow.request.credentials !== "omit" &&
+    current.origin === flow.client &&
+    isTrustworthy(current)
+  )
+    siteData.clear?.(listOf(header));
+}
+
 const REFERRER_LIMIT = 4096;
 const LOOPBACK = /^127(?:\.\d{1,3}){3}$/;
 
@@ -1740,6 +1755,7 @@ function* fetching(
     const wire = yield hopOf(flow, current);
     flow.upload = null;
     check(flow, wire);
+    clearSiteData(flow, current, wire);
     const location = REDIRECT_STATUS.has(wire.status)
       ? wire.headers.get("location")
       : null;

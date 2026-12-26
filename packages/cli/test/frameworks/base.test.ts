@@ -248,7 +248,9 @@ async function walk(
   await shows(run, "/shop/", title);
   await act("location.reload()");
   await shows(run, "/shop/", title);
-  await act('location.assign("/?tab=notes#more")');
+  await act(
+    'history.replaceState(null, "", "/?tab=notes#more"); location.reload()',
+  );
   await shows(run, "/shop/?tab=notes#more", title);
   await act('location.assign("/shop/about?tab=notes")');
   await shows(run, "/shop/about?tab=notes", "About");

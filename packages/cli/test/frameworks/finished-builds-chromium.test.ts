@@ -52,12 +52,7 @@ const WALKS: Record<string, Array<string>> = {
   "tanstack-start": [...SERVED, "form"],
 };
 const KNOWN_DIFFERENCES: Record<string, Array<string>> = {
-  "webapi/form-answer-not-shown": ["astro post", "react-router post"],
-  "webapi/navigation-asks-the-server": [
-    "nuxt sign-in",
-    "sveltekit sign-in",
-    "tanstack-start sign-in",
-  ],
+  "webapi/form-answer-not-shown": ["react-router post"],
 };
 const KNOWN_WAIT = { ...SETTLE, timeout: 5000 };
 

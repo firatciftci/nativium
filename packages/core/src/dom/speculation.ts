@@ -2,11 +2,15 @@ import type { SNElement } from "#renderer";
 import type { Event } from "#web/events";
 import { nativeHost } from "#connection";
 import { document, onFlush } from "#renderer";
-import { invokeOn } from "#web/events";
-import { setUserAgentHeader } from "#web/fetch";
-import { isAppAnswer } from "#web/load";
+import {
+  AbortController as EngineAbortController,
+  invokeOn,
+} from "#web/events";
+import { setUserAgentHeader, siteData } from "#web/fetch";
+import { canStartAtOnce, isAppAnswer, prerenderTarget } from "#web/load";
 import { part } from "#web/parts";
 import Storage from "#web/storage.native";
+import { sourceOf as initiatorOf } from "./csp.ts";
 
 type Eagerness = "immediate" | "eager" | "moderate" | "conservative";
 type Link = SNElement & { href: string; referrerPolicy: string };
@@ -26,6 +30,11 @@ type Stored = {
   body: string;
 };
 type Started = { eagerness: Eagerness; abort: AbortController };
+type Prerender = {
+  eagerness: Eagerness;
+  stopper: EngineAbortController;
+  shown: string | null;
+};
 type Target = {
   url: (page: URL) => URL;
   fetch: typeof fetch;
@@ -72,7 +81,7 @@ const LINKS = "a[href], area[href]";
 
 const ruleSets = new Map<SNElement, Array<Rule>>();
 const started = new Map<string, Started>();
-const prerendered = new Map<string, Eagerness>();
+const prerendered = new Map<string, Prerender>();
 const PRERENDER_IMMEDIATE = 10;
 const PRERENDER_OTHERS = 2;
 const state: {
@@ -268,24 +277,56 @@ function isEligible(href: string): boolean {
   return url.href !== current.href;
 }
 
+export function prerenderedAt(href: string): string | null {
+  return prerendered.get(href)?.shown ?? null;
+}
+
+function stopPrerender(page: Prerender): void {
+  page.stopper.abort();
+  if (page.shown != null) nativeHost()?.cancelPrerender?.(page.shown);
+  page.shown = null;
+}
+
 function cancelPrerender(href: string): void {
-  if (!prerendered.delete(href)) return;
-  nativeHost()?.cancelPrerender?.(href);
+  for (const [asked, page] of prerendered)
+    if (asked === href || page.shown === href) {
+      prerendered.delete(asked);
+      stopPrerender(page);
+    }
+}
+
+function startPrerender(page: Prerender, { href }: URL): void {
+  page.shown = href;
+  nativeHost()?.prerender?.(href);
 }
 
 function prerender(href: string, eagerness: Eagerness): void {
   if (prerendered.has(href) || !isEligible(href)) return;
   const isImmediate = eagerness === "immediate";
   const same = [...prerendered].filter(
-    ([, kind]) => (kind === "immediate") === isImmediate,
+    ([, page]) => (page.eagerness === "immediate") === isImmediate,
   );
   const limit = isImmediate ? PRERENDER_IMMEDIATE : PRERENDER_OTHERS;
   if (same.length >= limit) {
     if (isImmediate || same[0] == null) return;
     cancelPrerender(same[0][0]);
   }
-  prerendered.set(href, eagerness);
-  nativeHost()?.prerender?.(href);
+  const page: Prerender = {
+    eagerness,
+    stopper: new EngineAbortController(),
+    shown: null,
+  };
+  prerendered.set(href, page);
+  const url = new URL(href);
+  if (canStartAtOnce(url)) {
+    startPrerender(page, url);
+    return;
+  }
+  void (async () => {
+    const { signal } = page.stopper;
+    const target = await prerenderTarget(url, initiatorOf(document), signal);
+    if (target != null && !signal.aborted) startPrerender(page, target);
+  })();
 }
 
 function cancel(href: string): void {
@@ -294,6 +335,37 @@ function cancel(href: string): void {
   if (Storage.supported && state.target != null)
     Storage.setSession(NAMESPACE, state.target.url(new URL(href)).href, null);
 }
+
+export function dropPrerendered(target: string | null = null): void {
+  for (const [href, page] of prerendered) {
+    if (target != null && target !== href && target !== page.shown) continue;
+    stopPrerender(page);
+    if (page.eagerness !== "immediate") prerendered.delete(href);
+  }
+}
+
+export function dropPrefetched(): void {
+  for (const [href, { abort, eagerness }] of started) {
+    abort.abort();
+    if (eagerness !== "immediate") started.delete(href);
+  }
+  if (Storage.supported) Storage.clearSession(NAMESPACE);
+}
+
+siteData.clear = (types) => {
+  const hasType = (type: string): boolean =>
+    [type, "cache", "*"].some((each) => types.includes(`"${each}"`));
+  if (hasType("prerenderCache")) dropPrerendered();
+  if (hasType("prefetchCache")) dropPrefetched();
+  if (
+    ['"*"', '"cache"', '"cookies"', '"storage"'].some((type) =>
+      types.includes(type),
+    )
+  )
+    console.warn(
+      "Clear-Site-Data drops only prerendered and prefetched pages in the app. Its cookies, storage, and cache stay.",
+    );
+};
 
 function prefetch(
   href: string,

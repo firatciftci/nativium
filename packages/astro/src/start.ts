@@ -16,10 +16,14 @@ function isPageData({ href }: URL): boolean {
 
 async function show(runtime: Array<string>): Promise<void> {
   shown.path = location.pathname;
-  const page = await loadAppPage(new URL(location.href), async (url, init) => {
-    pages.add(new URL(url).href);
-    return fetch(url, init);
-  });
+  const page = await loadAppPage(
+    new URL(location.href),
+    async (url, init, answer) => {
+      if (answer != null) return answer;
+      pages.add(new URL(url).href);
+      return fetch(url, init);
+    },
+  );
   if (page.kind === "outside") location.assign(page.url);
   if (page.kind !== "engine") return;
   if (page.url.href !== location.href)

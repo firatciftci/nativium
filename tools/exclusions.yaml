@@ -1687,10 +1687,5 @@
 - file: packages/cli/test/frameworks/finished-builds-chromium.test.ts
   match: webapi/form-answer-not-shown
   kind: known difference
-  reason: A plain POST form doesn't show the page the server answers with. The test fails when a step works, and then the mark goes.
-  track: webapi
-- file: packages/cli/test/frameworks/finished-builds-chromium.test.ts
-  match: webapi/navigation-asks-the-server
-  kind: known difference
-  reason: A link to an address that only the app's server answers never reaches the server. The test fails when a step works, and then the mark goes.
+  reason: React Router's reloadDocument form doesn't show the page the server answers with. The test fails when a step works, and then the mark goes.
   track: webapi
