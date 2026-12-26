@@ -271,6 +271,10 @@ export function integration(): Array<Integration> {
       pair: () => {},
       runner: { dev, build },
       prerender: serve,
+      base: ({ define }) =>
+        JSON.parse(
+          String(define?.["import.meta.env.BASE_URL"] ?? '"/"'),
+        ) as string,
     },
   ];
 }

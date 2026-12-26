@@ -1,5 +1,5 @@
 import type { AppConfig } from "@nativium/core/internal/build";
-import type { Plugin, PluginOption } from "vite";
+import type { Plugin, PluginOption, ResolvedConfig } from "vite";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -33,6 +33,7 @@ export type Integration = {
   pairs: string;
   plugins: Array<Plugin>;
   pair: (group: Array<Plugin>) => void | Promise<void>;
+  base?: (config: ResolvedConfig) => string;
   runner?: Runner;
   prerender?: (app: { root: string }) => Promise<Origin>;
 };
@@ -229,16 +230,31 @@ export function pairing(
   };
 }
 
-export async function integrate(root: string): Promise<Array<Plugin>> {
+export function firstAddress(base: string): string {
+  return /^\/(?!\/)/.test(base) ? base.replace(/\/*$/, "/") : "/";
+}
+
+export async function integrate(
+  root: string,
+): Promise<{
+  plugins: Array<Plugin>;
+  addressOf: (config: ResolvedConfig) => string;
+}> {
   const found = path.resolve(root);
   const integrations = await findIntegrations(found);
   const active = new Set<Integration>();
-  return [
-    pairing(integrations, found, active),
-    ...integrations.flatMap((integration) =>
-      integration.plugins.map((plugin) =>
-        inert(plugin, () => active.has(integration)),
+  return {
+    plugins: [
+      pairing(integrations, found, active),
+      ...integrations.flatMap((integration) =>
+        integration.plugins.map((plugin) =>
+          inert(plugin, () => active.has(integration)),
+        ),
       ),
-    ),
-  ];
+    ],
+    addressOf(config) {
+      const integration = [...active].find(({ base }) => base != null);
+      return firstAddress(integration?.base?.(config) ?? config.base);
+    },
+  };
 }

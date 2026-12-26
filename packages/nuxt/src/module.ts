@@ -64,7 +64,7 @@ function publicFiles(nuxt: Nuxt): Plugin {
     writeBundle({ dir: out = "" }) {
       for (const { dir, baseURL = "/" } of folders)
         if (existsSync(dir))
-          cpSync(dir, path.join(out, baseURL), {
+          cpSync(dir, path.join(out, nuxt.options.app.baseURL, baseURL), {
             recursive: true,
             force: false,
           });

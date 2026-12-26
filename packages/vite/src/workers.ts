@@ -61,7 +61,7 @@ export const WORKER_ENTRY = "nativium:worker-entry";
 const RUNTIME_FILE = RUNTIME_PATH.slice(1);
 const REALM_FILE = REALM_PATH.slice(1);
 const PARSER_FILE = PARSER_PATH.slice(1);
-const MANIFEST_FILE = "__nativium/workers.json";
+export const WORKERS_FILE = "__nativium/workers.json";
 const WORKER_PATH = "/__nativium/worker";
 
 const RUNTIME = modulePath("web/worker-runtime");
@@ -80,7 +80,7 @@ const scriptParser = cached(async () => {
 const releaseParser = cached(async () => buildScript(PARSER, releaseParts));
 const SHARED = new Set([
   APP_FILES,
-  MANIFEST_FILE,
+  WORKERS_FILE,
   RUNTIME_FILE,
   PARSER_FILE,
   REALM_FILE,
@@ -144,7 +144,7 @@ async function bundleWorker(
       source: isChunk(item) ? item.code : item.source,
     }));
   const workers: Array<string> = [];
-  const manifest = items.find((item) => item.fileName === MANIFEST_FILE);
+  const manifest = items.find((item) => item.fileName === WORKERS_FILE);
   if (manifest != null && !isChunk(manifest))
     workers.push(
       ...(JSON.parse(String(manifest.source)) as Array<string>).filter(
@@ -365,7 +365,7 @@ export async function emitWorkers(
   add(PARSER_FILE, await releaseParser());
   if (isRuntime) add(RUNTIME_FILE, await releaseRuntime());
   add(REALM_FILE, await releaseRealm());
-  assets.set(MANIFEST_FILE, JSON.stringify([...scripts, ...context.workers]));
+  assets.set(WORKERS_FILE, JSON.stringify([...scripts, ...context.workers]));
   for (const [fileName, source] of assets)
     emitter.emitFile({ type: "asset", fileName, source });
 }

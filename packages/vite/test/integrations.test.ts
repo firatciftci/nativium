@@ -3,7 +3,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import type { Integration } from "#integrations";
-import { findIntegrations, pairing } from "#integrations";
+import { findIntegrations, firstAddress, pairing } from "#integrations";
 
 function integration(name: string, paired: Array<Array<Plugin>>): Integration {
   return {
@@ -81,4 +81,16 @@ it("finds the integrations an app depends on", async () => {
     "@nativium/sveltekit",
   ]);
   expect(await findIntegrations(app("notes"))).toEqual([]);
+});
+
+it.for([
+  ["/", "/"],
+  ["", "/"],
+  ["./", "/"],
+  ["/shop", "/shop/"],
+  ["/shop/", "/shop/"],
+  ["https://cdn.example.com/shop/", "/"],
+  ["//cdn.example.com/shop/", "/"],
+])("opens an app whose base is %j at %j", ([base = "", address]) => {
+  expect(firstAddress(base)).toBe(address);
 });

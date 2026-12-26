@@ -204,6 +204,7 @@ export function integration(): Array<Integration> {
       pairs: "react-router:virtual-modules",
       plugins: [settings(), ...scoped([entryPlugin()], "native")],
       prerender: previewOrigin,
+      base: (config) => contextOf(config).reactRouterConfig.basename,
       pair(group) {
         restrict(
           group.filter((plugin) => WEB_ONLY.has(plugin.name)),

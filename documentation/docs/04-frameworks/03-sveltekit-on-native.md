@@ -48,6 +48,8 @@ In development, the app sends requests to `nativium dev`. In a release build, it
 
 The native app renders every page, including the first one. The server doesn't render any pages for the phone.
 
+If you serve your app under a base path, such as `/shop`, the native app follows the same setting. It opens on the first page under that path, and its links and files keep the addresses they have on the web.
+
 ## Navigation
 
 Links, `goto`, preloading, snapshots, and scroll positions work the way they do on the web.

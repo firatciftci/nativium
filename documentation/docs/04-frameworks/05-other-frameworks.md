@@ -14,6 +14,8 @@ The examples on this page render into the element in `index.html`:
 </body>
 ```
 
+If you serve your app under a base path, such as `/shop`, the native app follows the same setting. It opens on the first page under that path, and its links and files keep the addresses they have on the web.
+
 ## React
 
 ```tsx

@@ -299,6 +299,7 @@ export function integration(): Array<Integration> {
       pair: () => {},
       runner: { dev, build },
       prerender: serve,
+      base: () => "/",
     },
   ];
 }

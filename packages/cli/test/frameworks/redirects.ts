@@ -21,7 +21,7 @@ async function listen(server: Server): Promise<string> {
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 
-async function proxy(
+export async function proxy(
   upstream: string,
   redirect: (url: string) => string | null,
   rewrite: ((text: string) => string) | null,

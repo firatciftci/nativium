@@ -48,6 +48,8 @@ In development, `nativium dev` runs the server. In a release app, the server is 
 
 The app requests each page's HTML from that server just as a browser would. It then hydrates the page's islands with the components bundled into the app at build time.
 
+If you serve your app under a base path, such as `/shop`, the native app follows the same setting. It opens on the first page under that path, and its links and files keep the addresses they have on the web.
+
 ## Static sites
 
 Static output is Astro's default and works without an adapter. In `astro.config.mjs`, leave out `output` and `adapter`, then set `app.origin` to the site where you host `dist/`.

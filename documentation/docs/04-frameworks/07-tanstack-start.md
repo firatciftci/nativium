@@ -46,6 +46,8 @@ TanStack Start runs loaders wherever the page renders. On a phone, the app rende
 
 The app calls your server functions with the same requests a browser sends. In development, it sends those requests to `nativium dev`. In a release app, it sends them to the TanStack Start app you deployed at `app.origin`.
 
+If you serve your app under a base path, such as `/shop`, the native app follows the same setting. It opens on the first page under that path, and its links and files keep the addresses they have on the web.
+
 ## The first page
 
 A release app shows the first page right away, even without a connection. It uses server function responses saved during the build, then requests fresh data from your server and updates the page if the data has changed.

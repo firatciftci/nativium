@@ -31,6 +31,7 @@ const SETUP_GRAPH = [
 ];
 
 const CONFIG_GRAPH = [
+  "packages/vite/src/base-files.ts",
   "packages/vite/src/capabilities.ts",
   "packages/vite/src/chunks.ts",
   "packages/vite/src/document-markup.ts",

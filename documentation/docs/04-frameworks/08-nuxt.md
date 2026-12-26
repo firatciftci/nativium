@@ -40,6 +40,8 @@ In development, `nativium dev` runs the server. A release app connects to the Nu
 
 In both cases, `useFetch` and `$fetch` send the same requests to your server routes as a browser would.
 
+If you serve your app under a base path, such as `/shop`, the native app follows the same setting. It opens on the first page under that path, and its links and files keep the addresses they have on the web.
+
 ## The first page
 
 A release app displays its first page immediately, even without a connection. It uses server route responses bundled with the app, then requests the data again from your server and updates the page if the data has changed.

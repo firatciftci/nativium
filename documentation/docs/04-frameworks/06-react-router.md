@@ -44,6 +44,8 @@ The server renders nothing for a phone, so the app renders every page itself. It
 
 In development, the server is `nativium dev`. In a release app, it's the React Router app you deployed at `app.origin`.
 
+If you serve your app under a base path, such as `/shop`, the native app follows the same setting. It opens on the first page under that path, and its links and files keep the addresses they have on the web.
+
 ## The first page
 
 A release app shows its first page right away, even without a connection. It then requests the page's data from your server and updates the page if the data has changed.

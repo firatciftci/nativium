@@ -193,3 +193,13 @@ type Prerender = (build: Build) => Promise<Origin>;
 After the native build, `nativium build` calls `prerender` and opens the app's first page on the headless host, using the server supplied by that call as the origin. Until the network goes quiet, it records every same-origin `GET` response with status 200 that the page loads. Those responses go into the bundle, where `serverData` finds them.
 
 `previewOrigin` starts Vite's preview server, which serves the production build of SvelteKit, React Router, TanStack Start, and vinext apps. Nuxt's integration starts `.output/server/index.mjs` instead.
+
+An app opens at `/`, but its first page can be somewhere else, such as `/shop/` when Vite's `base` is `/shop/`. If your framework keeps that address in its own config, return it from `base`:
+
+```ts
+import type { ResolvedConfig } from "vite";
+
+type Base = (config: ResolvedConfig) => string;
+```
+
+`base` returns the address of the app's first page, and defaults to Vite's `base` when that's a path. `/shop` and `/shop/` mean the same, and an empty string means `/`. The app moves there before your framework starts, and only if it opened at `/`.

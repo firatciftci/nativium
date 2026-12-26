@@ -4,7 +4,7 @@ import type {
   SpecPackage,
 } from "@nativium/core/internal/build";
 import type { SourceMap } from "magic-string";
-import type { Plugin, ViteDevServer } from "vite";
+import type { Plugin, ResolvedConfig, ViteDevServer } from "vite";
 import {
   CSS_TARGET,
   LICENSES,
@@ -33,6 +33,7 @@ import {
 import type { IntlOptions } from "./intl.ts";
 import type { Unsupported } from "./web-support.ts";
 import type { WorkerFiles } from "./workers.ts";
+import { baseFiles } from "./base-files.ts";
 import { capabilitiesPlugin } from "./capabilities.ts";
 import { CHUNK_FILES, nativeChunks } from "./chunks.ts";
 import {
@@ -75,7 +76,7 @@ import {
 
 type Environment = "client" | "native";
 export type NativeApi = { app: AppOptions; config: AppConfig };
-type Source = { entry: string };
+type Source = { entry: string; addressOf: (config: ResolvedConfig) => string };
 
 export const NATIVE = "native";
 const RENDERER = modulePath("renderer");
@@ -116,6 +117,7 @@ function isSheet(id: string): boolean {
     params.every((param) => !CSS_MODIFIERS.has(param))
   );
 }
+const BASE_MODULE = "virtual:nativium/base";
 const DOCUMENT_MODULE = "virtual:nativium/document";
 const PREAMBLE_MODULE = "virtual:nativium/preamble";
 const PREAMBLE_PART = `${PREAMBLE_MODULE}-`;
@@ -416,6 +418,7 @@ export function shimRuntime(file: string, code: string): string {
 
 function nativeSource(source: Source): Array<Plugin> {
   let entryFile = "";
+  let resolved: ResolvedConfig | null = null;
   let page = "";
   let root = "";
   let publicDir = "";
@@ -448,6 +451,7 @@ function nativeSource(source: Source): Array<Plugin> {
           response: securityPolicies(responseHeaders(config)),
         };
         entryFile = normalizePath(path.join(config.root, source.entry));
+        resolved = config;
         page = path.join(config.root, "index.html");
         root = config.root;
         publicDir = config.publicDir;
@@ -457,7 +461,9 @@ function nativeSource(source: Source): Array<Plugin> {
         hasDriver = isBuild && Reflect.get(globalThis, RELEASE_DRIVER) === true;
       },
       resolveId: (id) =>
-        id === DOCUMENT_MODULE || id.startsWith(PREAMBLE_MODULE)
+        id === BASE_MODULE ||
+        id === DOCUMENT_MODULE ||
+        id.startsWith(PREAMBLE_MODULE)
           ? `\0${id}`
           : null,
       async load(id) {
@@ -482,6 +488,12 @@ function nativeSource(source: Source): Array<Plugin> {
           return headStyles(withEnv(readFileSync(page, "utf8"), env))[
             Number(style[1])
           ];
+        if (id === `\0${BASE_MODULE}`) {
+          const address = resolved == null ? "/" : source.addressOf(resolved);
+          return address === "/"
+            ? ""
+            : `if (location.pathname === "/") history.replaceState(history.state, "", ${JSON.stringify(address)} + location.search + location.hash);`;
+        }
         if (id !== `\0${DOCUMENT_MODULE}`) return null;
         if (!existsSync(page)) return "";
         this.addWatchFile(page);
@@ -562,6 +574,7 @@ function nativeSource(source: Source): Array<Plugin> {
           ...(hasDriver ? [REMOTE] : []),
           INTL_MODULE,
           DOM,
+          BASE_MODULE,
           DOCUMENT_MODULE,
           ...(isBuild ? [] : [PREAMBLE_MODULE]),
         ];
@@ -1109,8 +1122,8 @@ export async function transformPlugins(
     | ((source: Source, detected: () => ReadonlySet<string>) => Plugin)
     | null = null,
 ): Promise<Array<Plugin>> {
-  const integrations = await integrate(process.cwd());
-  const source: Source = { entry };
+  const { plugins: integrations, addressOf } = await integrate(process.cwd());
+  const source: Source = { entry, addressOf };
   const capabilities = capabilitiesPlugin({ app, config });
   const workers: WorkerFiles = {
     assets: new Map(),
@@ -1140,6 +1153,7 @@ export async function transformPlugins(
         topLevelAwait(),
         nativeChunks(),
         capabilities.plugin,
+        baseFiles(),
       ],
       NATIVE,
     ),

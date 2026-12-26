@@ -1,5 +1,5 @@
 import type { Integration } from "@nativium/vite/integration";
-import type { Plugin, UserConfig } from "vite";
+import type { Connect, Plugin, ResolvedConfig, UserConfig } from "vite";
 import { RELEASE_DRIVER } from "@nativium/core/internal/build";
 import {
   NATIVE,
@@ -64,12 +64,25 @@ function routersOf(input: unknown): Routers {
   return { hasApp: entries.has(APP_ENTRY), hasPages: entries.has(PAGES_ENTRY) };
 }
 
+function firstAddress({ base, define }: ResolvedConfig): Array<string> {
+  const isSlashed =
+    define?.["process.env.__VINEXT_TRAILING_SLASH"] === JSON.stringify("true");
+  return base === "/" || isSlashed
+    ? []
+    : [
+        `if (location.pathname === ${JSON.stringify(base)})`,
+        `  history.replaceState(history.state, "", ${JSON.stringify(base.slice(0, -1))} + location.search + location.hash);`,
+      ];
+}
+
 function modulesOf(
-  root: string,
-  isBuild: boolean,
+  config: ResolvedConfig,
   { hasApp, hasPages }: Routers,
 ): Record<string, Array<string>> {
+  const { root } = config;
+  const isBuild = config.command === "build";
   const trusted = isBuild ? "isSecureContext" : "true";
+  const address = firstAddress(config);
   const app = [
     ...(isBuild
       ? [`import "${DATA}";`]
@@ -82,6 +95,7 @@ function modulesOf(
       ? [
           ...(isBuild ? [] : ['import "/@vite/client";']),
           'import { start } from "@nativium/next/start";',
+          ...address,
           "void start({",
           `  pages: () => import("${PAGES}"),`,
           `  app: ${hasApp ? `() => import("${APP}")` : "null"},`,
@@ -93,6 +107,7 @@ function modulesOf(
     [APP]: app,
     [SETUP]: [
       'import { showServedPages } from "@nativium/next/start";',
+      ...address,
       `showServedPages(${trusted});`,
       "globalThis.__webpack_chunk_load__ = async () => {};",
       'document.documentElement.id = "__next_error__";',
@@ -141,7 +156,7 @@ function entryPlugin(): Plugin {
       routers = routersOf(
         config.environments[CLIENT]?.build.rolldownOptions.input,
       );
-      modules = modulesOf(root, config.command === "build", routers);
+      modules = modulesOf(config, routers);
     },
     buildStart() {
       const warning = routers.hasPages ? documentWarning(root) : null;
@@ -283,6 +298,28 @@ function bundledPackages(): Plugin {
   };
 }
 
+function withSlash(base: string): Connect.NextHandleFunction {
+  const bare = base.replace(/\/$/, "");
+  return (request, _, next) => {
+    const { url = "" } = request;
+    if (bare !== "" && (url === bare || url.startsWith(`${bare}?`)))
+      request.url = base + url.slice(bare.length);
+    next();
+  };
+}
+
+function baseAddress(): Plugin {
+  return {
+    name: "nativium:next-base-address",
+    configureServer({ config, middlewares }) {
+      middlewares.use(withSlash(config.base));
+    },
+    configurePreviewServer({ config, middlewares }) {
+      middlewares.use(withSlash(config.base));
+    },
+  };
+}
+
 function excludes(): Plugin {
   return {
     name: "nativium:next-excludes",
@@ -310,6 +347,7 @@ export function integration(): Array<Integration> {
         nextErrors(),
         publicModules(),
         bundledPackages(),
+        baseAddress(),
         excludes(),
         ...scoped([ownChunks(), entryPlugin()], NATIVE),
       ],

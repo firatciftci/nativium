@@ -12,7 +12,12 @@ import { templateOf } from "./template.ts";
 
 type KitConfig = {
   appDir: string;
-  files: { src: string; appTemplate: string | null; routes: string };
+  files: {
+    src: string;
+    assets: string;
+    appTemplate: string | null;
+    routes: string;
+  };
   paths: { base: string; assets: string };
   version: { name: string; pollInterval: number };
   outDir: string;
@@ -51,7 +56,7 @@ function entryPlugin(kit: Kit): Plugin {
   let root = "";
   let client = "";
   let generated = "";
-  let prerendered = "";
+  let files: Array<string> = [];
   let appTemplate = "";
   let isBuild = false;
   return {
@@ -69,7 +74,10 @@ function entryPlugin(kit: Kit): Plugin {
       client = path.posix.join(root, CLIENT);
       const outDir = path.resolve(resolved.root, config.outDir);
       generated = normalizePath(path.join(outDir, "generated"));
-      prerendered = path.join(outDir, "output", "prerendered", "dependencies");
+      files = [
+        path.join(outDir, "output", "prerendered", "dependencies"),
+        path.resolve(resolved.root, config.files.assets),
+      ];
       appTemplate = path.resolve(
         resolved.root,
         config.files.appTemplate ?? path.join(config.files.src, "app.html"),
@@ -79,8 +87,11 @@ function entryPlugin(kit: Kit): Plugin {
       return id === ENTRY ? RESOLVED_ENTRY : null;
     },
     writeBundle({ dir }) {
-      if (dir != null && existsSync(prerendered))
-        cpSync(prerendered, dir, { recursive: true });
+      if (dir == null) return;
+      const folder = path.join(dir, configOf(kit).paths.base);
+      for (const from of files)
+        if (existsSync(from))
+          cpSync(from, folder, { recursive: true, force: false });
     },
     transform(code, id) {
       if (id.split("?", 1)[0] === client) {
@@ -167,7 +178,7 @@ function settings(kit: Kit): Plugin {
               __SVELTEKIT_HAS_UNIVERSAL_LOAD__: "true",
               __SVELTEKIT_HAS_REROUTE__: "true",
             },
-            build: { rolldownOptions: { input: ENTRY } },
+            build: { copyPublicDir: false, rolldownOptions: { input: ENTRY } },
           },
         },
       };
@@ -186,6 +197,7 @@ export function integration(): Array<Integration> {
       pairs: SETUP,
       plugins: [settings(kit), ...scoped([entryPlugin(kit)], "native")],
       prerender: previewOrigin,
+      base: () => configOf(kit).paths.base,
       pair(group) {
         for (const plugin of group)
           if (plugin.name === SETUP)

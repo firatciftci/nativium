@@ -48,6 +48,8 @@ In development, `nativium dev` runs the server. A release app connects to the vi
 
 The app loads page data and calls your Server Functions with the same requests a browser sends. `getInitialProps` runs where it does on the web: on the server for the page the app opens on, and on the phone after that.
 
+If you serve your app under a base path, such as `/shop`, the native app follows the same setting. It opens on the first page under that path, and its links and files keep the addresses they have on the web.
+
 ## The first page
 
 A release app shows its first page right away, even without a connection. It then requests the page from your server and updates it if it has changed.
