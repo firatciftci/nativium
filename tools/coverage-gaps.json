@@ -18,12 +18,6 @@
     "reason": "no headless test, oracle fixture, compile-hosts source, or device suite reads its sources"
   },
   {
-    "area": "frameworks/nuxt",
-    "track": "frameworks",
-    "item": "s4-gap-nuxt-app",
-    "reason": "no headless test, oracle fixture, compile-hosts source, or device suite reads its sources"
-  },
-  {
     "area": "tools/long-tasks",
     "track": "perf",
     "item": "s4-gap-long-tasks",

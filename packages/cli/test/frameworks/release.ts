@@ -1,5 +1,5 @@
 import type { TestProject } from "vitest/node";
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   appendFileSync,
@@ -8,7 +8,9 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -66,9 +68,36 @@ export function inputHash(app: string): string {
     .slice(0, 16);
 }
 
-export function entryOf(app: string): string {
+export function entryOf(app: string, folder = cache): string {
   const name = path.relative(root, app).split(path.sep).join("-");
-  return path.join(cache, `${name}-${inputHash(app)}`);
+  return path.join(folder, `${name}-${inputHash(app)}`);
+}
+
+function readSources(app: string): void {
+  const { dependencies, devDependencies } = JSON.parse(
+    readFileSync(path.join(app, "package.json"), "utf8"),
+  ) as Record<string, Record<string, string> | undefined>;
+  const packages = Object.keys({ ...dependencies, ...devDependencies })
+    .filter((name) => name.startsWith("@nativium/"))
+    .map((name) =>
+      path.join(realpathSync(path.join(app, "node_modules", name)), "src"),
+    );
+  const listed = execFileSync(
+    "git",
+    [
+      "ls-files",
+      "-z",
+      "--cached",
+      "--others",
+      "--exclude-standard",
+      "--",
+      app,
+      ...packages,
+    ],
+    { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+  );
+  for (const file of listed.split("\0"))
+    if (file !== "") statSync(path.join(root, file), { throwIfNoEntry: false });
 }
 
 export async function withLock<T>(
@@ -110,7 +139,12 @@ export async function bundle(app: string, outDir: string): Promise<void> {
   try {
     await promisify(execFile)(process.execPath, [bundler, app, outDir], {
       cwd: app,
-      env: { ...env, ...VARIABLES },
+      env: {
+        ...env,
+        ...VARIABLES,
+        NATIVIUM_TEST_TRACE: "",
+        NATIVIUM_TEST_TRACE_FILE: "",
+      },
       maxBuffer: 64 * 1024 * 1024,
     });
   } finally {
@@ -204,8 +238,12 @@ ${more}`,
   appendFileSync(path.join(copy, ".env"), `PLANTED_IN_FILE=${SECRET}\n`);
 }
 
-export async function releaseBuild(app: string): Promise<string> {
-  const entry = entryOf(app);
+export async function releaseBuild(
+  app: string,
+  folder = cache,
+): Promise<string> {
+  readSources(app);
+  const entry = entryOf(app, folder);
   const done = path.join(entry, "done");
   if (existsSync(done)) return entry;
   holdWatchdog(900_000);
@@ -237,13 +275,13 @@ export async function releaseBuild(app: string): Promise<string> {
       throw error;
     }
     const prefix = `${path.basename(entry).slice(0, -17)}-`;
-    for (const old of readdirSync(cache)) {
+    for (const old of readdirSync(folder)) {
       if (
         old !== path.basename(entry) &&
         old.startsWith(prefix) &&
         /^[\da-f]{16}$/.test(old.slice(prefix.length))
       )
-        rmSync(path.join(cache, old), { recursive: true, force: true });
+        rmSync(path.join(folder, old), { recursive: true, force: true });
     }
     writeFileSync(done, "");
     return entry;

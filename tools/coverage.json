@@ -31,7 +31,7 @@
   "frameworks/astro-static": ["headless"],
   "frameworks/lit": ["headless"],
   "frameworks/next": ["headless"],
-  "frameworks/nuxt": ["gap frameworks s4-gap-nuxt-app"],
+  "frameworks/nuxt": ["headless"],
   "frameworks/preact": ["headless"],
   "frameworks/react": ["headless"],
   "frameworks/react-router": ["headless", "oracle"],
