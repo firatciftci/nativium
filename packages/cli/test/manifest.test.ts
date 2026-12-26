@@ -2,6 +2,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -19,6 +20,7 @@ import {
   resources,
 } from "#android";
 import { androidResources, GENERATED_ANDROID } from "#config";
+import { host } from "#hosts";
 import { iosProject } from "#ios";
 import { cssColor, webApp } from "#manifest";
 import { bundleApp } from "nativium/internal/build";
@@ -33,6 +35,43 @@ const app: App = await bundleApp(ROOT, { outDir: out, hasBytecode: false });
 
 afterAll(() => {
   rmSync(out, { recursive: true, force: true });
+});
+
+function backupRules(name: string): string {
+  return readFileSync(
+    path.join(host("android").directory, "src/main/res/xml", name),
+    "utf8",
+  );
+}
+
+function excluded(xml: string): Array<string> {
+  return [...xml.matchAll(/<exclude domain="(\w+)" path="([^"]+)" \/>/g)].map(
+    ([, domain, file]) => `${domain}/${file}`,
+  );
+}
+
+it("keeps secrets, cookies, and permission answers out of Android backups", () => {
+  const manifest = appManifest(app);
+  for (const attribute of [
+    'android:dataExtractionRules="@xml/nativium_data_extraction_rules"',
+    'android:fullBackupContent="@xml/nativium_backup_rules"',
+    'tools:replace="android:dataExtractionRules,android:fullBackupContent"',
+  ])
+    expect(manifest).toContain(attribute);
+  const kept = [
+    "sharedpref/nativium-secure.xml",
+    "sharedpref/nativium-cookies.xml",
+    "sharedpref/nativium.permissions.xml",
+    "root/app_webview",
+  ];
+  const modern = backupRules("nativium_data_extraction_rules.xml");
+  for (const mode of ["cloud-backup", "device-transfer"])
+    expect(
+      excluded(
+        new RegExp(`<${mode}>(.*)</${mode}>`, "s").exec(modern)?.[1] ?? "",
+      ),
+    ).toEqual(kept);
+  expect(excluded(backupRules("nativium_backup_rules.xml"))).toEqual(kept);
 });
 
 it("takes the app's name, icons, colors, and start URL from the manifest", () => {

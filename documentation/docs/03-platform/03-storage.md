@@ -13,6 +13,18 @@ You store data with the web's own APIs. On a phone, all of it goes into a SQLite
 
 The system never clears this data to make room, so `navigator.storage.persist()` is always granted.
 
+## Backups
+
+When a user backs up a phone or moves to a new one, the app's `localStorage`, IndexedDB, and `caches` go along. These stay on the phone:
+
+- `secureStorage` values, which only this phone's hardware can decrypt
+- cookies, and everything that pages in an `<iframe>` or a sign-in window stored
+- downloaded [updates](building-for-release#over-the-air-updates)
+
+After restoring a backup, users sign in again. Plan for data that arrives without its token: when `secureStorage.get()` resolves with `null`, show the sign-in screen.
+
+A restored phone can't read data that you encrypted with a key from `secureStorage`, or open a `CryptoKey` that you saved in IndexedDB. Keep such data out of `localStorage` and IndexedDB, or make sure that the app can fetch it again.
+
 ## IndexedDB
 
 Libraries like idb and Dexie work unchanged:

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+  <exclude domain="sharedpref" path="nativium-secure.xml" />
+  <exclude domain="sharedpref" path="nativium-cookies.xml" />
+  <exclude domain="sharedpref" path="nativium.permissions.xml" />
+  <exclude domain="root" path="app_webview" />
+</full-backup-content>

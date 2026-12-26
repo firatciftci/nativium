@@ -40,7 +40,7 @@ struct BundleManifest: Codable, Sendable {
   }
 
   private static func save(_ state: State) {
-    try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    Backups.exclude(root)
     try? JSONEncoder().encode(state).write(to: root.appending(path: "state.json"), options: .atomic)
   }
 

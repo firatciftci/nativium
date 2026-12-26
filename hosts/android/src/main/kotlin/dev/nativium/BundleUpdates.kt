@@ -119,7 +119,7 @@ internal object BundleUpdates {
 
   fun launch(context: Context, assets: String): BundleSource {
     source?.let { return it }
-    val root = File(context.filesDir, UPDATES).also { root = it }
+    val root = File(context.noBackupFilesDir, UPDATES).also { root = it }
     val base = BundleSource.Assets(context, assets).also { embedded = it }
     val state = load(root)
     state.launching?.let { launching ->
@@ -150,7 +150,7 @@ internal object BundleUpdates {
   fun peek(context: Context, assets: String): BundleSource {
     source?.let { return it }
     val base = BundleSource.Assets(context, assets)
-    val root = File(context.filesDir, UPDATES)
+    val root = File(context.noBackupFilesDir, UPDATES)
     val baseManifest = manifest(base)
     val chosen =
       load(root).active?.let { BundleSource.Folder(File(root, it)) }?.takeIf { folder ->

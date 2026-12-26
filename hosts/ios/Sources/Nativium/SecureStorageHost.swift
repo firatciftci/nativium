@@ -140,7 +140,7 @@ final class SecureStorageHost: SnSecureStorageSpec {
     let attributes: Dictionary<String, Any> = [
       kSecValueData as String: data,
       kSecAttrGeneric as String: slot.map { Data([UInt8($0)]) } ?? Data(),
-      kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
+      kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
     ]
     let updated = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
     if updated != errSecItemNotFound { return try check(updated) }

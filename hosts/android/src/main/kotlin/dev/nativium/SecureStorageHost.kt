@@ -47,14 +47,9 @@ internal class SecureStorageHost : SnSecureStorageSpec() {
     val lock = Mutex()
   }
 
-  private val preferences: SharedPreferences by lazy {
-    val origin = nativeView?.origin ?: context.packageName
-    val digest = MessageDigest.getInstance("SHA-256").digest(origin.toByteArray())
-    context.getSharedPreferences(
-      "nativium-secure-${digest.take(12).joinToString("") { "%02x".format(it) }}",
-      Context.MODE_PRIVATE,
-    )
-  }
+  private val preferences: SharedPreferences by lazy { context.getSharedPreferences("nativium-secure", Context.MODE_PRIVATE) }
+
+  private fun entry(key: String): String = "${nativeView?.origin ?: context.packageName} $key"
 
   private val keyStore: KeyStore by lazy { KeyStore.getInstance(KEYSTORE).apply { load(null) } }
 
@@ -77,7 +72,7 @@ internal class SecureStorageHost : SnSecureStorageSpec() {
     if (isProtected && !canAuthenticate()) {
       throw DOMException.notSupported("This device has no biometrics enrolled")
     }
-    withContext(Dispatchers.IO) { lock.withLock { save(key, sealed(value, isProtected), "The value wasn't saved") } }
+    withContext(Dispatchers.IO) { lock.withLock { save(entry(key), sealed(value, isProtected), "The value wasn't saved") } }
   }
 
   private fun sealed(value: String, isProtected: Boolean): String {
@@ -107,7 +102,7 @@ internal class SecureStorageHost : SnSecureStorageSpec() {
 
   override suspend fun get(key: String, prompt: String): String? =
     withContext(Dispatchers.IO) {
-      val (parts, cipher) = lock.withLock { find(key) } ?: return@withContext null
+      val (parts, cipher) = lock.withLock { find(entry(key)) } ?: return@withContext null
       if (cipher == null) return@withContext open(plainKey(), parts[1], parts[2])
       val unlocked = authenticate(cipher, prompt)
       open(SecretKeySpec(unlocked.doFinal(decode(parts[2])), "AES"), parts[3], parts[4])
@@ -124,7 +119,7 @@ internal class SecureStorageHost : SnSecureStorageSpec() {
   }
 
   override suspend fun delete(key: String) {
-    withContext(Dispatchers.IO) { lock.withLock { save(key, null, "The value wasn't deleted") } }
+    withContext(Dispatchers.IO) { lock.withLock { save(entry(key), null, "The value wasn't deleted") } }
   }
 
   private suspend fun authenticate(cipher: Cipher, prompt: String): Cipher {

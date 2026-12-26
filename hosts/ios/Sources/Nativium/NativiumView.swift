@@ -146,6 +146,7 @@ final class Answer<Value>: @unchecked Sendable {
     window: String = "main"
   ) {
     CrashMonitor.begin()
+    Backups.excludeCookies()
     storageOrigin = origin
     windowId = window
     stores = [Storage.of(origin: origin), Storage.of(origin: "\(origin) cache", isShared: true)]

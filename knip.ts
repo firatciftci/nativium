@@ -46,6 +46,7 @@ export default {
         "sqlite3",
         "systemd-run",
         "umount",
+        "xattr",
       ],
     },
     "apps/kit": {

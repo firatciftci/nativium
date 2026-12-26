@@ -4,6 +4,8 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -54,6 +56,19 @@ function appFolder(): string {
     path.join(folder, "node_modules/@nativium/core"),
   );
   return folder;
+}
+
+function isExcluded(file: string, container: string): boolean {
+  if (/^(?:Library\/Caches|tmp)\//.test(path.relative(container, file)))
+    return true;
+  for (let at = file; at !== container; at = path.dirname(at))
+    if (
+      execFileSync("xattr", [at], { encoding: "utf8" }).includes(
+        "com_apple_backup_excludeItem",
+      )
+    )
+      return true;
+  return false;
 }
 
 const app = appFolder();
@@ -133,7 +148,7 @@ try {
       }
     };
 
-    const items = (protection: "akpu" | "ck"): number =>
+    const items = (protection: "akpu" | "ck" | "cku"): number =>
       Number(
         keychain(
           `SELECT count(*) FROM genp WHERE agrp LIKE '%${id}%' AND pdmn = '${protection}';`,
@@ -142,6 +157,107 @@ try {
     const slots = (): number => items("akpu");
 
     const failed = isIos ? "OperationError" : "UnknownError";
+
+    const shell = (...args: Array<string>): string =>
+      adb(serial, ["shell", ...args]);
+    const files = (command: string): string =>
+      shell("run-as", id, "sh", "-c", `'${command}'`);
+    const launch = (): void => {
+      shell(
+        "am",
+        "start",
+        "-n",
+        `${id}/${DEV_ACTIVITY}`,
+        "--es",
+        "nativiumServer",
+        withToken(dev.url),
+        "--es",
+        "nativiumDevice",
+        device,
+      );
+    };
+    const isReady = async (): Promise<unknown> =>
+      evaluate("globalThis.isOld == null && globalThis.secureStorage != null");
+    const FOLDERS = ["Cookies", "HTTPStorages", "WebKit"];
+    const TRANSPORT = "com.android.localtransport/.LocalTransport";
+
+    await settled('secureStorage.delete("token")');
+    const movable = isIos ? items("ck") : 0;
+    await set("backed up");
+    await evaluate(
+      'globalThis.isOld = true; localStorage.setItem("kept", "yes"); document.cookie = "session=planted-cookie; max-age=3600"; document.cookie',
+    );
+    if (isIos) {
+      const data = simctl(["get_app_container", udid, id, "data"]).trim();
+      const library = path.join(data, "Library");
+      const holders = (): Array<string> =>
+        readdirSync(library, { recursive: true, withFileTypes: true })
+          .filter((entry) => entry.isFile())
+          .map((entry) => path.join(entry.parentPath, entry.name))
+          .filter((file) => readFileSync(file).includes("planted-cookie"));
+      check(
+        "the cookie is on the disk",
+        await isEventually(async () => {
+          await delay(1000);
+          return holders().length > 0;
+        }, 90_000),
+        true,
+      );
+      check(
+        "no file outside the excluded folders holds the cookie",
+        holders()
+          .filter((file) => !isExcluded(file, data))
+          .map((file) => path.relative(library, file))
+          .join(","),
+        "",
+      );
+      check(
+        "every cookie folder is left out of a backup",
+        FOLDERS.filter(
+          (folder) =>
+            existsSync(path.join(library, folder)) &&
+            isExcluded(path.join(library, folder), data),
+        ).join(","),
+        FOLDERS.join(","),
+      );
+      check("a secure value can't move to another phone", items("ck"), movable);
+    } else {
+      const old = /Selected transport .* \(formerly (.+)\)/.exec(
+        shell("bmgr", "transport", TRANSPORT),
+      )?.[1];
+      const wasEnabled = shell("bmgr", "enabled").includes("enabled");
+      shell("bmgr", "enable", "true");
+      try {
+        await delay(2000);
+        check(
+          "the app is backed up",
+          shell("bmgr", "backupnow", id).includes(`${id} with result: Success`),
+          true,
+        );
+        shell("pm", "clear", id);
+        check(
+          "the backup is restored",
+          shell("bmgr", "restore", "1", id).includes("restoreFinished: 0"),
+          true,
+        );
+        launch();
+        await isEventually(async () => (await isReady()) === true);
+        check(
+          "a restored app has its storage",
+          await evaluate('localStorage.getItem("kept")'),
+          "yes",
+        );
+        check("a restored app has no secure values", await get(), null);
+        check(
+          "a restored app has no cookies",
+          await evaluate("document.cookie"),
+          "",
+        );
+      } finally {
+        if (old != null) shell("bmgr", "transport", old);
+        shell("bmgr", "enable", String(wasEnabled));
+      }
+    }
 
     await settled('secureStorage.delete("token")');
     check(
@@ -214,7 +330,7 @@ try {
       );
       check(
         "a protected write over a plain value rejects when the switch fails",
-        await failing(async () => set("never", true), ["UPDATE"], "ck"),
+        await failing(async () => set("never", true), ["UPDATE"], "cku"),
         failed,
       );
       check(
@@ -231,7 +347,7 @@ try {
       check("a protected value is read back", await read(), "third");
       check(
         "a protected write over a protected value rejects when the switch fails",
-        await failing(async () => set("never", true), ["UPDATE"], "ck"),
+        await failing(async () => set("never", true), ["UPDATE"], "cku"),
         failed,
       );
       check(
@@ -288,7 +404,7 @@ try {
       check("the protected value is left behind", slots(), 1);
       check("a value whose delete left it behind is gone", await get(), null);
       check("the read removes what the delete left behind", slots(), 0);
-      const others = items("ck");
+      const others = items("cku");
       await set("eleventh", true);
       keychain(`DELETE FROM genp WHERE agrp LIKE '%${id}%' AND pdmn = 'akpu';`);
       check(
@@ -296,7 +412,7 @@ try {
         await read(),
         null,
       );
-      check("the read removes the item that named it", items("ck"), others);
+      check("the read removes the item that named it", items("cku"), others);
       await set("twelfth", true);
       enroll(false);
       await delay(1000);
@@ -307,24 +423,6 @@ try {
       );
       check("the read removes it from the keychain", slots(), 0);
     } else {
-      const shell = (...args: Array<string>): string =>
-        adb(serial, ["shell", ...args]);
-      const files = (command: string): string =>
-        shell("run-as", id, "sh", "-c", `'${command}'`);
-      const launch = (): void => {
-        shell(
-          "am",
-          "start",
-          "-n",
-          `${id}/${DEV_ACTIVITY}`,
-          "--es",
-          "nativiumServer",
-          withToken(dev.url),
-          "--es",
-          "nativiumDevice",
-          device,
-        );
-      };
       const enroll = async (): Promise<void> => {
         const isEnrolled = (): boolean =>
           shell("dumpsys", "fingerprint").includes('"count":1');
@@ -369,14 +467,9 @@ try {
         check("a protected value is read back", await read(), "third");
         await evaluate("globalThis.isOld = true");
         shell("am", "force-stop", id);
-        files('sed -i "s/>a:..../>a:AAAA/" shared_prefs/nativium-secure-*');
+        files('sed -i "s/>a:..../>a:AAAA/" shared_prefs/nativium-secure.xml');
         launch();
-        await isEventually(
-          async () =>
-            (await evaluate(
-              "globalThis.isOld == null && globalThis.secureStorage != null",
-            )) === true,
-        );
+        await isEventually(async () => (await isReady()) === true);
         await startRead();
         await delay(3000);
         check(
@@ -386,7 +479,7 @@ try {
         );
         check(
           "the read removes it",
-          files("cat shared_prefs/nativium-secure-*").includes(">a:"),
+          files("cat shared_prefs/nativium-secure.xml").includes(">a:"),
           false,
         );
       } finally {
