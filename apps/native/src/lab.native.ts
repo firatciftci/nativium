@@ -21,6 +21,14 @@ export interface Lab {
   finish(label: string, ms: number): Promise<string>;
   /** Sends `label` every `ms` milliseconds. A wait that started always ends, even when the page is gone. */
   trickle(label: string, ms: number): ReadableStream<string>;
+  /** Saves `text` as `name` after `ms` milliseconds, even when the page that asked is gone. */
+  keep(name: string, text: string, ms: number): Promise<void>;
+  /** The text that `keep` saved as `name`. */
+  kept(name: string): string;
+  /** Returns after `ms` milliseconds. On Android, the main thread does other work meanwhile, so the next page can start, and then this returns a second after it did. */
+  stay(ms: number): void;
+  /** Whether the sound that plays now uses the audio session's transient type. */
+  isTransient(): boolean;
   /** Raises `asked`, and sums `data` before and after the listener answers. */
   ask(label: string, values: Array<number>, data: Uint8Array): Asked;
   /** Calls `reply` with `label` before it returns, and returns the answer. */

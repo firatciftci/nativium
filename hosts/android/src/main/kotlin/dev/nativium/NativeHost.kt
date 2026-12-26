@@ -437,7 +437,7 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
     onFreed = freed
     view.context.applicationContext.unregisterComponentCallbacks(pressure)
     nativeClose(handle)
-    modules.reset()
+    modules.leave()
     openDialog?.first?.dismiss()
     free()
   }
@@ -447,13 +447,14 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
     synchronized(inspector) {
       if (nativeDestroy(handle)) handle = 0
     }
-    if (handle != 0L) handler.post(::free) else if (!Halves.hasThread) freed()
+    if (handle != 0L) handler.post(::free)
   }
 
   fun freed() {
     for (runnable in timers.values) timing.removeCallbacks(runnable)
     timers.clear()
-    if (Halves.hasThread) handler.post(onFreed) else onFreed()
+    modules.close()
+    onFreed()
   }
 
   fun inspect(text: String): Boolean {

@@ -10,8 +10,6 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.BatteryManager
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -29,8 +27,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 internal class DeviceHost : SnDeviceSpec() {
-  private val main = Handler(Looper.getMainLooper())
   private var isLocked = false
+  private var isAwake = false
   private var batteryReceiver: BroadcastReceiver? = null
   private var lastNetwork: NetworkReading? = null
   private var isWatchingNetwork = false
@@ -56,7 +54,9 @@ internal class DeviceHost : SnDeviceSpec() {
   override fun setBadge(count: Double?) = Unit
 
   override fun vibrate(pattern: List<Double>) {
+    if (nativeView == null) return
     val vibrator = vibrator ?: return
+    vibrating.take(this)
     vibrator.cancel()
     if (pattern.isEmpty() || !vibrator.hasVibrator()) return
     val timings = LongArray(pattern.size + 1)
@@ -70,6 +70,7 @@ internal class DeviceHost : SnDeviceSpec() {
 
   override fun keepAwake(isAwake: Boolean) {
     val window = activity?.window ?: return
+    this.isAwake = isAwake
     if (isAwake) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
   }
@@ -209,11 +210,12 @@ internal class DeviceHost : SnDeviceSpec() {
     batteryReceiver = null
     if (isWatchingNetwork) { val _ = runCatching { connectivity?.unregisterNetworkCallback(networkCallback) } }
     isWatchingNetwork = false
-    vibrator?.cancel()
-    main.post {
-      unlockOrientation()
-      keepAwake(false)
-    }
+  }
+
+  override fun leave() {
+    unlockOrientation()
+    if (isAwake) keepAwake(false)
+    if (vibrating.leave(this)) vibrator?.cancel()
   }
 
   private fun networkChanged() {
@@ -221,5 +223,9 @@ internal class DeviceHost : SnDeviceSpec() {
     if (next == lastNetwork) return
     lastNetwork = next
     emitNetworkChanged(next)
+  }
+
+  private companion object {
+    val vibrating = Owner()
   }
 }

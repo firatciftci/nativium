@@ -148,12 +148,14 @@ internal class LaunchHost : SnLaunchSpec() {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
   override suspend fun take(): List<LaunchRecord> {
-    val launches = Restoration.of(nativeView).takeLaunches()
+    val launches = Restoration.of(nativePage).takeLaunches()
     return withContext(Dispatchers.IO) { launches.map { Launches.record(context, it) } }
   }
 
   override fun observe(member: SnLaunchObservable, active: Boolean) {
-    Restoration.of(nativeView).listen(
+    if (nativeView == null) return
+    Restoration.of(nativePage).listen(
+      this,
       if (active) {
         { launch ->
           val context = context
@@ -168,7 +170,7 @@ internal class LaunchHost : SnLaunchSpec() {
     )
   }
 
-  override fun detach() {
-    Restoration.of(nativeView).listen(null)
+  override fun leave() {
+    Restoration.of(nativePage).listen(this, null)
   }
 }

@@ -1,8 +1,18 @@
 import AVFoundation
 
 @MainActor enum AudioSessionPolicy {
-  static var type = AudioSessionType.auto
+  private(set) static var type = AudioSessionType.auto
   static var isInterrupted = false
+  private static var owner = Owner()
+
+  static func take(_ host: AudioSessionHost, _ next: AudioSessionType) {
+    owner.take(host)
+    type = next
+  }
+
+  static func leave(_ host: AudioSessionHost) {
+    if owner.leave(host) { type = .auto }
+  }
 
   static func activate(video: Bool) {
     let session = AVAudioSession.sharedInstance()
@@ -26,11 +36,11 @@ final class AudioSessionHost: SnAudiosessionSpec {
 
   isolated deinit {
     if let observer { NotificationCenter.default.removeObserver(observer) }
-    AudioSessionPolicy.type = .auto
+    AudioSessionPolicy.leave(self)
   }
 
   func setType(type: AudioSessionType) throws {
-    AudioSessionPolicy.type = type
+    AudioSessionPolicy.take(self, type)
     if isWanted, !AudioSessionPolicy.isInterrupted { AudioSessionPolicy.activate(video: false) }
   }
 

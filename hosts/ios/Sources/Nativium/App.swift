@@ -209,7 +209,7 @@ public final class NativiumViewController: NativiumHostController {
   func open(_ url: URL) {
     guard let pending = launches.launch(for: url) else { return }
     if launches.isFocusExisting, isViewLoaded {
-      Restoration.state(windowId).focus(pending)
+      Restoration.state(windowId).focused.deliver(pending)
       return
     }
     Restoration.state(windowId).queue(pending)

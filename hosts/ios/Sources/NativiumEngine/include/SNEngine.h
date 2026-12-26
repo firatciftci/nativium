@@ -26,6 +26,7 @@ typedef struct {
   size_t messageLength;
 } SNValue;
 
+typedef double (*SNNativeBind)(void *context, const char *name, const char *hash);
 typedef SNValue (*SNNativeCall)(void *context, uint32_t slot, const SNValue *args, size_t count, const uint8_t *_Nullable scratch,
                                 size_t scratchLength);
 typedef void (*SNNativeObserve)(void *context, uint32_t slot, bool active, double object);
@@ -44,7 +45,7 @@ typedef struct {
   void *_Nullable (*_Nonnull open)(SNWorkerLink *link);
   void (*_Nonnull close)(void *context);
   void (*_Nonnull release)(void *context);
-  double (*_Nonnull bind)(void *context, const char *name, const char *hash);
+  SNNativeBind bind;
   SNNativeCall call;
   SNNativeObserve observe;
   SNNativeControl control;
@@ -77,7 +78,6 @@ NS_SWIFT_UI_ACTOR
 - (void)enginePress:(NSString *)keys held:(BOOL)held NS_SWIFT_NAME(enginePress(_:held:));
 - (void)engineDragFromX:(double)x y:(double)y toX:(double)toX y:(double)toY duration:(double)duration
                 surface:(uint32_t)surface NS_SWIFT_NAME(engineDrag(x:y:toX:toY:duration:surface:));
-- (double)engineNativeModule:(NSString *)name hash:(NSString *)hash NS_SWIFT_NAME(engineNativeModule(_:hash:));
 - (void)engineSetEnv:(NSDictionary<NSString *, NSNumber *> *)env;
 - (void)engineSend:(NSString *)text;
 - (BOOL)engineReload:(nullable NSString *)url;
@@ -158,17 +158,18 @@ NS_SWIFT_UI_ACTOR
 @property(class, nonatomic, readonly) NSThread *javaScriptThread;
 
 - (void)evaluate:(NSData *)script sourceURL:(NSString *)sourceURL completion:(void (^)(BOOL))completion;
-- (void)close;
+- (void)close:(dispatch_block_t)finished NS_SWIFT_NAME(close(finished:));
 - (void)dispatch:(uint32_t)target type:(NSString *)type x:(double)x y:(double)y NS_SWIFT_NAME(dispatch(_:type:x:y:));
 @property(nonatomic, copy, nullable) SNProduce produce;
 - (void)render;
 - (void)later:(void (NS_SWIFT_SENDABLE ^)(struct SnCore *core))block NS_SWIFT_NAME(later(_:));
 - (void)now:(void (NS_SWIFT_SENDABLE ^)(struct SnCore *core))block NS_SWIFT_NAME(now(_:));
 - (void)borrow:(void (NS_NOESCAPE ^)(struct SnCore *core))block NS_SWIFT_NAME(borrow(_:));
-- (void)setNativeCall:(SNNativeCall)call
+- (void)setNativeBind:(SNNativeBind)bind
+                 call:(SNNativeCall)call
               observe:(SNNativeObserve)observe
               control:(SNNativeControl)control
-              context:(void *)context NS_SWIFT_NAME(setNative(call:observe:control:context:));
+              context:(void *)context NS_SWIFT_NAME(setNative(bind:call:observe:control:context:));
 - (void)streamNative:(double)stream state:(int)state value:(SNValue)value NS_SWIFT_NAME(streamNative(_:state:value:));
 - (nullable NSData *)invokeNative:(double)callback bytes:(const void *_Nullable)bytes length:(size_t)length
     NS_SWIFT_NAME(invokeNative(_:bytes:length:));

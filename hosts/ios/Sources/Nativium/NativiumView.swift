@@ -92,7 +92,7 @@ final class Answer<Value>: @unchecked Sendable {
   private lazy var swipe = BackSwipe(owner: self) { [unowned self] animated in engine?.back(animated) ?? false }
   let transport = Transport()
   private var renderer: Renderer!
-  private let modules = NativeModules()
+  private lazy var modules = makeModules()
   private(set) lazy var accessibility = Accessibility(
     commit: { [unowned self] in if isEvaluated { render() } },
     engine: { [unowned self] in engine },
@@ -170,7 +170,6 @@ final class Answer<Value>: @unchecked Sendable {
     fonts.onStatus = { [weak self] face in self?.fontStatus(face) }
     fonts.allows = { [weak self] directive, url in self?.allowsLoad(directive, url) ?? true }
     renderer = Renderer(owner: self, root: root, text: drawText)
-    modules.host = self
     renderer.images.deliver = { [weak self] results in self?.engine?.images(results) }
     backgroundColor = .white
     isMultipleTouchEnabled = false
@@ -287,10 +286,19 @@ final class Answer<Value>: @unchecked Sendable {
 
   isolated deinit {
     BackgroundSync.pages -= 1
-    engine?.close()
-    engine = nil
-    modules.reset()
+    closePage()
     transport.invalidate()
+  }
+
+  private func makeModules() -> NativeModules {
+    NativeModules(page: NativePage(origin: storageOrigin, windowId: windowId, data: data))
+  }
+
+  private func closePage() {
+    let modules = modules
+    modules.leave()
+    engine?.close { modules.close() }
+    engine = nil
   }
 
   private func makeEngine() -> SNEngine {
@@ -300,7 +308,7 @@ final class Answer<Value>: @unchecked Sendable {
       files: files?.path ?? "", delegate: self)
     engine.produce = { [coreSide] core in coreSide.produce(core) }
     transport.engine = engine
-    modules.attach(engine)
+    modules.attach(engine, to: self)
     if isPrerendering { engine.markPrerendering() }
     return engine
   }
@@ -346,9 +354,8 @@ final class Answer<Value>: @unchecked Sendable {
     transport.leave()
     sweep?.stop()
     sweep = nil
-    engine?.close()
-    engine = nil
-    modules.reset()
+    closePage()
+    modules = makeModules()
     coreSide = CoreSide()
     coreSide.text.thread = SNEngine.javaScriptThread
     coreSide.text.want = { [weak self] face in DispatchQueue.main.async { self?.want(face) } }
@@ -1496,10 +1503,6 @@ final class Answer<Value>: @unchecked Sendable {
       }
     }
     return png.base64EncodedString()
-  }
-
-  public func engineNativeModule(_ name: String, hash: String) -> Double {
-    modules.bind(name, hash: hash)
   }
 
   func embed(_ node: UInt32) {

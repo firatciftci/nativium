@@ -743,6 +743,7 @@ static void wakePorts(void *context) {
   SNNativeObserve _nativeObserve;
   SNNativeControl _nativeControl;
   void *_nativeContext;
+  SNNativeBind _nativeBind;
   std::shared_ptr<Scratch> _scratch;
   std::mutex _policyLock;
   std::string _loadPolicy;
@@ -1024,22 +1025,6 @@ struct OwnedValue {
   }
 };
 
-static bool withNatives(SNEngine *engine, const std::function<void(void *)> &body) {
-  bool isOpen = false;
-  onUi(true, [&] {
-    isOpen = engine.isOpen;
-    if (!isOpen) return;
-    __attribute__((objc_precise_lifetime)) id kept = (__bridge id)engine->_nativeContext;
-    body((__bridge void *)kept);
-  });
-  return isOpen;
-}
-
-[[noreturn]] static void closedError(jsi::Runtime &rt) {
-  throw jsi::JSError(rt, callHost(rt, "nativeError", jsi::String::createFromAscii(rt, "InvalidStateError"),
-                                  jsi::String::createFromAscii(rt, "the page is closed")));
-}
-
 static jsi::Value callThrough(jsi::Runtime &rt, SNNativeCall call, void *context, const std::shared_ptr<Scratch> &scratch,
                               const jsi::Value *args, size_t count, SNEngine *page = nil) {
   constexpr size_t limit = 16;
@@ -1081,8 +1066,7 @@ static jsi::Value callThrough(jsi::Runtime &rt, SNNativeCall call, void *context
   };
   if (page == nil) return finish(call(context, slot, values, size, data, length));
   std::optional<OwnedValue> owned;
-  if (!withNatives(page, [&](void *natives) { owned.emplace(call(natives, slot, values, size, data, length)); }))
-    closedError(rt);
+  onUi(true, [&] { owned.emplace(call(context, slot, values, size, data, length)); });
   return finish(owned->view());
 }
 
@@ -1183,7 +1167,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   return !_isClosed;
 }
 
-- (void)close {
+- (void)close:(dispatch_block_t)finished {
   _isClosed = true;
   [_link invalidate];
   _link = nil;
@@ -1205,6 +1189,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     _workers.reset();
     if (_core != nullptr) sn_core_free(_core);
     _core = nullptr;
+    dispatch_async(dispatch_get_main_queue(), finished);
   });
 }
 
@@ -1473,10 +1458,12 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     return jsi::Value(rt, jsi::ArrayBuffer(rt, engine->_scratch));
   });
   method(host, "nativeModule", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
-    NSString *name = string(rt, args[0]);
-    double base = [engine->_delegate engineNativeModule:name hash:string(rt, args[1])];
-    if (!engine.isOpen) closedError(rt);
-    if (base < 0) nativium::detail::moduleError(rt, name.UTF8String, base);
+    std::string name = args[0].asString(rt).utf8(rt);
+    std::string hash = args[1].asString(rt).utf8(rt);
+    double base = -1;
+    if (engine->_nativeBind != nullptr)
+      onUi(true, [&] { base = engine->_nativeBind(engine->_nativeContext, name.c_str(), hash.c_str()); });
+    if (base < 0) nativium::detail::moduleError(rt, name, base);
     return jsi::Value(base);
   });
   for (const char *name : {"nativeObserve", "nativeObserveDirect"})
@@ -1485,7 +1472,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
       auto slot = static_cast<uint32_t>(args[0].asNumber());
       bool active = args[1].getBool();
       double object = args[2].asNumber();
-      withNatives(engine, [&](void *natives) { engine->_nativeObserve(natives, slot, active, object); });
+      onUi(true, [&] { engine->_nativeObserve(engine->_nativeContext, slot, active, object); });
       return jsi::Value::undefined();
     });
   method(host, "nativeControl", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
@@ -1493,8 +1480,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     double target = args[0].asNumber();
     int op = static_cast<int>(args[1].asNumber());
     double out = 0;
-    bool isOpen = withNatives(engine, [&](void *natives) { out = engine->_nativeControl(natives, target, op); });
-    if (!isOpen && op == 3) closedError(rt);
+    onUi(true, [&] { out = engine->_nativeControl(engine->_nativeContext, target, op); });
     return jsi::Value(out);
   });
   method(host, "nativeMemory", 2, [](SNEngine *, jsi::Runtime &rt, const jsi::Value *args, size_t) {
@@ -2021,10 +2007,12 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   }];
 }
 
-- (void)setNativeCall:(SNNativeCall)call
+- (void)setNativeBind:(SNNativeBind)bind
+                 call:(SNNativeCall)call
               observe:(SNNativeObserve)observe
               control:(SNNativeControl)control
               context:(void *)context {
+  _nativeBind = bind;
   _nativeCall = call;
   _nativeObserve = observe;
   _nativeControl = control;

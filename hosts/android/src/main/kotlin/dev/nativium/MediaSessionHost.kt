@@ -37,10 +37,11 @@ internal class MediaSessionHost : SnMediasessionSpec() {
   private var artwork: Bitmap? = null
 
   override fun update(state: MediaSessionState) {
+    if (nativeView == null) return
     this.state = state
     if (!state.isActive) {
       session?.isActive = false
-      notifications()?.cancel(NOTIFICATION)
+      withdraw()
       return
     }
     val session = session ?: start()
@@ -162,7 +163,12 @@ internal class MediaSessionHost : SnMediasessionSpec() {
       val pending = PendingIntent.getBroadcast(context, index + 1, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
       builder.addAction(Notification.Action.Builder(Icon.createWithResource(context, button.second), button.third, pending).build())
     }
+    owner.take(this)
     manager.notify(NOTIFICATION, builder.build())
+  }
+
+  private fun withdraw() {
+    if (owner.leave(this)) notifications()?.cancel(NOTIFICATION)
   }
 
   private fun loadArtwork(images: List<MediaSessionImage>) {
@@ -210,7 +216,8 @@ internal class MediaSessionHost : SnMediasessionSpec() {
     return images.maxByOrNull(::area)
   }
 
-  override fun detach() {
+  override fun leave() {
+    state = null
     receiver?.let {
       try {
         context.unregisterReceiver(it)
@@ -218,13 +225,14 @@ internal class MediaSessionHost : SnMediasessionSpec() {
       }
     }
     receiver = null
-    notifications()?.cancel(NOTIFICATION)
+    withdraw()
     session?.release()
     session = null
     loader.shutdown()
   }
 
   private companion object {
+    val owner = Owner()
     const val CHANNEL = "nativium-media"
     const val NOTIFICATION = 0x5e55
     const val BROADCAST = "dev.nativium.MEDIA_SESSION_ACTION"

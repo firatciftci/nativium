@@ -1,7 +1,7 @@
 import Foundation
 
 final class StorageHost: SnStorageSpec {
-  private var window: WindowState { Restoration.of(nativeView) }
+  private var window: WindowState { Restoration.of(nativePage) }
 
   func session(origin: String) -> [String: String] {
     window.sessions[origin] ?? [:]
@@ -48,7 +48,7 @@ final class StorageHost: SnStorageSpec {
   }
 
   private func store() throws -> DataStore {
-    guard let store = nativeView?.data else { throw DOMError.invalidState("no app is running") }
+    guard let store = nativePage?.data else { throw DOMError.invalidState("no app is running") }
     return store
   }
 

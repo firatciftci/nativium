@@ -126,21 +126,9 @@ extension WindowState {
     launches.append(launch)
   }
 
-  func focus(_ launch: PendingLaunch) {
-    if let onFocus { onFocus(launch) } else { focused.append(launch) }
-  }
-
   func takeLaunches() -> Array<PendingLaunch> {
     defer { launches.removeAll() }
     return launches
-  }
-
-  func listen(_ next: ((PendingLaunch) -> Void)?) {
-    onFocus = next
-    guard let next else { return }
-    let waiting = focused
-    focused.removeAll()
-    for launch in waiting { next(launch) }
   }
 }
 
@@ -185,20 +173,24 @@ enum Launches {
 }
 
 final class LaunchHost: SnLaunchSpec {
-  @concurrent func take() async throws -> [LaunchRecord] {
-    let launches = await window().takeLaunches()
-    return launches.map(Launches.record)
+  private var window: WindowState?
+
+  isolated deinit {
+    window?.focused.listen(self, nil)
   }
 
-  private func window() -> WindowState {
-    Restoration.of(nativeView)
+  @concurrent func take() async throws -> [LaunchRecord] {
+    let launches = await Restoration.of(nativePage).takeLaunches()
+    return launches.map(Launches.record)
   }
 
   func observe(_ member: SnLaunchObservable, active: Bool) {
     switch member {
     case .focused:
-      guard active else { return window().listen(nil) }
-      window().listen { [weak self] launch in
+      let window = window ?? Restoration.of(nativePage)
+      self.window = window
+      guard active else { return window.focused.listen(self, nil) }
+      window.focused.listen(self) { [weak self] launch in
         Task { @MainActor in
           let record = await Task.detached { Launches.record(launch) }.value
           self?.emitFocused(record)

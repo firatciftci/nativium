@@ -14,7 +14,7 @@ final class SecureStorageHost: SnSecureStorageSpec {
   private nonisolated static let lock = NSLock()
 
   @MainActor private var origin: String {
-    nativeView?.storageOrigin ?? Bundle.main.bundleIdentifier ?? "app"
+    nativePage?.origin ?? Bundle.main.bundleIdentifier ?? "app"
   }
 
   func canAuthenticate() throws -> Bool {
@@ -57,8 +57,11 @@ final class SecureStorageHost: SnSecureStorageSpec {
     }
   }
 
-  @concurrent func set(key: String, value: String, isProtected: Bool) async throws {
-    let keychain = Keychain(origin: await origin, key: key)
+  @MainActor func set(key: String, value: String, isProtected: Bool) async throws {
+    try await Self.set(Keychain(origin: origin, key: key), value, isProtected)
+  }
+
+  @concurrent private static func set(_ keychain: Keychain, _ value: String, _ isProtected: Bool) async throws {
     let data = Data(value.utf8)
     if !isProtected {
       return try Self.lock.withLock {
@@ -93,8 +96,11 @@ final class SecureStorageHost: SnSecureStorageSpec {
     }
   }
 
-  @concurrent func delete(key: String) async throws {
-    let keychain = Keychain(origin: await origin, key: key)
+  @MainActor func delete(key: String) async throws {
+    try await Self.delete(Keychain(origin: origin, key: key))
+  }
+
+  @concurrent private static func delete(_ keychain: Keychain) async throws {
     try Self.lock.withLock {
       try Self.delete(keychain.item)
       Self.clean(keychain.slots)

@@ -13,6 +13,18 @@ import dev.nativium.specs.SnAudiosessionSpec
 
 internal object AudioSessionPolicy {
   var type = AudioSessionType.Auto
+    private set
+
+  private val owner = Owner()
+
+  fun take(host: AudioSessionHost, next: AudioSessionType) {
+    owner.take(host)
+    type = next
+  }
+
+  fun leave(host: AudioSessionHost) {
+    if (owner.leave(host)) type = AudioSessionType.Auto
+  }
 
   val usage: Int
     get() =
@@ -50,13 +62,15 @@ internal class AudioSessionHost : SnAudiosessionSpec(), AudioManager.OnAudioFocu
     get() = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
   override fun setType(type: AudioSessionType) {
-    AudioSessionPolicy.type = type
+    if (nativeView == null) return
+    AudioSessionPolicy.take(this, type)
     if (!isWanted) return
     abandon()
     acquire()
   }
 
   override fun setActive(isActive: Boolean) {
+    if (nativeView == null) return
     isWanted = isActive
     if (!isActive) {
       abandon()
@@ -78,9 +92,9 @@ internal class AudioSessionHost : SnAudiosessionSpec(), AudioManager.OnAudioFocu
     }
   }
 
-  override fun detach() {
+  override fun leave() {
     abandon()
-    AudioSessionPolicy.type = AudioSessionType.Auto
+    AudioSessionPolicy.leave(this)
   }
 
   private fun acquire() {

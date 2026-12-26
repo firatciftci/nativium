@@ -38,7 +38,7 @@ internal class WorkerNatives(view: NativiumView, private val link: Long) : Nativ
   @Keep
   fun close() {
     synchronized(this) { isClosed = true }
-    modules.reset()
+    modules.close()
   }
 
   override fun settleSpec(call: Double, ok: Boolean, result: NativeResult?, name: String, message: String) =

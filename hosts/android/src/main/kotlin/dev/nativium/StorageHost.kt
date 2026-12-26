@@ -10,7 +10,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 internal class StorageHost : SnStorageSpec() {
   override val launchesOn = Dispatchers.Unconfined
   private val window: WindowState
-    get() = Restoration.of(nativeView)
+    get() = Restoration.of(nativePage)
 
   override fun session(origin: String): Map<String, String> = window.sessions[origin]?.toMap() ?: emptyMap()
 
@@ -52,7 +52,7 @@ internal class StorageHost : SnStorageSpec() {
     return StoreEstimate(estimate.optDouble("usage", 0.0), estimate.optDouble("quota", 0.0))
   }
 
-  private fun store(): DataStore = nativeView?.data ?: throw DOMException.invalidState("no app is running")
+  private fun store(): DataStore = nativePage?.data ?: throw DOMException.invalidState("no app is running")
 
   private fun error(failure: DataStore.Failure): DOMException =
     if (failure.isQuota) DOMException.quotaExceeded(failure.message ?: "") else DOMException.unknown(failure.message ?: "")

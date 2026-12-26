@@ -40,6 +40,16 @@ export default {
         controller.enqueue(label);
       },
     }),
+  keep: async (name, text, ms) => {
+    if (ms === 0) localStorage.setItem(name, text);
+    else setTimeout(() => localStorage.setItem(name, text), ms);
+  },
+  kept: (name) => localStorage.getItem(name) ?? "",
+  stay: (ms) => {
+    const end = performance.now() + ms;
+    while (performance.now() < end);
+  },
+  isTransient: () => false,
   ask: (label, values, data) => {
     const before = sum(data);
     let answer = "nobody";

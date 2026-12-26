@@ -509,8 +509,8 @@ class NativeLink {
   bool isApart = false;
 #endif
 
-  NativeLink(JNIEnv* e, jobject owner, jmethodID observe, Home home, const std::atomic<bool>* isOpen = nullptr)
-      : isWorker_(home == Home::Worker), isOpen_(isOpen), owner_(e->NewGlobalRef(owner)), observe_(observe) {
+  NativeLink(JNIEnv* e, jobject owner, jmethodID observe, Home home)
+      : isWorker_(home == Home::Worker), owner_(e->NewGlobalRef(owner)), observe_(observe) {
     e->GetJavaVM(&vm_);
     jclass type = e->GetObjectClass(owner);
     bind_ = e->GetMethodID(type, "nativeBind", "(Ljava/lang/String;Ljava/lang/String;)I");
@@ -548,7 +548,7 @@ class NativeLink {
   }
 
   void observe(jsi::Runtime& rt, size_t id, bool active, double object, bool isDirect = false) {
-    if (isClosed() || id >= slots_.size()) return;
+    if (id >= slots_.size()) return;
     const Slot slot = slots_[id];
     raise(rt, run(slot.runsAnywhere, [&](JNIEnv* e) {
       e->CallVoidMethod(slot.module, observe_, static_cast<jint>(slot.local), active ? JNI_TRUE : JNI_FALSE,
@@ -572,7 +572,7 @@ class NativeLink {
     jint base = -1;
     size_t known = slots_.size();
     std::vector<Slot> slots;
-    if (!isClosed()) raise(rt, run(isWorker_, [&](JNIEnv* e) {
+    raise(rt, run(isWorker_, [&](JNIEnv* e) {
       jstring nameText = javaString(e, name);
       jstring hashText = javaString(e, hash);
       base = e->CallIntMethod(owner_, bind_, nameText, hashText);
@@ -592,7 +592,7 @@ class NativeLink {
 
   jsi::Value call(jsi::Runtime& rt, const jsi::Value* args, size_t count, bool isDirect = false) {
     auto id = static_cast<size_t>(args[0].asNumber());
-    if (isClosed() || id >= slots_.size() || slots_[id].method == nullptr)
+    if (id >= slots_.size() || slots_[id].method == nullptr)
       throw jsi::JSError(rt, nativium::detail::callHost(rt, "nativeError", jsi::String::createFromAscii(rt, "NotFoundError"),
                                         jsi::String::createFromUtf8(rt, "no native slot " + std::to_string(id))));
     const Slot slot = slots_[id];
@@ -696,8 +696,6 @@ class NativeLink {
 #endif
     return threads::withUi([&] { return body(env()); });
   }
-
-  bool isClosed() const { return isOpen_ != nullptr && !*isOpen_; }
 
   JNIEnv* env() const {
     JNIEnv* e = nullptr;
@@ -858,7 +856,6 @@ class NativeLink {
 
   JavaVM* vm_ = nullptr;
   bool isWorker_;
-  const std::atomic<bool>* isOpen_;
   jobject owner_;
   jmethodID observe_;
   jmethodID bind_;
@@ -3517,7 +3514,7 @@ void Host::close() {
   sn_core_free(ownedCore);
   e->DeleteGlobalRef(measured);
   e->DeleteGlobalRef(viewSize);
-  if (threads::hasThread) e->CallVoidMethod(owner, freed);
+  threads::withUi([this] { env()->CallVoidMethod(owner, freed); });
 }
 
 struct Pages {
@@ -3733,7 +3730,7 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
   jclass moduleType = env->FindClass("dev/nativium/NativeModule");
   nativeObserve = env->GetMethodID(moduleType, "nativeObserve", "(IZD)V");
   env->DeleteLocalRef(moduleType);
-  host->link = std::make_unique<NativeLink>(env, owner, nativeObserve, NativeLink::Home::Page, &page->isOpen);
+  host->link = std::make_unique<NativeLink>(env, owner, nativeObserve, NativeLink::Home::Page);
   host->link->beforeUi = [host] { host->release(); };
   host->outgoing = std::make_unique<threads::Frames>(
       [](std::function<void()> body) { threads::toUi(std::move(body)); },
@@ -4736,8 +4733,9 @@ JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeDestroy(JNIEnv* en
     pages().open.erase(handle);
   }
   threads::toJs([page] {
-    page->host->close();
-    delete std::exchange(page->host, nullptr);
+    Host* host = std::exchange(page->host, nullptr);
+    host->close();
+    delete host;
   });
   return JNI_TRUE;
 }

@@ -14,7 +14,7 @@ internal class WindowState(val id: String) {
   var isDiscarded = false
   private val launches = ArrayList<PendingLaunch>()
   private val focused = ArrayList<PendingLaunch>()
-  @Volatile private var onFocus: ((PendingLaunch) -> Unit)? = null
+  private val listeners = Listeners<PendingLaunch>()
 
   fun queue(launch: PendingLaunch) {
     synchronized(this) { launches.add(launch) }
@@ -27,14 +27,14 @@ internal class WindowState(val id: String) {
 
   fun takeLaunches(): List<PendingLaunch> = synchronized(this) { launches.toList().also { launches.clear() } }
 
-  fun listen(next: ((PendingLaunch) -> Unit)?) {
-    onFocus = next
+  fun listen(owner: Any, next: ((PendingLaunch) -> Unit)?) {
+    listeners.listen(owner, next)
     deliver()
   }
 
   private fun deliver() {
     Launches.main.post {
-      val next = onFocus ?: return@post
+      val next = listeners.current ?: return@post
       val waiting = synchronized(this) { focused.toList().also { focused.clear() } }
       for (launch in waiting) next(launch)
     }

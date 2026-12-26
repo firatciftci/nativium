@@ -19,6 +19,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -401,7 +402,7 @@ public abstract class NativeObject {
   private var presenting: View? = null
 
   internal val nativeView: NativiumView?
-    get() = nativeOwner?.view
+    get() = nativeOwner?.shown
 
   public abstract val nativeModuleName: String
 
@@ -429,7 +430,7 @@ public abstract class NativeObject {
     nativeOwner?.view?.context ?: throw DOMException.invalidState("${javaClass.simpleName} is not attached to an app")
 
   protected fun nativeEmbed(view: View?, node: Int, attached: () -> Unit) {
-    val root = nativeOwner?.view ?: return
+    val root = nativeView ?: return
     if (view is NativePresentingView || (view == null && presenting != null)) {
       presenting?.let { root.presenters.remove(it) }
       presenting = view
@@ -462,21 +463,14 @@ public abstract class NativeObject {
     return view.measuredWidth / density to view.measuredHeight / density
   }
 
-  public fun nativePresenter(): android.app.Activity? {
-    var context = nativeOwner?.view?.context
-    while (context is android.content.ContextWrapper) {
-      if (context is android.app.Activity) return context
-      context = context.baseContext
-    }
-    return null
-  }
+  public fun nativePresenter(): Activity? = nativeView?.activity
 
   public fun nativeBar(edge: Int, view: View?) {
-    nativeOwner?.view?.setBar(edge, view)
+    nativeView?.setBar(edge, view)
   }
 
   public fun nativeAnchor(node: NativeNode): Pair<android.graphics.Rect, View>? {
-    val view = nativeOwner?.view?.nodeView(node.id) ?: return null
+    val view = nativeView?.nodeView(node.id) ?: return null
     if (!view.isAttachedToWindow) return null
     val origin = IntArray(2)
     view.getLocationInWindow(origin)
@@ -484,7 +478,7 @@ public abstract class NativeObject {
   }
 
   public fun nativeLongPress(node: NativeNode, handler: ((IntArray) -> Unit)?) {
-    nativeOwner?.view?.longPresses?.set(node.id, handler)
+    nativeView?.longPresses?.set(node.id, handler)
   }
 
   protected fun nativeFailed(error: Throwable) {
@@ -499,19 +493,32 @@ public abstract class NativeModule(
   public val nativeHash: String,
   internal val workers: Boolean = false,
 ) {
+  @Volatile
   internal var modules: NativeModules? = null
   internal var base = 0
+  private var app: Context? = null
 
   public val context: Context
-    get() = modules?.view?.context ?: error("$nativeName is not attached to an app")
+    get() = modules?.view?.context ?: app ?: error("$nativeName is not attached to an app")
 
   public val activity: Activity?
-    get() = modules?.view?.activity
+    get() = nativeView?.activity
 
   internal val nativeView: NativiumView?
+    get() = modules?.shown
+
+  internal val nativePage: NativiumView?
     get() = modules?.view
 
+  internal open fun leave() {}
+
   internal open fun detach() {}
+
+  internal fun close() {
+    detach()
+    app = context.applicationContext
+    modules = null
+  }
 
   internal open fun release() {}
 
@@ -651,15 +658,20 @@ internal class NativeModules(
     private val nextObject = java.util.concurrent.atomic.AtomicLong()
   }
 
-  private var scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
   private val modules = HashMap<String, NativeModule>()
   private val jobs = ConcurrentHashMap<Double, Job>()
   private val streams = ConcurrentHashMap<Double, Channel<NativeResult>>()
   private val objects = HashMap<Double, Pair<NativeObject, Int>>()
   private var next = 0
+  @Volatile
+  private var isLeaving = false
   var scratch: ByteBuffer? = null
   var generation = 0
     private set
+
+  val shown: NativiumView?
+    get() = view.takeUnless { isLeaving }
 
   fun bind(name: String, hash: String?): Int = synchronized(modules) {
     modules[name]?.let { return if (hash == null || it.nativeHash == hash) it.base else -2 }
@@ -750,6 +762,7 @@ internal class NativeModules(
     }
     val refs = objects[value.nativeHandle]?.second ?: 0
     objects[value.nativeHandle] = value to refs + 1
+    if (isLeaving && refs == 0) (value as? NativeViewInstance)?.close()
     value.nativeHandle
   }
 
@@ -761,8 +774,11 @@ internal class NativeModules(
     view.post { if (generation == this.generation) host.releaseSpec(id) }
   }
 
+  @OptIn(DelicateCoroutinesApi::class)
   fun launch(call: Double, dispatcher: CoroutineDispatcher, body: suspend () -> NativeResult) {
-    val job = scope.launch(dispatcher, CoroutineStart.LAZY) {
+    val job = Job(scope.coroutineContext[Job])
+    jobs[call] = job
+    val running = scope.launch(dispatcher + job, CoroutineStart.ATOMIC) {
       val outcome = runCatching { body() }
       withContext(home) {
         if (jobs.remove(call) == null) return@withContext
@@ -772,8 +788,7 @@ internal class NativeModules(
         )
       }
     }
-    jobs[call] = job
-    job.start()
+    running.invokeOnCompletion { job.complete() }
   }
 
   fun stream(id: Double, flow: Flow<NativeResult>, latest: Boolean) {
@@ -833,23 +848,22 @@ internal class NativeModules(
     return 0.0
   }
 
-  fun reset() {
+  fun leave() {
+    for (module in modules.values) module.leave()
+    for (value in synchronized(objects) { objects.values.map { it.first } }) (value as? NativeViewInstance)?.close()
+    isLeaving = true
+  }
+
+  fun close() {
     scope.cancel()
-    scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    for (module in modules.values) {
-      module.detach()
-      module.modules = null
-    }
+    for (module in modules.values) module.close()
     modules.clear()
     jobs.clear()
     streams.clear()
     val released = synchronized(objects) { objects.values.map { it.first }.also { objects.clear() } }
-    for (value in released) (value as? NativeViewInstance)?.close()
     for (value in released) value.onRelease()
     generation += 1
     synchronized(raised) { raised.clear() }
-    next = 0
-    scratch = null
   }
 }
 

@@ -114,9 +114,10 @@ internal class FormsHost : SnFormsSpec() {
   }
 
   override fun openPicker(node: Double, request: PickerRequest) {
+    val view = nativeView ?: return
     valuePicker?.complete(null)
     val picker =
-      ValuePicker(context, request.type, request.value, request.min, request.max) { value ->
+      ValuePicker(view.context, request.type, request.value, request.min, request.max) { value ->
         valuePicker = null
         if (modules != null) emitChosen(FieldChoice(node, value))
       }
@@ -130,7 +131,7 @@ internal class FormsHost : SnFormsSpec() {
     return true
   }
 
-  override fun detach() {
+  override fun leave() {
     valuePicker?.complete(null)
     valuePicker = null
     hideBubble(0.0)

@@ -41,9 +41,9 @@ internal class SystemHost : SnSystemSpec() {
     return online
   }
 
-  override fun wasDiscarded(): Boolean = Restoration.of(nativeView).let { window -> window.isDiscarded.also { window.isDiscarded = false } }
+  override fun wasDiscarded(): Boolean = Restoration.of(nativePage).let { window -> window.isDiscarded.also { window.isDiscarded = false } }
 
-  override fun scale(): Double = (nativeView?.resources?.displayMetrics?.density ?: 1f).toDouble()
+  override fun scale(): Double = (nativePage?.resources?.displayMetrics?.density ?: 1f).toDouble()
 
   override fun observe(member: SnSystemObservable, active: Boolean) {
     if (member != SnSystemObservable.Online || !active || isWatching) return

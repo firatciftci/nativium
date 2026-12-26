@@ -21,6 +21,8 @@ private final class Sink: @unchecked Sendable {
 }
 
 final class RecognitionHost: NSObject, SnRecognitionSpec, SFSpeechRecognitionTaskDelegate {
+  private static var owner: ObjectIdentifier?
+
   private var id = -1.0
   private var settings: RecognitionRequest?
   private var recognizer: SFSpeechRecognizer?
@@ -127,6 +129,7 @@ final class RecognitionHost: NSObject, SnRecognitionSpec, SFSpeechRecognitionTas
     do {
       try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .mixWithOthers])
       try session.setActive(true)
+      Self.owner = ObjectIdentifier(self)
       let input = engine.inputNode
       let format = input.outputFormat(forBus: 0)
       guard format.sampleRate > 0 else { return finish(error: "audio-capture") }
@@ -220,7 +223,12 @@ final class RecognitionHost: NSObject, SnRecognitionSpec, SFSpeechRecognitionTas
     engine.inputNode.removeTap(onBus: 0)
     engine.stop()
     self.engine = nil
-    try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    let session = AVAudioSession.sharedInstance()
+    guard Self.owner == ObjectIdentifier(self), session.category == .playAndRecord,
+      session.categoryOptions.contains(.mixWithOthers)
+    else { return }
+    Self.owner = nil
+    try? session.setActive(false, options: .notifyOthersOnDeactivation)
   }
 
   private func teardown() {

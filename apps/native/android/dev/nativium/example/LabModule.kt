@@ -1,5 +1,7 @@
 package dev.nativium.example
 
+import android.media.AudioAttributes
+import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -13,7 +15,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
 
+private class StayExit : RuntimeException()
+
 class LabModule : LabSpec() {
+  private val order = ++made
   private var took = 0.0
 
   override fun spawn(label: String): ProbeSpec = Probe(label)
@@ -31,6 +36,31 @@ class LabModule : LabSpec() {
         elapse(ms)
         emit(label)
       }
+    }
+
+  override suspend fun keep(name: String, text: String, ms: Double) {
+    if (ms == 0.0) save(name, text)
+    else Handler(Looper.getMainLooper()).postDelayed({ save(name, text) }, ms.toLong())
+  }
+
+  override fun kept(name: String): String = saved().getString(name, null) ?: ""
+
+  override fun stay(ms: Double) {
+    val main = Handler(Looper.getMainLooper())
+    val end = SystemClock.uptimeMillis() + ms.toLong()
+    fun look() {
+      if (made > order || SystemClock.uptimeMillis() > end) main.postDelayed({ throw StayExit() }, 1000)
+      else main.postDelayed(::look, 100)
+    }
+    look()
+    try {
+      Looper.loop()
+    } catch (_: StayExit) {}
+  }
+
+  override fun isTransient(): Boolean =
+    context.getSystemService(AudioManager::class.java).activePlaybackConfigurations.any {
+      it.audioAttributes.usage == AudioAttributes.USAGE_ASSISTANCE_SONIFICATION
     }
 
   override fun ask(label: String, values: List<Double>, data: ByteBuffer): Asked {
@@ -67,7 +97,15 @@ class LabModule : LabSpec() {
 
   override fun held(): Double = took
 
+  private fun saved() = context.getSharedPreferences("lab", 0)
+
+  private fun save(name: String, text: String) = saved().edit().putString(name, text).apply()
+
   private fun sum(data: ByteBuffer): Int = (0 until data.limit()).sumOf { data.get(it).toInt() and 0xFF }
 
   private suspend fun elapse(ms: Double) = withContext(NonCancellable) { delay(ms.toLong()) }
+
+  private companion object {
+    var made = 0
+  }
 }

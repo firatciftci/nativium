@@ -5,12 +5,22 @@ import UserNotifications
 
 open class NativiumHostController: UIViewController {
   @_spi(Dev) public var prerenders: Prerenders?
-  var orientationLock: UIInterfaceOrientationMask?
+  private var orientationLock: UIInterfaceOrientationMask?
+  private var orientationOwner = Owner()
   private var keepsOrientation = false
   var isImmersive = false
   var isCanvasDark = false
 
-  func lockOrientation(_ mask: UIInterfaceOrientationMask?, isResizable: Bool = false) {
+  func lockOrientation(_ mask: UIInterfaceOrientationMask, isResizable: Bool, for owner: DeviceHost) {
+    orientationOwner.take(owner)
+    setOrientation(mask, isResizable: isResizable)
+  }
+
+  func unlockOrientation(for owner: DeviceHost) {
+    if orientationOwner.leave(owner) { setOrientation(nil) }
+  }
+
+  private func setOrientation(_ mask: UIInterfaceOrientationMask?, isResizable: Bool = false) {
     orientationLock = mask
     keepsOrientation = isResizable && mask != .all
     setNeedsUpdateOfSupportedInterfaceOrientations()
@@ -63,7 +73,7 @@ final class DeviceHost: SnDeviceSpec {
     paths?.cancel()
     for observer in batteryObservers { NotificationCenter.default.removeObserver(observer) }
     try? player?.stop(atTime: CHHapticTimeImmediate)
-    locked?.lockOrientation(nil)
+    locked?.unlockOrientation(for: self)
   }
 
   func pictureInPicture() throws -> Bool {
@@ -143,11 +153,11 @@ final class DeviceHost: SnDeviceSpec {
       !isResizable || mask.contains(Self.current(window))
     else { throw Self.cannotLock }
     locked = controller
-    controller.lockOrientation(mask, isResizable: isResizable)
+    controller.lockOrientation(mask, isResizable: isResizable, for: self)
   }
 
   func unlockOrientation() throws {
-    locked?.lockOrientation(nil)
+    locked?.unlockOrientation(for: self)
     locked = nil
   }
 

@@ -6,8 +6,7 @@ import Foundation
   var version = 0.0
   var isDiscarded = false
   var launches: Array<PendingLaunch> = []
-  var focused: Array<PendingLaunch> = []
-  var onFocus: ((PendingLaunch) -> Void)?
+  let focused = Listeners<PendingLaunch>(isQueued: true)
 
   init(id: String) {
     self.id = id
@@ -33,8 +32,8 @@ import Foundation
     return state
   }
 
-  static func of(_ view: NativiumView?) -> WindowState {
-    state(view?.windowId ?? main)
+  static func of(_ page: NativePage?) -> WindowState {
+    state(page?.windowId ?? main)
   }
 
   static func begin(_ id: String, isRestoring: Bool) {

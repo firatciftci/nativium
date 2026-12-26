@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Nativium
 import QuartzCore
@@ -23,6 +24,26 @@ final class LabModule: LabSpec {
       await Self.elapse(ms)
       return label
     }
+  }
+
+  @MainActor func keep(name: String, text: String, ms: Double) async {
+    if ms == 0 {
+      UserDefaults.standard.set(text, forKey: name)
+    } else {
+      DispatchQueue.main.asyncAfter(deadline: .now() + ms / 1000) { UserDefaults.standard.set(text, forKey: name) }
+    }
+  }
+
+  func kept(name: String) -> String {
+    UserDefaults.standard.string(forKey: name) ?? ""
+  }
+
+  func stay(ms: Double) {
+    Thread.sleep(forTimeInterval: ms / 1000)
+  }
+
+  func isTransient() -> Bool {
+    AVAudioSession.sharedInstance().categoryOptions.contains(.duckOthers)
   }
 
   func ask(label: String, values: [Double], data: RawSpan) -> Asked {

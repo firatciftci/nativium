@@ -2,6 +2,8 @@ import MediaPlayer
 import UIKit
 
 final class MediaSessionHost: SnMediasessionSpec {
+  private static var owner = Owner()
+
   private var state: MediaSessionState?
   private var artworkSource = ""
   private var artwork: MPMediaItemArtwork?
@@ -9,7 +11,7 @@ final class MediaSessionHost: SnMediasessionSpec {
 
   isolated deinit {
     for (command, target) in targets { command.removeTarget(target) }
-    MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    withdraw()
   }
 
   func update(state: MediaSessionState) throws {
@@ -26,15 +28,19 @@ final class MediaSessionHost: SnMediasessionSpec {
     center.skipForwardCommand.isEnabled = actions.contains("seekforward")
     center.skipBackwardCommand.isEnabled = actions.contains("seekbackward")
     center.changePlaybackPositionCommand.isEnabled = actions.contains("seekto")
+    guard state.isActive else { return withdraw() }
+    Self.owner.take(self)
     let info = MPNowPlayingInfoCenter.default()
-    guard state.isActive else {
-      info.nowPlayingInfo = nil
-      info.playbackState = .stopped
-      return
-    }
     info.nowPlayingInfo = nowPlaying(state)
     info.playbackState = state.isPlaying ? .playing : .paused
     loadArtwork(state.artwork)
+  }
+
+  private func withdraw() {
+    guard Self.owner.leave(self) else { return }
+    let info = MPNowPlayingInfoCenter.default()
+    info.nowPlayingInfo = nil
+    info.playbackState = .stopped
   }
 
   private func nowPlaying(_ state: MediaSessionState) -> [String: Any] {

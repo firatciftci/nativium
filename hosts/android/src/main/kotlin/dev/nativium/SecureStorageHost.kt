@@ -31,6 +31,7 @@ import javax.crypto.spec.SecretKeySpec
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -47,9 +48,13 @@ internal class SecureStorageHost : SnSecureStorageSpec() {
     val lock = Mutex()
   }
 
+  override val launchesOn = Dispatchers.Unconfined
+
   private val preferences: SharedPreferences by lazy { context.getSharedPreferences("nativium-secure", Context.MODE_PRIVATE) }
 
-  private fun entry(key: String): String = "${nativeView?.origin ?: context.packageName} $key"
+  private val origin: String by lazy { nativePage?.origin ?: context.packageName }
+
+  private fun entry(key: String): String = "$origin $key"
 
   private val keyStore: KeyStore by lazy { KeyStore.getInstance(KEYSTORE).apply { load(null) } }
 
@@ -72,7 +77,7 @@ internal class SecureStorageHost : SnSecureStorageSpec() {
     if (isProtected && !canAuthenticate()) {
       throw DOMException.notSupported("This device has no biometrics enrolled")
     }
-    withContext(Dispatchers.IO) { lock.withLock { save(entry(key), sealed(value, isProtected), "The value wasn't saved") } }
+    write(entry(key), "The value wasn't saved") { sealed(value, isProtected) }
   }
 
   private fun sealed(value: String, isProtected: Boolean): String {
@@ -93,20 +98,28 @@ internal class SecureStorageHost : SnSecureStorageSpec() {
     return "a:${id(public)}:${encode(cipher.doFinal(data.encoded))}:$sealed"
   }
 
-  private fun save(key: String, entry: String?, failure: String) {
-    val old = preferences.getString(key, null)
-    if (preferences.edit().putString(key, entry).commit()) return
-    preferences.edit().putString(key, old).commit()
-    throw DOMException.unknown(failure)
+  private suspend fun write(key: String, failure: String, entry: () -> String?) {
+    val preferences = preferences
+    withContext(NonCancellable + Dispatchers.IO) {
+      lock.withLock {
+        val next = entry()
+        val old = preferences.getString(key, null)
+        if (preferences.edit().putString(key, next).commit()) return@withLock
+        preferences.edit().putString(key, old).commit()
+        throw DOMException.unknown(failure)
+      }
+    }
   }
 
-  override suspend fun get(key: String, prompt: String): String? =
-    withContext(Dispatchers.IO) {
-      val (parts, cipher) = lock.withLock { find(entry(key)) } ?: return@withContext null
+  override suspend fun get(key: String, prompt: String): String? {
+    val entry = entry(key)
+    return withContext(Dispatchers.IO) {
+      val (parts, cipher) = lock.withLock { find(entry) } ?: return@withContext null
       if (cipher == null) return@withContext open(plainKey(), parts[1], parts[2])
       val unlocked = authenticate(cipher, prompt)
       open(SecretKeySpec(unlocked.doFinal(decode(parts[2])), "AES"), parts[3], parts[4])
     }
+  }
 
   private fun find(key: String): Pair<List<String>, Cipher?>? {
     val parts = preferences.getString(key, null)?.split(":") ?: return null
@@ -119,7 +132,7 @@ internal class SecureStorageHost : SnSecureStorageSpec() {
   }
 
   override suspend fun delete(key: String) {
-    withContext(Dispatchers.IO) { lock.withLock { save(entry(key), null, "The value wasn't deleted") } }
+    write(entry(key), "The value wasn't deleted") { null }
   }
 
   private suspend fun authenticate(cipher: Cipher, prompt: String): Cipher {

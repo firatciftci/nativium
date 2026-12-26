@@ -21,7 +21,7 @@ final class SystemHost: SnSystemSpec {
   }
 
   func wasDiscarded() -> Bool {
-    let window = Restoration.of(nativeView)
+    let window = Restoration.of(nativePage)
     defer { window.isDiscarded = false }
     return window.isDiscarded
   }

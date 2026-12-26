@@ -769,8 +769,11 @@ function opensDuring(kind: Dialog, expected: string): Step {
   });
 }
 
-const LATE_BUTTON =
-  '[...document.querySelectorAll("button")].find((button) => button.textContent === "Late")';
+function buttonNamed(label: string): string {
+  return `[...document.querySelectorAll("button")].find((button) => button.textContent === "${label}")`;
+}
+
+const LATE_BUTTON = buttonNamed("Late");
 
 function* repeated(message: Buffer, count: number): Generator<Buffer> {
   for (let sent = 0; sent < count; sent += 1) yield message;
@@ -916,6 +919,38 @@ const closesMidFrame: Step = {
         return false;
     }
     return true;
+  },
+};
+
+const savesWhileClosing: Step = {
+  name: "a page that closes in the middle of a task still saves, and native work that outlives it finds its context",
+  check: async (target) => {
+    await target.read(`window.isOld = true, ${buttonNamed("Keep")}.click(), 1`);
+    const isLoaded = await isShowing(
+      target,
+      `window.isOld !== true && ${LATE_BUTTON} != null`,
+      "true",
+    );
+    if (!isLoaded) return false;
+    await delay(2000);
+    await target.read(`${buttonNamed("Kept")}.click(), 1`);
+    return isShowing(target, text(".kept"), "Kept session secure now later");
+  },
+};
+
+const leavesNextPageAlone: Step = {
+  name: "a page that closes after the next one started leaves that page's audio session alone",
+  check: async (target) => {
+    await target.read(`window.isOld = true, ${buttonNamed("Stay")}.click(), 1`);
+    const isLoaded = await isShowing(
+      target,
+      `window.isOld !== true && ${LATE_BUTTON} != null`,
+      "true",
+    );
+    if (!isLoaded) return false;
+    await delay(3000);
+    await target.act(["tap", "#hear"]);
+    return isShowing(target, text(".heard"), "Heard transient");
   },
 };
 
@@ -2127,6 +2162,8 @@ const APPS: Record<string, App> = {
             leavesNothing,
             playsAgain,
             holdsSocket,
+            savesWhileClosing,
+            leavesNextPageAlone,
             keepsResultsApart,
           ]
         : []),

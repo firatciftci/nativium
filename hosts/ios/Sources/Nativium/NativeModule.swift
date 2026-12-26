@@ -779,6 +779,10 @@ extension NativeModule {
     NativeModules.bindings[ObjectIdentifier(self)]?.owner.host
   }
 
+  @MainActor var nativePage: NativePage? {
+    NativeModules.bindings[ObjectIdentifier(self)]?.owner.page
+  }
+
   @MainActor public var nativeWindow: UIWindow? { nativeView?.window }
 
   @MainActor public var nativePresenter: UIViewController? { nativeView?.presenter() }
@@ -786,6 +790,12 @@ extension NativeModule {
   public func nativeFailed(_ error: Error) {
     log.error("\(Self.nativeName, privacy: .public) failed to encode an event: \(String(describing: error), privacy: .public)")
   }
+}
+
+struct NativePage {
+  let origin: String
+  let windowId: String
+  let data: DataStore
 }
 
 @MainActor
@@ -799,8 +809,9 @@ final class NativeModules {
   fileprivate static var bindings: Dictionary<ObjectIdentifier, (owner: NativeModules, base: Int)> = [:]
   private static var nextObject = 0.0
 
+  let page: NativePage
   private weak var engine: SNEngine?
-  weak var host: NativiumView?
+  private(set) weak var host: NativiumView?
   private var views: Dictionary<UInt32, UIView> = [:]
   private let observers = NSHashTable<AnyObject>.weakObjects()
   private var instances: Array<any NativeModule> = []
@@ -814,17 +825,31 @@ final class NativeModules {
   private let encoder = ResultEncoder()
   private var latest: String?
   private var isUnanswered = false
+  private var isLeaving = false
 
-  func attach(_ engine: SNEngine) {
+  init(page: NativePage) {
+    self.page = page
+  }
+
+  func attach(_ engine: SNEngine, to host: NativiumView) {
     self.engine = engine
+    self.host = host
     callbacks.engine = engine
     SNSetWorkerNatives(workerNatives)
     engine.setNative(
-      call: nativeCallEntry, observe: nativeObserveEntry, control: nativeControlEntry,
+      bind: nativeBindEntry, call: nativeCallEntry, observe: nativeObserveEntry, control: nativeControlEntry,
       context: Unmanaged.passUnretained(self).toOpaque())
   }
 
-  func reset() {
+  func leave() {
+    for (object, _) in objects.values { try? (object as? NativeViewInstance)?.close() }
+    views = [:]
+    observers.removeAllObjects()
+    host = nil
+    isLeaving = true
+  }
+
+  func close() {
     for task in tasks.values { task.cancel() }
     tasks = [:]
     for stream in streams.values {
@@ -833,16 +858,11 @@ final class NativeModules {
     }
     streams = [:]
     callbacks.generation += 1
-    for (object, _) in objects.values { try? (object as? NativeViewInstance)?.close() }
     objects = [:]
-    views = [:]
-    observers.removeAllObjects()
     for instance in instances { Self.bindings[ObjectIdentifier(instance)] = nil }
     instances = []
     for instance in workerInstances { NativeBindings.unbind(instance) }
     workerInstances = []
-    slots = []
-    bases = [:]
   }
 
   func bind(_ name: String, hash: String) -> Double {
@@ -966,6 +986,7 @@ final class NativeModules {
     } else if object.nativeOwner !== self {
       throw DOMError.invalidState("a native object belongs to the app runtime that first received it")
     }
+    if isLeaving, objects[object.nativeHandle] == nil { try? (object as? NativeViewInstance)?.close() }
     objects[object.nativeHandle, default: (object, 0)].refs += 1
     return object.nativeHandle
   }
@@ -1144,6 +1165,17 @@ private var offMain: SNValue {
     tag: .error, number: 0, pointer: UnsafeRawPointer(offMainName.utf8Start),
     length: offMainName.utf8CodeUnitCount, message: UnsafeRawPointer(offMainMessage.utf8Start),
     messageLength: offMainMessage.utf8CodeUnitCount)
+}
+
+private func nativeBindEntry(
+  context: UnsafeMutableRawPointer, name: UnsafePointer<CChar>, hash: UnsafePointer<CChar>
+) -> Double {
+  nonisolated(unsafe) let context = context
+  let name = String(cString: name)
+  let hash = String(cString: hash)
+  return onMain(-1) {
+    Unmanaged<NativeModules>.fromOpaque(context).takeUnretainedValue().bind(name, hash: hash)
+  }
 }
 
 private func nativeCallEntry(

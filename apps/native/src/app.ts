@@ -3,6 +3,7 @@ import EastCamera from "@east/camera";
 import {
   openPermissionSettings,
   permissionDetails,
+  secureStorage,
 } from "@nativium/core/native";
 import WestCamera from "@west/camera";
 import type { Asked } from "./lab.native.ts";
@@ -37,6 +38,8 @@ const LINES = [
   "posted",
   "apart",
   "ordered",
+  "kept",
+  "heard",
 ];
 
 const LATE = 6000;
@@ -211,10 +214,40 @@ function weighed(lead: Probe): number {
   return spawned instanceof Probe ? Lab.weigh([lead, spawned]) : -1;
 }
 
+function tone(): string {
+  const rate = 8000;
+  const samples = rate * 2;
+  const data = new DataView(new ArrayBuffer(44 + samples));
+  for (const [at, text] of [
+    [0, "RIFF"],
+    [8, "WAVEfmt "],
+    [36, "data"],
+  ] as const)
+    for (const [index, letter] of [...text].entries())
+      data.setUint8(at + index, letter.codePointAt(0) ?? 0);
+  data.setUint32(4, 36 + samples, true);
+  data.setUint32(16, 16, true);
+  data.setUint16(20, 1, true);
+  data.setUint16(22, 1, true);
+  data.setUint32(24, rate, true);
+  data.setUint32(28, rate, true);
+  data.setUint16(32, 1, true);
+  data.setUint16(34, 8, true);
+  data.setUint32(40, samples, true);
+  for (let index = 0; index < samples; index += 1)
+    data.setUint8(44 + index, 128 + Math.round(Math.sin(index / 3) * 40));
+  return URL.createObjectURL(new Blob([data.buffer], { type: "audio/wav" }));
+}
+
+function work(ms: number): void {
+  const end = performance.now() + ms;
+  while (performance.now() < end);
+}
+
 export default function app(body: HTMLElement): () => void {
   const row = (...labels: Array<string>): string =>
     `<div class="actions">${labels.map((label) => `<button>${label}</button>`).join(" ")}</div>`;
-  body.innerHTML = `<main><h1></h1> <native-volume class="slider" style="display: block; align-self: stretch" aria-label="Volume"></native-volume> <p class="volume"></p> <native-action text="Send"></native-action> <native-card content="note" style="display: block; align-self: stretch"></native-card> <div id="note"><p>Notes from the page</p></div> ${row("Tap", "Battery", "Tick", "Reset")} <div class="meter" style="align-self: stretch"></div> <p class="pinged"></p> ${row("Ping")} ${row("Count", "Wait", "Abort", "Steps")} ${row("Probe", "Stamp")} ${row("People", "Settings", "Hash", "Late", "Nest", "Size", "Shade", "Post", "Apart", "Order")} ${LINES.slice(
+  body.innerHTML = `<main><h1></h1> <native-volume class="slider" style="display: block; align-self: stretch" aria-label="Volume"></native-volume> <p class="volume"></p> <native-action text="Send"></native-action> <native-card content="note" style="display: block; align-self: stretch"></native-card> <div id="note"><p>Notes from the page</p></div> ${row("Tap", "Battery", "Tick", "Reset")} <div class="meter" style="align-self: stretch"></div> <p class="pinged"></p> ${row("Ping")} ${row("Count", "Wait", "Abort", "Steps")} ${row("Probe", "Stamp")} ${row("People", "Settings", "Hash", "Late", "Nest", "Size", "Shade", "Post", "Apart", "Order")} ${row("Keep", "Kept", "Stay")} <button id="hear">Hear</button> ${LINES.slice(
     2,
   )
     .map((line) => `<p class="${line}"></p>`)
@@ -266,6 +299,15 @@ export default function app(body: HTMLElement): () => void {
   line("posted", "Posted idle");
   line("apart", "Apart idle");
   line("ordered", "Ordered idle");
+  line("kept", "Kept idle");
+  line("heard", "Heard idle");
+  const { audioSession } = navigator as Navigator & {
+    audioSession?: { type: string };
+  };
+  if (audioSession != null && localStorage.getItem("stayed") != null) {
+    audioSession.type = "transient";
+    Lab.isTransient();
+  }
   showPeople();
   showTaps();
 
@@ -436,6 +478,47 @@ export default function app(body: HTMLElement): () => void {
       "late",
       `Late ${own} of ${labels.length} from this page, ${crossed} from the last`,
     );
+  });
+
+  on("Keep", () => {
+    localStorage.setItem("kept-page", page);
+    setTimeout(() => {
+      setTimeout(() => {
+        work(1000);
+        sessionStorage.setItem("kept", page);
+        void secureStorage.set("kept", page);
+        void Lab.keep("kept-now", page, 0);
+        void Lab.keep("kept-later", page, 1500);
+      }, 0);
+      location.reload();
+      work(300);
+    }, 0);
+  });
+  on("Kept", async () => {
+    const saved = {
+      session: sessionStorage.getItem("kept"),
+      secure: await secureStorage.get("kept"),
+      now: Lab.kept("kept-now"),
+      later: Lab.kept("kept-later"),
+    };
+    const keeper = localStorage.getItem("kept-page");
+    const kept = Object.entries(saved).filter(([, text]) => text === keeper);
+    line("kept", `Kept ${kept.map(([name]) => name).join(" ")}`);
+  });
+
+  on("Stay", () => {
+    localStorage.setItem("stayed", "yes");
+    setTimeout(() => {
+      setTimeout(() => Lab.stay(6000), 0);
+      location.reload();
+    }, 0);
+  });
+  on("Hear", async () => {
+    localStorage.removeItem("stayed");
+    const sound = new Audio(tone());
+    await sound.play();
+    line("heard", `Heard ${Lab.isTransient() ? "transient" : "other"}`);
+    sound.pause();
   });
 
   on("Nest", () => nested((text) => line("nested", text)));

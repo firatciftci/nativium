@@ -196,6 +196,16 @@ List the permission itself in `package.json`:
 }
 ```
 
+## When a page closes
+
+Work that JavaScript had already queued when its page closes still runs, and its calls reach your module, so a page can save data on its way out. The page's window is gone by then: `nativeWindow` and `nativePresenter` in Swift and `activity` in Kotlin are null.
+
+After that work, the module is released and its unfinished asynchronous methods are canceled. If a method must finish, such as one that saves, wrap that part in `withContext(NonCancellable)` in Kotlin. A Swift method runs on unless it checks for cancellation or calls something that does.
+
+Native code that you posted to run later can still read `context` on Android. Events that it raises are dropped.
+
+The next page can start before the last page's module is released. If your module changes something that the whole app shares, such as a notification or the audio session, its cleanup should undo only what that module set itself.
+
 ## In a worker
 
 A [worker](workers) can call a module that has `workers: true`:
