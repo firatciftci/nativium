@@ -4,7 +4,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterAll, expect, it } from "vitest";
-import { ENV } from "./frameworks/harness.ts";
+import { env } from "./frameworks/release.ts";
 
 const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 const fixtures = new URL("../../core/test/fixtures/", import.meta.url);
@@ -23,7 +23,7 @@ async function smoke(): Promise<{ code: number; output: string }> {
     const { stdout, stderr } = await promisify(execFile)(
       process.execPath,
       [CLI, "smoke", "--port", "0"],
-      { cwd: root, env: ENV, timeout: 120_000 },
+      { cwd: root, env, timeout: 120_000 },
     );
     return { code: 0, output: `${stdout}${stderr}` };
   } catch (error) {

@@ -20,13 +20,13 @@ import { createServer } from "node:http";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import process, { env } from "node:process";
+import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { expect, it, vi } from "vitest";
 import { lanAddress, onHost } from "#phones";
 import { liveServers } from "nativium/internal/servers";
-import { copyApp, releaseBuild, releaseCopy } from "./release.ts";
+import { copyApp, env, releaseBuild, releaseCopy } from "./release.ts";
 import { testOnVm } from "./vm.ts";
 
 const CLI = fileURLToPath(new URL("../../src/cli.ts", import.meta.url));
@@ -92,13 +92,6 @@ async function serve(
   };
 }
 
-export const ENV = Object.fromEntries(
-  Object.entries(env).filter(
-    ([key]) =>
-      !key.startsWith("VITEST") && key !== "NODE_ENV" && key !== "TEST",
-  ),
-);
-
 export async function stop(child: ChildProcess): Promise<void> {
   if (child.exitCode != null || child.signalCode != null) return;
   const exited = new Promise((resolve) => child.once("exit", resolve));
@@ -109,11 +102,12 @@ export async function stop(child: ChildProcess): Promise<void> {
 export function devServer(
   root: string,
   args: Array<string>,
+  variables: Record<string, string> = {},
 ): { child: ChildProcess; output: Array<string>; started: Promise<string> } {
   const output: Array<string> = [];
   const child = spawn(process.execPath, [CLI, "dev", ...args, "--port", "0"], {
     cwd: root,
-    env: ENV,
+    env: { ...env, ...variables },
     stdio: ["ignore", "pipe", "pipe"],
   });
   for (const stream of [child.stdout, child.stderr])
@@ -155,7 +149,7 @@ export function webServer(
   const announce = isAnnounced ? ["--import", ANNOUNCE] : [];
   const child = spawn(process.execPath, [...announce, script, ...args], {
     cwd: root,
-    env: { ...ENV, ...variables },
+    env: { ...env, ...variables },
     stdio: ["ignore", "pipe", "pipe"],
   });
   for (const stream of [child.stdout, child.stderr])

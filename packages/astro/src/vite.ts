@@ -6,8 +6,13 @@ import type {
   Origin,
 } from "@nativium/vite/integration";
 import type * as AstroApi from "astro";
-import type { Plugin } from "vite";
-import { NATIVE, nativeApi, scoped } from "@nativium/vite/integration";
+import type { Plugin, PluginOption, UserConfig } from "vite";
+import {
+  NATIVE,
+  nativeApi,
+  nativeAsClient,
+  scoped,
+} from "@nativium/vite/integration";
 import MagicString from "magic-string";
 import { once } from "node:events";
 import { createRequire } from "node:module";
@@ -22,6 +27,13 @@ const DIRECTIVES = ["load", "idle", "visible", "media", "only"];
 const ISLANDS = fileURLToPath(
   new URL(`islands${path.extname(import.meta.filename)}`, import.meta.url),
 );
+const CLIENT_GUARDS = [
+  "astro:vite-plugin-env",
+  "astro-env-plugin",
+  "astro-manifest-plugin",
+  "astro-content-virtual-mod-plugin",
+  "astro:actions",
+];
 const chunks = new Map<string, string>();
 
 function astroRequire(root: string): NodeJS.Require {
@@ -35,11 +47,31 @@ async function loadAstro(root: string): Promise<typeof AstroApi> {
   )) as typeof AstroApi;
 }
 
+function flatten(option: PluginOption): Array<Plugin> {
+  if (Array.isArray(option)) return option.flatMap((item) => flatten(item));
+  return option == null || option === false || option instanceof Promise
+    ? []
+    : [option];
+}
+
+function guardNative({ plugins }: UserConfig): void {
+  const found = flatten(plugins);
+  for (const name of CLIENT_GUARDS) {
+    const guard = found.find((plugin) => plugin.name === name);
+    if (guard == null)
+      throw new Error(
+        `the installed Astro has no plugin named ${name}, which keeps private variables and server code out of the app; install a version of Astro that @nativium/astro supports`,
+      );
+    nativeAsClient(guard);
+  }
+}
+
 function settings(): Plugin {
   return {
     name: "nativium:astro",
     enforce: "pre",
-    config(_, { mode }) {
+    config(config, { mode }) {
+      guardNative(config);
       if (mode === "test") return null;
       return {
         environments: {

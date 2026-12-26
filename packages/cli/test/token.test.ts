@@ -26,8 +26,8 @@ import {
   it,
   vi,
 } from "vitest";
-import { ENV, stop } from "./frameworks/harness.ts";
-import { copyApp } from "./frameworks/release.ts";
+import { stop } from "./frameworks/harness.ts";
+import { copyApp, env as shared } from "./frameworks/release.ts";
 
 const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 const fixtures = new URL("../../core/test/fixtures/", import.meta.url);
@@ -37,7 +37,7 @@ const root = mkdtempSync(
 );
 cpSync(fileURLToPath(new URL("errors", fixtures)), root, { recursive: true });
 writeFileSync(`${root}/main.ts`, "document.body.innerHTML = `<p>one</p>`;\n");
-const { NATIVIUM_DEV_TOKEN: _, ...env } = ENV;
+const { NATIVIUM_DEV_TOKEN: _, ...env } = shared;
 const file = path.join(root, ".nativium", "token");
 const running: Array<ChildProcess> = [];
 

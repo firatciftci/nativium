@@ -2,6 +2,7 @@ import type { TestProject } from "vitest/node";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  appendFileSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -31,7 +32,8 @@ export const hermesKey = existsSync(stamp)
   : "";
 export const env = Object.fromEntries(
   Object.entries(process.env).filter(
-    ([name]) => !/^(?:VITEST|NODE_ENV$|TEST$|MODE$)/.test(name),
+    ([name]) =>
+      !/^(?:VITEST|NODE_ENV$|TEST$|MODE$|SSR$|DEV$|PROD$|BASE_URL$)/.test(name),
   ),
 );
 
@@ -44,7 +46,10 @@ declare module "vitest" {
 export function releaseTooling(): string {
   return (
     treeHash(root, ["packages", "pnpm-lock.yaml", ":!packages/*/test/**"]) +
-    treeHash(root, ["packages/cli/test/fixtures/vm/bundle.ts"])
+    treeHash(root, [
+      "packages/cli/test/fixtures/vm/bundle.ts",
+      "packages/cli/test/frameworks/release.ts",
+    ])
   );
 }
 
@@ -89,9 +94,12 @@ export async function withLock<T>(
   }
 }
 
+export const SECRET = "planted-secret-value";
+export const MARKER = "planted-reader";
+export const VARIABLES = { PLANTED_IN_SHELL: SECRET };
 const slots = { free: 4, waiting: new Array<() => void>() };
 
-async function bundle(app: string, outDir: string): Promise<void> {
+export async function bundle(app: string, outDir: string): Promise<void> {
   if (slots.free === 0) {
     await new Promise<void>((resolve) => {
       slots.waiting.push(resolve);
@@ -102,7 +110,7 @@ async function bundle(app: string, outDir: string): Promise<void> {
   try {
     await promisify(execFile)(process.execPath, [bundler, app, outDir], {
       cwd: app,
-      env,
+      env: { ...env, ...VARIABLES },
       maxBuffer: 64 * 1024 * 1024,
     });
   } finally {
@@ -146,6 +154,56 @@ export function holdWatchdog(timeout: number): void {
   ).holdTestWatchdog?.(timeout);
 }
 
+const READERS = {
+  angular: "src/main.ts",
+  astro: "src/components/Counter.tsx",
+  "astro-static": "src/components/Counter.tsx",
+  lit: "src/main.ts",
+  next: "app/counter.tsx",
+  nuxt: "app/pages/index.vue",
+  preact: "src/main.tsx",
+  react: "src/main.tsx",
+  "react-router": "app/routes/home.tsx",
+  solid: "src/main.tsx",
+  svelte: "src/main.ts",
+  sveltekit: "src/routes/+page.svelte",
+  "tanstack-start": "src/routes/index.tsx",
+  vue: "src/main.ts",
+};
+
+type Framework = keyof typeof READERS;
+
+const FRAMEWORKS = Object.keys(READERS) as Array<Framework>;
+
+export function plant(copy: string, name: Framework, more = ""): void {
+  const reader = path.join(copy, READERS[name]);
+  const planted = path.relative(path.dirname(reader), copy);
+  writeFileSync(
+    reader,
+    readFileSync(reader, "utf8").replace(
+      /^(?:"use client";|<script[^>]*>)?/u,
+      (start) => `${start}\nimport "${planted}/planted";\n`,
+    ),
+  );
+  writeFileSync(
+    path.join(copy, "planted.ts"),
+    `// @ts-nocheck
+const inProcess = typeof process === "undefined" ? [] : [
+  process.env.PLANTED_IN_FILE,
+  process.env.PLANTED_IN_SHELL,
+];
+globalThis.planted = JSON.stringify([
+  "${MARKER}",
+  import.meta.env.PLANTED_IN_FILE,
+  import.meta.env.PLANTED_IN_SHELL,
+  import.meta.env,
+  inProcess,
+]);
+${more}`,
+  );
+  appendFileSync(path.join(copy, ".env"), `PLANTED_IN_FILE=${SECRET}\n`);
+}
+
 export async function releaseBuild(app: string): Promise<string> {
   const entry = entryOf(app);
   const done = path.join(entry, "done");
@@ -156,6 +214,10 @@ export async function releaseBuild(app: string): Promise<string> {
     rmSync(entry, { recursive: true, force: true });
     const copy = path.join(entry, "app");
     copyApp(app, copy);
+    const framework = FRAMEWORKS.find(
+      (name) => app === path.join(root, "frameworks", name),
+    );
+    if (framework != null) plant(copy, framework);
     if (
       path.basename(path.dirname(app)) === "apps" &&
       !existsSync(path.join(copy, "tsconfig.json"))
