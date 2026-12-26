@@ -36,6 +36,7 @@ const native = binding as {
 
 const FRAME = 1000 / 60;
 const KEPT_MS = 30_000;
+const LAST_WRITES_MS = 3000;
 const hostListeners = new WeakSet<object>();
 const DYNAMIC_IMPORT = /\bimport\s*\(/;
 const EVENTS = 2;
@@ -243,13 +244,21 @@ export class HeadlessHost {
     run.onRejection = null;
   }
 
+  private async finishWrites({ host }: Run): Promise<void> {
+    const end = performance.now() + LAST_WRITES_MS;
+    do await new Promise((resolve) => setImmediate(resolve));
+    while (performance.now() < end && host?.finishWrites?.() === true);
+  }
+
   private async restart(page: string | null): Promise<void> {
-    this.stop(this.run);
+    const left = this.run;
+    this.stop(left);
     for (const run of this.prerenders.values()) this.stop(run);
     this.prerenders.clear();
     const run = newRun(page);
     this.run = run;
     try {
+      await this.finishWrites(left);
       await this.launch(run);
     } catch (error) {
       if (run.isAlive) throw error;
@@ -283,6 +292,7 @@ export class HeadlessHost {
     if (run?.host?.activate == null) return false;
     this.prerenders.delete(url);
     this.stop(this.run);
+    void this.finishWrites(this.run);
     for (const other of this.prerenders.values()) this.stop(other);
     this.prerenders.clear();
     run.isPrerender = false;

@@ -16,7 +16,15 @@ export interface StorageHost {
     limit: number | null,
     isReverse: boolean,
   ): Promise<ArrayBuffer>;
-  write(origin: string, ops: ArrayBuffer, isStrict: boolean): Promise<void>;
+  readNow(
+    origin: string,
+    ranges: ArrayBuffer,
+    limit: number | null,
+    isReverse: boolean,
+  ): ArrayBuffer;
+  write(origin: string, ops: ArrayBuffer, isStrict: boolean): number;
+  written(id: number): Promise<void>;
+  writtenNow(id: number): void;
   estimate(origin: string): StoreEstimate;
 }
 

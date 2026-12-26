@@ -208,6 +208,8 @@ export class HeadlessWeb {
   private emitter: Emit | null = null;
   private readonly uploads = new Map<number, Upload>();
   private readonly sockets = new Map<number, WebSocket>();
+  private readonly failedWrites = new Map<number, unknown>();
+  private writes = 0;
   private readonly session: Map<string, Map<string, string>>;
   private readonly sharing: Array<(isDone: boolean) => void> = [];
   private readonly owner = windowOwner();
@@ -456,6 +458,11 @@ export class HeadlessWeb {
     setTimeout(() => this.emit("sn.sockets", "sent", { id, size }), 0);
   }
 
+  private written(id: number): void {
+    const failure = this.failedWrites.get(id);
+    if (failure !== undefined) throw failure;
+  }
+
   stubs(): Record<string, HeadlessStub> {
     return {
       "sn.fs": this.fileSystem,
@@ -482,14 +489,27 @@ export class HeadlessWeb {
           limit: number | null,
           isReverse: boolean,
         ) => this.later(() => this.readStore(origin, data, limit, isReverse)),
-        write: async (origin: string, data: ArrayBuffer, isStrict: boolean) =>
-          this.later(() => {
+        readNow: (
+          origin: string,
+          data: ArrayBuffer,
+          limit: number | null,
+          isReverse: boolean,
+        ) => this.readStore(origin, data, limit, isReverse),
+        write: (origin: string, data: ArrayBuffer, isStrict: boolean) => {
+          this.writes += 1;
+          try {
             dataStore(this.data).write(
               origin,
               decodeWrite(new Uint8Array(data)),
               isStrict,
             );
-          }),
+          } catch (error) {
+            this.failedWrites.set(this.writes, error);
+          }
+          return this.writes;
+        },
+        written: async (id: number) => this.later(() => this.written(id)),
+        writtenNow: (id: number) => this.written(id),
         estimate: (origin: string) => dataStore(this.data).estimate(origin),
       },
       "sn.clipboard": {

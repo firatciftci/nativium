@@ -655,6 +655,7 @@ struct Input {
 
 @end
 
+constexpr CFTimeInterval LastWritesSeconds = 3;
 constexpr uint32_t TickEvents = 2;
 constexpr uint32_t TickChanged = 4;
 
@@ -1172,6 +1173,15 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   [_link invalidate];
   _link = nil;
   postJs(^{
+    bool isWriting = true;
+    CFTimeInterval end = CACurrentMediaTime() + LastWritesSeconds;
+    while (isWriting && CACurrentMediaTime() < end) {
+      isWriting = false;
+      enter(self, [&](jsi::Runtime &rt) {
+        jsi::Value value = callHost(rt, "finishWrites");
+        isWriting = value.isBool() && value.getBool();
+      });
+    }
     _workers->terminateAll();
     sn_ports_detach(_ports);
     _units->close();

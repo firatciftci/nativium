@@ -12,6 +12,8 @@ declare const FDBRequest: typeof IDBRequest;
 declare const FDBTransaction: typeof IDBTransaction;
 declare const FDBVersionChangeEvent: typeof IDBVersionChangeEvent;
 declare const forceCloseDatabase: (db: typeof FDBDatabase) => void;
+declare const queueTask: (task: () => void) => void;
+declare const runTask: () => boolean;
 
 export default fakeIndexedDB;
 
@@ -30,4 +32,6 @@ export {
     FDBTransaction as IDBTransaction,
     FDBVersionChangeEvent as IDBVersionChangeEvent,
     forceCloseDatabase,
+    queueTask,
+    runTask,
 };

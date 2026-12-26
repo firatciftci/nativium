@@ -25,6 +25,14 @@ export type DataStore = {
   write: (ops: Array<StoreOp>, options?: WriteOptions) => Promise<void>;
   estimate: () => Estimate;
 };
+export type SentWrite = { done: () => Promise<void>; doneNow: () => void };
+export type HostDataStore = DataStore & {
+  send: (ops: Array<StoreOp>, options?: WriteOptions) => SentWrite;
+  readRangesNow: (
+    ranges: Array<Range>,
+    options?: ReadOptions,
+  ) => Array<Array<Entry>>;
+};
 
 const OPS = { put: 0, delete: 1, range: 2 } as const;
 

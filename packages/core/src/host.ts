@@ -75,6 +75,7 @@ export type Host = Backend & {
   ) => string | null;
   dialogPause?: () => void;
   dialogResume?: () => boolean;
+  finishWrites?: () => boolean;
   paused?: Host;
   isInPageCall?: () => boolean;
   wordBreaks?: (text: string) => Array<number>;

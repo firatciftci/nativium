@@ -52,6 +52,7 @@ constexpr const char* TAG = "Nativium";
 constexpr int STRIDE = 110;
 constexpr int SLOTS = 6;
 constexpr uint32_t NONE = UINT32_MAX;
+constexpr double LAST_WRITES_MS = 3000;
 constexpr uint32_t TICK_EVENTS = 2;
 constexpr uint32_t TICK_CHANGED = 4;
 
@@ -3490,6 +3491,15 @@ void Host::open() {
 
 void Host::close() {
   JNIEnv* e = env();
+  bool isWriting = true;
+  const double end = now() + LAST_WRITES_MS;
+  while (isWriting && now() < end) {
+    isWriting = false;
+    enter([&] {
+      jsi::Value value = callBridge("finishWrites");
+      isWriting = value.isBool() && value.getBool();
+    });
+  }
   workers->terminateAll();
   sn_ports_detach(ports);
   units->close();

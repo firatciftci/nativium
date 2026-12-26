@@ -1,5 +1,6 @@
-import type { DataStore, Entry, StoreOp } from "#web/data-store";
+import type { Entry, HostDataStore, StoreOp } from "#web/data-store";
 import type { Key } from "#web/keys";
+import { nativeHost } from "#connection";
 import {
   forceCloseDatabase,
   IDBCursor,
@@ -14,13 +15,17 @@ import {
   IDBRequest,
   IDBTransaction,
   IDBVersionChangeEvent,
+  queueTask,
+  runTask,
 } from "#vendor/fake-indexeddb/index.js";
 import { deserialize, serialize } from "#web/clone";
 import { successor } from "#web/data-store";
 import { domStringList } from "#web/dom-string-list";
+import { report } from "#web/events";
 import { idbError } from "#web/idb-errors";
 import { encodeKey, fromCodeUnits, KeyBuilder, KeyReader } from "#web/keys";
 import { failures, translateErrors } from "./errors.ts";
+import { LastStore } from "./last-store.ts";
 
 type RawRecord = { key: Key; value: unknown };
 type KeyRange = {
@@ -166,6 +171,7 @@ const CHUNK = 64;
 const MAX_READAHEAD = 4096;
 const PREFETCH = 512;
 const CACHE_SIZE = 8 * 1024 * 1024;
+const LAST_MS = 1000;
 const WRITES = new Set(["storeRecord", "deleteRecord", "clear"]);
 const CURSOR_FIELDS = [
   "_position",
@@ -741,6 +747,8 @@ function hookBinds(prototype: object, names: Array<string>): void {
   }
 }
 
+const held = new WeakSet<object>();
+
 class Persistence {
   private readonly ids = new WeakMap<object, number>();
   private readonly databases = new WeakMap<RawDatabase, DatabaseState>();
@@ -748,18 +756,22 @@ class Persistence {
   private readonly shared: Shared = { tick: 0, caches: new Set() };
   private loading = 0;
   private classes: Constructors | null = null;
+  private last: {
+    transactions: Array<RawTransaction>;
+    deadline: number;
+  } | null = null;
 
   opened: Map<string, RawDatabase> | null = null;
-  readonly store: DataStore;
+  readonly store: LastStore;
   readonly constructors: Promise<Constructors>;
   readonly budget: number;
 
   constructor(
-    store: DataStore,
+    store: HostDataStore,
     constructors: Promise<Constructors>,
     budget: number,
   ) {
-    this.store = store;
+    this.store = new LastStore(store);
     this.budget = budget;
     this.constructors = this.install(constructors);
   }
@@ -1174,6 +1186,24 @@ class Persistence {
     return database;
   }
 
+  private running(): Array<RawTransaction> {
+    return Array.from(this.opened?.values() ?? [], ({ transactions }) =>
+      transactions.filter(({ _state }) => _state !== "finished"),
+    ).flat();
+  }
+
+  private beginLast(): boolean {
+    const transactions = this.running().filter(
+      ({ mode }) => mode !== "readonly",
+    );
+    if (transactions.length === 0) return false;
+    this.last = { transactions, deadline: performance.now() + LAST_MS };
+    for (const transaction of transactions)
+      if (held.has(transaction)) transaction._abort(null);
+    this.store.finish();
+    return true;
+  }
+
   owns(database: RawDatabase): boolean {
     return this.databases.has(database);
   }
@@ -1231,6 +1261,21 @@ class Persistence {
     state.isNew = false;
   }
 
+  finishWrites(): boolean {
+    if (this.last == null) return this.beginLast();
+    const { transactions, deadline } = this.last;
+    if (transactions.every(({ _state }) => _state === "finished")) return false;
+    if (performance.now() > deadline)
+      for (const transaction of this.running())
+        if (transaction._state !== "committing") transaction._abort(null);
+    try {
+      return runTask();
+    } catch (error) {
+      reportEach(error);
+      return true;
+    }
+  }
+
   async remove(name: string): Promise<void> {
     await this.store.write([
       { type: "delete", key: metaKey(name) },
@@ -1284,7 +1329,6 @@ class Persistence {
 const owners = new WeakMap<RawDatabase, Persistence>();
 const factories = new WeakMap<object, Persistence>();
 const committing = new WeakSet<object>();
-const held = new WeakSet<object>();
 const parked = new WeakSet<object>();
 
 export function schemaOf(connection: object): DatabaseSchema {
@@ -1317,9 +1361,9 @@ export function activate(transaction: object): void {
 
 export function wake(transaction: object): void {
   if (!parked.delete(transaction)) return;
-  setTimeout(() => {
+  queueTask(() => {
     (transaction as RawTransaction)._start();
-  }, 0);
+  });
 }
 
 export function release(transaction: object): void {
@@ -1379,6 +1423,12 @@ function forceClose(transaction: RawTransaction): void {
   }
 }
 
+function reportEach(failure: unknown): void {
+  const errors: Array<unknown> =
+    failure instanceof AggregateError ? failure.errors : [failure];
+  for (const error of errors) report(error);
+}
+
 async function finish(
   persistence: Persistence,
   transaction: RawTransaction,
@@ -1395,7 +1445,12 @@ async function finish(
     forceClose(transaction);
     return;
   }
-  if (transaction._state !== "finished") start.call(transaction);
+  if (transaction._state === "finished") return;
+  try {
+    start.call(transaction);
+  } catch (error) {
+    reportEach(error);
+  }
 }
 
 async function resume(
@@ -1659,13 +1714,15 @@ for (const [type, name] of [
 }
 
 export function createIndexedDB(
-  store: DataStore,
+  store: HostDataStore,
   cacheSize = CACHE_SIZE,
 ): IndexedDBGlobals {
   const persistence = new Persistence(store, capture(), cacheSize);
   const indexedDB = new IDBFactory();
   Reflect.set(indexedDB, "_databases", new Databases(persistence));
   factories.set(indexedDB, persistence);
+  const host = nativeHost();
+  if (host != null) host.finishWrites = () => persistence.finishWrites();
   return {
     indexedDB,
     IDBCursor,

@@ -752,6 +752,58 @@ try {
     cached === "1000,newer",
     cached,
   );
+
+  const leave = async (isFull: boolean): Promise<[unknown, unknown]> => {
+    await relaunch();
+    await evaluate(`openNotes().then((db) => {
+      addEventListener("pagehide", () => {
+        const transaction = db.transaction("notes", "readwrite");
+        const store = transaction.objectStore("notes");
+        for (let key = 1000; key < 1200; key++) {
+          const reading = store.get(key);
+          reading.onsuccess = () => store.put(reading.result + " read", key);
+        }
+        for (const type of ["complete", "abort"])
+          transaction.addEventListener(type, () => localStorage.setItem("ends", localStorage.getItem("ends") + type));
+        localStorage.setItem("ends", "left ");
+      });
+    })`);
+    if (isFull) plantFull(files.data, "entries");
+    await evaluate(
+      'globalThis.isOld = true; localStorage.removeItem("ends"); setTimeout(() => location.reload(), 200); true',
+    );
+    if (
+      !(await isEventually(
+        async () =>
+          (await evaluate(`globalThis.isOld == null && ${READY}`)) === true,
+        30_000,
+      ))
+    )
+      throw new Error("the app didn't reload");
+    if (isFull) freeSpace(files.data);
+    await evaluate(HELPERS);
+    return [
+      await evaluate(
+        'openNotes().then((db) => settle(db.transaction("notes").objectStore("notes").getAll(IDBKeyRange.bound(1000, 1199)))).then((all) => [...new Set(all.map((note) => note.split(" read").length - 1))].join())',
+      ),
+      await evaluate('item("ends")'),
+    ];
+  };
+
+  await evaluate(HELPERS);
+  await evaluate("fillNotes(200)");
+  const [once] = await leave(false);
+  check(
+    "IndexedDB keeps 200 writes that each wait for a read, begun as the page leaves",
+    once === "1",
+    once,
+  );
+  const [still, ends] = await leave(true);
+  check(
+    "those writes don't complete when the disk is full",
+    still === "1" && (ends === "left " || ends === "left abort"),
+    `written ${String(still)} times, ${String(ends)}`,
+  );
 } finally {
   await dev.close();
   try {

@@ -1,4 +1,12 @@
-import type { DataStore, Entry, Range, ReadOptions } from "./data-store.ts";
+import type {
+  Entry,
+  HostDataStore,
+  Range,
+  ReadOptions,
+  SentWrite,
+  StoreOp,
+  WriteOptions,
+} from "./data-store.ts";
 import type { EventInit } from "./events.ts";
 import {
   decodeEntries,
@@ -324,33 +332,52 @@ export function sessionBackend(origin: string): StorageBackend | null {
   };
 }
 
-export function hostDataStore(origin: string): DataStore | null {
+function wire(
+  ranges: Array<Range>,
+  options?: ReadOptions,
+): [ArrayBuffer, number | null, boolean] {
+  return [
+    frame(ranges.flat()).buffer,
+    options?.limit ?? null,
+    options?.isReverse === true,
+  ];
+}
+
+function parsed(reply: ArrayBuffer): Array<Array<Entry>> {
+  return splitEntries(decodeEntries(new Uint8Array(reply)));
+}
+
+export function hostDataStore(origin: string): HostDataStore | null {
   if (!Host.supported) return null;
   const readRanges = async (
     ranges: Array<Range>,
     options?: ReadOptions,
-  ): Promise<Array<Array<Entry>>> => {
-    const reply = await Host.read(
+  ): Promise<Array<Array<Entry>>> =>
+    parsed(await Host.read(origin, ...wire(ranges, options)));
+  const send = (ops: Array<StoreOp>, options?: WriteOptions): SentWrite => {
+    const id = Host.write(
       origin,
-      frame(ranges.flat()).buffer,
-      options?.limit ?? null,
-      options?.isReverse === true,
+      encodeWrite(ops).buffer,
+      options?.isStrict === true,
     );
-    return splitEntries(decodeEntries(new Uint8Array(reply)));
+    return {
+      done: async () => Host.written(id),
+      doneNow: () => {
+        Host.writtenNow(id);
+      },
+    };
   };
   return {
+    send,
     readRanges,
+    readRangesNow: (ranges, options) =>
+      parsed(Host.readNow(origin, ...wire(ranges, options))),
     read: async (lower, upper, options) => {
       const [entries] = await readRanges([[lower, upper]], options);
       return entries ?? [];
     },
     write: async (ops, options) => {
-      if (ops.length === 0) return;
-      await Host.write(
-        origin,
-        encodeWrite(ops).buffer,
-        options?.isStrict === true,
-      );
+      if (ops.length > 0) await send(ops, options).done();
     },
     estimate: () => Host.estimate(origin),
   };

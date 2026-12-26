@@ -47,6 +47,14 @@ await db.add("notes", { text: "Buy milk", created: new Date() });
 
 Once a transaction completes, its data is on disk and survives even if the system kills the app a moment later. Because records are read only when you request them, a database can be much larger than the phone's memory.
 
+A transaction that's still running when the page reloads, navigates, or closes finishes first, if that takes less than a second. After a second, only the transactions that called `commit()` go on, and the others are aborted. No new transaction starts then, so if you await saves one after another, the page can close before the later ones. Put them in one transaction:
+
+```ts
+const tx = db.transaction("notes", "readwrite");
+for (const note of notes) tx.store.put(note);
+await tx.done;
+```
+
 ## Files
 
 Store a file as a `Blob` in IndexedDB, then create a URL from it to display the file:

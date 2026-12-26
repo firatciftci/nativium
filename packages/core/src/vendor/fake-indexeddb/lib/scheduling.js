@@ -33,7 +33,15 @@ const doSetTimeout = fn => setTimeout(fn, 0);
 // transactions are marked as not active when the event loop runs. The next
 // tick queue and microtask queue run within the current event loop macrotask,
 // so they'd process database operations too quickly.
+const tasks = [];
+export const runTask = () => {
+  const fn = tasks.shift();
+  if (fn === undefined) return false;
+  fn();
+  return true;
+};
 export const queueTask = fn => {
   const setImmediate = globalThis.setImmediate || getSetImmediateFromJsdom() || schedulerPostTask || doSetTimeout;
-  setImmediate(fn);
+  tasks.push(fn);
+  setImmediate(runTask);
 };

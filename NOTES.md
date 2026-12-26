@@ -380,6 +380,17 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - A database whose rows were read but can't be parsed doesn't open, and `databases()` leaves it out if the bad row is the schema. `deleteDatabase()` still deletes it, so its name can be used again, and reports an `oldVersion` of 0, as Chromium does for a database it couldn't open and had to create again. Chromium deletes a corrupted database when it opens it. We don't, because the records may still be readable.
 - `deleteDatabase()` succeeds only once the store has deleted the records. If that write fails, the request reports `UnknownError` and the database stays usable.
 
+### 2026-12-26: A page's last IndexedDB transactions finish before it closes
+
+- A transaction runs over several tasks, and a closed page gets no new ones, so a write made just before a reload, a navigation, or a close could be lost, even with `commit()`.
+- In Chromium, one transaction whose `commit()` ran in a `pagehide` listener is kept when the page navigates, and one without `commit()` is lost. With more transactions there, the answer changes from run to run. In an ordinary task that then leaves the page, every write is kept, a read followed by a write included, because the old page runs on until the new one commits. `last-writes.test.ts` compares with Chromium where it always answers the same. In `pagehide` our own rule is that every transaction is kept.
+- Now each host calls `finishWrites()` on the JavaScript thread before it frees the runtime, again and again until it returns false, and runs the microtasks in between. Each call runs one task of the library's own queue (`runTask` in the vendored `lib/scheduling.js`), so the page's timers and other events don't run anymore. A listener that throws is reported, and the next task runs. Only the read-write transactions that exist at that moment finish, so saves that wait for one another across transactions can lose the later ones.
+- After a second, every transaction that hasn't called `commit()` is aborted, the read-only ones too, because one that always asks for more also holds up the committed writes behind it. That second is on the page's own clock, which a driver can pause and a page can replace, so all three hosts also end the loop after three seconds of their own clock, whatever is left. The loop ends as soon as every transaction has ended, so the last ones that are aborted get no `abort` event.
+- A read that isn't in memory would answer in a task that never comes, so these reads wait for the disk (`readNow`). A write is handed to the store's own queue before the call returns, so nothing overtakes it, and its result is asked for separately: `written` answers later, and `writtenNow` waits. So a `complete` event always means that the write succeeded, also while the page closes, and a transaction whose write fails is aborted.
+- While a page closes, the UI thread waits for the disk in `readNow` and `writtenNow`. That's so on iOS too, where JavaScript has its own thread, because a module's synchronous call runs on the UI thread. On an iOS simulator the whole step took 0.7 ms for a busy page that left with its writes open, and 0.15 ms with nothing left to write. On an Android emulator nothing was left by then, and it took under 0.1 ms. With 2,000 writes that each waited for the one before, it took 102 to 144 ms on both. The one second and the three seconds are checked only between two tasks, so one slow read, write, or listener can pass them.
+- Beyond Chromium, a transaction without `commit()` in `pagehide` is kept too, and `success` events of the last transactions come after `pagehide`, not before it.
+- Not covered: an `indexedDB.open()` that hasn't answered when the page closes, and a transaction that a worker holds open, which is aborted.
+
 ### 2026-12-25: A page's modules close after its last work
 
 - When a page closed, both hosts refused module calls at once, but JavaScript's queue still held work from before: the rest of a running task, a touch, or the handlers of visibilitychange and pagehide. A save there (secure storage, a module of the app's own, and `sessionStorage`, which is a module call too) threw, so the data was lost.
@@ -389,7 +400,6 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - An asynchronous method that a late call starts always begins, on both platforms, and is then canceled. Android dropped such a method before it began. Secure storage's writes ignore the cancellation.
 - On Android, a module's `context` is the app's own context after the module has closed. It used to throw, so an app crashed when its module posted work that read `context` and the page closed first.
 - An iOS page has its own `NativeModules` now, since the old page's modules and the new page's exist at the same time. What outlives the view (the origin, the window's id, and the data store) is in `NativePage`.
-- IndexedDB still loses a write made in the last task. Its transactions need several tasks to commit, and a closed page gets no new ones.
 
 ### 2026-12-22: On Android, a page outlives its own running JavaScript
 

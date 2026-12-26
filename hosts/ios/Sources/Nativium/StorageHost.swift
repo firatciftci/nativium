@@ -1,6 +1,27 @@
 import Foundation
+import Synchronization
+
+private final class Written: Sendable {
+  let failure = Mutex<Error?>(nil)
+  let done = DispatchGroup()
+
+  init() {
+    done.enter()
+  }
+
+  func finish(_ error: Error?) {
+    failure.withLock { $0 = error }
+    done.leave()
+  }
+
+  func check() throws {
+    if let failure = failure.withLock({ $0 }) { throw failure }
+  }
+}
 
 final class StorageHost: SnStorageSpec {
+  private var writes: Dictionary<Double, Written> = [:]
+  private var last = 0.0
   private var window: WindowState { Restoration.of(nativePage) }
 
   func session(origin: String) -> [String: String] {
@@ -32,13 +53,40 @@ final class StorageHost: SnStorageSpec {
     }
   }
 
-  @MainActor func write(origin: String, ops: Data, isStrict: Bool) async throws {
-    let store = try store()
-    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-      store.write(ops, isStrict: isStrict) { failure in
-        if let failure { continuation.resume(throwing: Self.error(failure)) } else { continuation.resume() }
-      }
+  func readNow(origin: String, ranges: RawSpan, limit: Double?, isReverse: Bool) throws -> Data {
+    let answer = Mutex<Result<Data, Error>>(.success(Data()))
+    let isDone = DispatchSemaphore(value: 0)
+    let wanted = ranges.withUnsafeBytes { Data($0) }
+    try store().read(wanted, limit: limit.map { Int($0) }, isReverse: isReverse) { result in
+      answer.withLock { $0 = result.mapError(Self.error) }
+      isDone.signal()
     }
+    isDone.wait()
+    return try answer.withLock { $0 }.get()
+  }
+
+  func write(origin: String, ops: RawSpan, isStrict: Bool) throws -> Double {
+    let store = try store()
+    let written = Written()
+    store.write(ops.withUnsafeBytes { Data($0) }, isStrict: isStrict) { written.finish($0.map(Self.error)) }
+    last += 1
+    writes[last] = written
+    return last
+  }
+
+  @MainActor func written(id: Double) async throws {
+    guard let written = writes[id] else { return }
+    await withCheckedContinuation { continuation in
+      written.done.notify(queue: .main) { continuation.resume() }
+    }
+    try written.check()
+    writes[id] = nil
+  }
+
+  func writtenNow(id: Double) throws {
+    guard let written = writes.removeValue(forKey: id) else { return }
+    written.done.wait()
+    try written.check()
   }
 
   func estimate(origin: String) throws -> StoreEstimate {
