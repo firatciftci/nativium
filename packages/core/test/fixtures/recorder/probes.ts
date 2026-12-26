@@ -294,21 +294,28 @@ export async function slices(): Promise<unknown> {
   const stream = await make(true, true);
   const codes: Array<number> = [];
   const recorder = new MediaRecorder(stream);
-  recorder.addEventListener("dataavailable", (event) =>
-    codes.push(event.timecode),
-  );
+  const enough = new Promise<void>((resolve) => {
+    recorder.addEventListener("dataavailable", (event) => {
+      codes.push(event.timecode);
+      if (codes.length === 5) resolve();
+    });
+  });
   const done = new Promise((resolve) =>
     recorder.addEventListener("stop", resolve),
   );
   recorder.start(200);
-  await wait(1100);
+  await Promise.race([enough, wait(20_000)]);
+  const sliced = codes.slice(0, 5);
   recorder.stop();
   await done;
   for (const track of stream.getTracks()) track.stop();
   return [
     codes[0],
-    codes.length >= 4,
+    sliced.length,
     codes.every((code, index) => index === 0 || code > (codes[index - 1] ?? 0)),
+    sliced.every(
+      (code, index) => index === 0 || code - (codes[index - 1] ?? 0) >= 199,
+    ),
   ];
 }
 
