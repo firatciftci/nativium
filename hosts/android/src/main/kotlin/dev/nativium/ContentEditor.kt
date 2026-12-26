@@ -2,6 +2,7 @@ package dev.nativium
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.text.Editable
@@ -143,7 +144,7 @@ internal class ContentEditor(
     outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI or action()
     outAttrs.initialSelStart = start
     outAttrs.initialSelEnd = end
-    outAttrs.setInitialSurroundingText(mirror)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) outAttrs.setInitialSurroundingText(mirror)
     return Connection().also { connection = it }
   }
 

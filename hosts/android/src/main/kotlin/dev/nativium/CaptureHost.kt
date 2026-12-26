@@ -154,7 +154,7 @@ internal class CaptureHost : SnCaptureSpec() {
 
   @Suppress("DEPRECATION")
   private fun rotation(): Int {
-    val display = (activity?.display ?: context.getSystemService(WindowManager::class.java)?.defaultDisplay)
+    val display = nativeView?.display ?: context.getSystemService(WindowManager::class.java)?.defaultDisplay
     return when (display?.rotation) {
       Surface.ROTATION_90 -> 90
       Surface.ROTATION_180 -> 180

@@ -16,11 +16,13 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import android.view.accessibility.AccessibilityNodeProvider
 import android.widget.TextView
+import androidx.core.R as Core
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.WeakHashMap
 
 private const val HOST = View.NO_ID
 private const val TEXT = 1
@@ -83,7 +85,24 @@ private val NAMED_FROM_CONTENT_ROLES = setOf(
 private val CONTROL_ROLES = setOf("listbox", "treegrid", "treeitem", "scrollbar")
 private val OPEN_LEAVES = setOf(CHECKBOX, RADIO, SWITCH, TAB, OPTION, MENU_ITEM)
 private val RANGES = setOf("scrollbar", "separator")
-private const val CUSTOM_ACTION_BASE = 0x00f0_0000
+private val CUSTOM_ACTIONS = listOf(
+  Core.id.accessibility_custom_action_0, Core.id.accessibility_custom_action_1,
+  Core.id.accessibility_custom_action_2, Core.id.accessibility_custom_action_3,
+  Core.id.accessibility_custom_action_4, Core.id.accessibility_custom_action_5,
+  Core.id.accessibility_custom_action_6, Core.id.accessibility_custom_action_7,
+  Core.id.accessibility_custom_action_8, Core.id.accessibility_custom_action_9,
+  Core.id.accessibility_custom_action_10, Core.id.accessibility_custom_action_11,
+  Core.id.accessibility_custom_action_12, Core.id.accessibility_custom_action_13,
+  Core.id.accessibility_custom_action_14, Core.id.accessibility_custom_action_15,
+  Core.id.accessibility_custom_action_16, Core.id.accessibility_custom_action_17,
+  Core.id.accessibility_custom_action_18, Core.id.accessibility_custom_action_19,
+  Core.id.accessibility_custom_action_20, Core.id.accessibility_custom_action_21,
+  Core.id.accessibility_custom_action_22, Core.id.accessibility_custom_action_23,
+  Core.id.accessibility_custom_action_24, Core.id.accessibility_custom_action_25,
+  Core.id.accessibility_custom_action_26, Core.id.accessibility_custom_action_27,
+  Core.id.accessibility_custom_action_28, Core.id.accessibility_custom_action_29,
+  Core.id.accessibility_custom_action_30, Core.id.accessibility_custom_action_31,
+)
 private const val THROTTLE_MILLIS = 100L
 private const val OFFSCREEN = "AccessibilityNodeInfo.offscreen"
 private const val SCROLL_SHARE = "0.8"
@@ -233,6 +252,7 @@ internal class Accessibility(
   private val layouts = HashMap<Int, Layout>()
   private val grids = HashMap<Int, Grid>()
   private val providers = HashMap<Int, Provider>()
+  private val fieldProviders = WeakHashMap<View, Provider>()
   private val collections by lazy { roleCodes(COLLECTIONS) }
   private val listItems by lazy { roleCodes(ITEMS) }
   private val lists by lazy { roleCodes(LISTS) }
@@ -867,7 +887,7 @@ internal class Accessibility(
     return found != HOST
   }
 
-  private inner class FieldDelegate(private val id: Int, val provider: Provider) : View.AccessibilityDelegate() {
+  private inner class FieldDelegate(private val id: Int, private val provider: Provider) : View.AccessibilityDelegate() {
     override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
       super.onInitializeAccessibilityNodeInfo(host, info)
       val parent = layouts[provider.surface]?.parents?.get(id) ?: HOST
@@ -1146,7 +1166,10 @@ internal class Accessibility(
         (field as? SnFrameView)?.label = items[id]?.label ?: ""
         return field
       }
-      if ((field.accessibilityDelegate as? FieldDelegate)?.provider !== this) field.accessibilityDelegate = FieldDelegate(id, this)
+      if (fieldProviders[field] !== this) {
+        field.accessibilityDelegate = FieldDelegate(id, this)
+        fieldProviders[field] = this
+      }
       return field
     }
 
@@ -1270,9 +1293,7 @@ internal class Accessibility(
         info.addAction(AccessibilityAction.ACTION_LONG_CLICK)
       }
       if (enabled && owner.flags and DISABLED == 0) {
-        for ((index, action) in owner.customActions.withIndex()) {
-          info.addAction(AccessibilityAction(CUSTOM_ACTION_BASE + index, action.second))
-        }
+        for ((code, action) in CUSTOM_ACTIONS.zip(owner.customActions)) info.addAction(AccessibilityAction(code, action.second))
       }
       if (Build.VERSION.SDK_INT >= 36 && item.expanded != 0) {
         info.expandedState = if (item.expanded == 2) AccessibilityNodeInfo.EXPANDED_STATE_FULL else AccessibilityNodeInfo.EXPANDED_STATE_COLLAPSED
@@ -1357,7 +1378,7 @@ internal class Accessibility(
         }
         else -> {
           val owner = layout(surface).owners[virtualViewId] ?: virtualViewId
-          val custom = items[owner]?.customActions?.getOrNull(action - CUSTOM_ACTION_BASE) ?: return false
+          val custom = items[owner]?.customActions?.getOrNull(CUSTOM_ACTIONS.indexOf(action)) ?: return false
           perform(owner, "customAction", custom.first.toString())
         }
       }
@@ -1419,7 +1440,7 @@ internal class Accessibility(
           if (action.id == AccessibilityNodeInfo.ACTION_EXPAND) actions.put("expand")
           if (action.id == AccessibilityNodeInfo.ACTION_COLLAPSE) actions.put("collapse")
         }
-        for (action in info.actionList) if (action.id in CUSTOM_ACTION_BASE until 0x0100_0000) actions.put(action.label.toString())
+        for (action in info.actionList) if (action.id in CUSTOM_ACTIONS) actions.put(action.label.toString())
         if (actions.length() > 0) out.put("actions", actions)
       }
       var parent = layout(surface).parents[id]
