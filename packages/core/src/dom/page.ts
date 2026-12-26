@@ -34,13 +34,17 @@ function writeAttributes(to: SNElement, from: Parsed | undefined): void {
 
 function writePage(markup: string): void {
   const { documentElement, head, body } = document;
-  for (const element of [documentElement, head, body]) empty(element);
-  for (const element of [head, body]) replaceAll(element, []);
   const root = parse(markup).childNodes.find(
     (node): node is Parsed => node.nodeName === "html",
   );
+  empty(documentElement);
   writeAttributes(documentElement, root);
-  for (const element of [head, body]) {
+  const sections = [head, body].filter((element) => element != null);
+  for (const element of sections) {
+    empty(element);
+    replaceAll(element, []);
+  }
+  for (const element of sections) {
     const parsed = childOf(root, element.localName);
     writeAttributes(element, parsed);
     buildInto(element, parsed?.childNodes ?? [], {

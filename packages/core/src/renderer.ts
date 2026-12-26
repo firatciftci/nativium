@@ -1004,11 +1004,25 @@ const lifetimes = new FinalizationRegistry<number>((id) => {
 export function connect(backend: Host): void {
   if (connection.host === backend) return;
   connection.host = backend;
-  for (const child of nodesOf(roots().head)) {
-    detach(child);
-    styleChanged(child);
-  }
+  const left = [...nodesOf(roots().html)].filter(
+    (child) => child !== roots().head && child !== roots().body,
+  );
+  const isBodyGone = slots(roots().body).parent == null;
+  for (const parent of [roots().head, roots().html])
+    for (const child of nodesOf(parent)) {
+      detach(child);
+      styleChanged(child);
+    }
+  linkRoots();
   bridge.connect(backend);
+  for (const child of left) bridge.emit(OP.remove, slots(child).nodeId);
+  if (isBodyGone)
+    bridge.emit(
+      OP.insert,
+      slots(roots().html).nodeId,
+      slots(roots().body).nodeId,
+      NONE,
+    );
   bridge.emit(
     OP.createElement,
     slots(roots().head).nodeId,
@@ -4870,12 +4884,50 @@ function newElement(
 export const html = bridge.register(newElement(HTML_ID, "html"));
 export const body = bridge.register(newElement(BODY_ID, "body"));
 export const head = bridge.register(newElement(bridge.id(), "head"));
-slots(html).first = head;
-slots(html).last = body;
-slots(head).parent = html;
-slots(head).next = body;
-slots(body).parent = html;
-slots(body).prev = head;
+linkRoots();
+
+function linkRoots(): void {
+  slots(html).first = head;
+  slots(html).last = body;
+  slots(head).parent = html;
+  slots(head).next = body;
+  slots(body).parent = html;
+  slots(body).prev = head;
+}
+
+export function rootElementOf(owner: SNDocument): SNElement | null {
+  for (const child of documentNodes(owner))
+    if (child instanceof SNElement) return child;
+  return null;
+}
+
+export function headOf(owner: SNDocument): SNElement | null {
+  return htmlChild(rootElementOf(owner), "head");
+}
+
+export function bodyOf(owner: SNDocument): SNElement | null {
+  return htmlChild(rootElementOf(owner), "body", "frameset");
+}
+
+export function htmlChild(
+  parent: SNElement | null,
+  ...names: Array<string>
+): SNElement | null {
+  if (
+    parent == null ||
+    slots(parent).namespaceURI !== HTML_NAMESPACE ||
+    slots(parent).tag !== "html"
+  )
+    return null;
+  for (const child of nodesOf(parent))
+    if (
+      child instanceof SNElement &&
+      slots(child).namespaceURI === HTML_NAMESPACE &&
+      names.includes(slots(child).tag)
+    )
+      return child;
+  return null;
+}
 
 export const selection = new Selection(() => roots().document);
 const documentSelections = new WeakMap<SNDocument, Selection>();
@@ -5129,12 +5181,49 @@ export class SNDocument extends EventTarget {
     return animator().list(null, true);
   }
 
-  get head(): SNElement {
-    return head;
+  get head(): SNElement | null {
+    return headOf(this);
   }
 
-  get body(): SNElement {
-    return body;
+  get body(): SNElement | null {
+    return bodyOf(this);
+  }
+
+  set body(value: unknown) {
+    const context = "Failed to set the 'body' property on 'Document': ";
+    if (
+      value != null &&
+      !(
+        value instanceof SNElement &&
+        slots(value).namespaceURI === HTML_NAMESPACE
+      )
+    )
+      throw new TypeError(
+        `${context}Failed to convert value to 'HTMLElement'.`,
+      );
+    if (value == null)
+      throw new DOMException(
+        `${context}The 1st argument provided is either null, or an invalid HTMLElement object.`,
+        "HierarchyRequestError",
+      );
+    if (slots(value).tag !== "body" && slots(value).tag !== "frameset")
+      throw new DOMException(
+        `${context}The new body element is of type '${value.tagName}'. It must be either a 'BODY' or 'FRAMESET' element.`,
+        "HierarchyRequestError",
+      );
+    const old = bodyOf(this);
+    if (old === value) return;
+    if (old != null) {
+      old.replaceWith(value);
+      return;
+    }
+    const root = rootElementOf(this);
+    if (root == null)
+      throw new DOMException(
+        `${context}No document element exists.`,
+        "HierarchyRequestError",
+      );
+    root.append(value);
   }
 
   get firstElementChild(): SNElement {
@@ -5173,13 +5262,12 @@ export class SNDocument extends EventTarget {
     return slots(this).visibilityState === "hidden";
   }
 
-  get activeElement(): SNElement {
-    const found = retarget(activeElement(), this);
-    if (this === roots().document)
-      return found instanceof SNElement ? found : body;
-    return found instanceof SNElement && documentOf(found) === this
+  get activeElement(): SNElement | null {
+    const found = focus.element == null ? null : retarget(focus.element, this);
+    return found instanceof SNElement &&
+      (this === roots().document || documentOf(found) === this)
       ? found
-      : this.body;
+      : bodyOf(this);
   }
 
   get title(): string {
@@ -6322,7 +6410,7 @@ function roots(): {
 }
 
 function scrollerOf(element: SNElement): SNElement | null {
-  if (element === body) return html;
+  if (element === bodyOf(document)) return html;
   if (hostedFrames.has(element)) return null;
   const owner = ownerOf(element);
   const host = frameHosts.get(owner);
@@ -7035,8 +7123,9 @@ export function scrollports(
 ): Array<[SNElement, DOMRectLike]> {
   bridge.flush();
   const out: Array<[SNElement, DOMRectLike]> = [];
+  const page = bodyOf(document);
   let current = flatParentElement(element);
-  while (current != null && current !== body && current !== html) {
+  while (current != null && current !== page && current !== html) {
     if (slots(current).attributes.has("data-nativium-surface")) return out;
     if (
       computedOf(current, "display") !== "contents" &&
@@ -9008,7 +9097,9 @@ export function* nodesInOrder(root: SNParent): Generator<SNNode> {
 }
 
 export function titleElement(): SNElement | undefined {
-  for (const node of nodesInOrder(head)) {
+  const parent = headOf(document);
+  if (parent == null) return undefined;
+  for (const node of nodesInOrder(parent)) {
     if (
       node instanceof SNElement &&
       slots(node).tag === "title" &&
@@ -9715,8 +9806,12 @@ const LABELABLE = new Set([
   "textarea",
 ]);
 
+export function bodyOrRoot(): SNElement {
+  return bodyOf(document) ?? html;
+}
+
 export function activeElement(): SNElement {
-  return focus.element ?? body;
+  return focus.element ?? bodyOrRoot();
 }
 
 function isFocusable(element: SNElement): boolean {
@@ -11910,7 +12005,7 @@ function didScrollPage(
   dy: number,
   share: string,
 ): boolean {
-  const scroller = element === body ? html : element;
+  const scroller = element === bodyOf(document) ? html : element;
   const [width = 0, height = 0] =
     scroller === html
       ? (nativeHost()?.viewport?.() ?? [0, 0])
@@ -12633,7 +12728,7 @@ export function didHostKey(
 ): boolean {
   const isIos = profile() === "ios";
   const init = keyInitOf(code, key, stateOf(code, isDown, modifiers), isRepeat);
-  const target = focus.element ?? body;
+  const target = activeElement();
   if (!isDown) {
     releaseKey(target, init);
     return !passed.delete(code);

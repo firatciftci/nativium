@@ -26,7 +26,7 @@ function scroller(css: string, items: Array<string>): HTMLElement {
   box.innerHTML = `<div class="port" style="height: 200px; overflow-y: auto; ${css}">${items
     .map((style, index) => `<div class="i${index}" style="${style}"></div>`)
     .join("")}</div>`;
-  document.body.append(box);
+  document.body!.append(box);
   setup.box = box;
   const app = setup.app;
   if (app == null) throw new Error("no app");
@@ -189,7 +189,7 @@ it("fires scrollsnapchange when a container first snaps", () => {
   const port = box.firstElementChild;
   if (port == null) throw new Error("no port");
   const events = log(dom(port), ALL);
-  document.body.append(box);
+  document.body!.append(box);
   setup.box = box;
   setup.app?.settle();
   setup.app?.settle();
@@ -199,7 +199,7 @@ it("fires scrollsnapchange when a container first snaps", () => {
 it("fires the root scroller's events at the document", () => {
   const box = document.createElement("div");
   box.setAttribute("style", "height: 3000px");
-  document.body.append(box);
+  document.body!.append(box);
   setup.box = box;
   setup.app?.settle();
   const events: Array<string> = [];
@@ -220,7 +220,7 @@ it("leaves a user scroll in progress alone when the page re-renders", () => {
     ),
   );
   const note = document.createElement("p");
-  document.body.append(note);
+  document.body!.append(note);
   const events = log(port, ALL);
   for (const left of [61 / 3, 182 / 3, 421 / 3, 512 / 3]) {
     setup.app?.scroll(port, left, 0);

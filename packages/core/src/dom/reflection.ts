@@ -1025,10 +1025,11 @@ function bodyColor(attribute: string): PropertyDescriptor {
     configurable: true,
     enumerable: true,
     get(this: SNDocument): string {
-      return read(this.body, attribute) ?? "";
+      return this.body == null ? "" : (read(this.body, attribute) ?? "");
     },
     set(this: SNDocument, value: unknown) {
-      writeAttribute(this.body, attribute, value === null ? "" : String(value));
+      const text = value === null ? "" : String(value);
+      if (this.body != null) writeAttribute(this.body, attribute, text);
     },
   };
 }

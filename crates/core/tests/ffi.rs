@@ -10,11 +10,12 @@ use std::ffi::c_void;
 
 use nativium_core::ffi::{
     SnCore, SnEnv, SnFont, SnMeasured, SnNode, SnStr, sn_commit_a11y, sn_commit_a11y_full,
-    sn_commit_keyboard_mode, sn_commit_theme_color, sn_commit_viewport_fit, sn_core_a11y_tree,
-    sn_core_animations, sn_core_apply, sn_core_computed, sn_core_free, sn_core_hit_test,
-    sn_core_hit_test_surface, sn_core_invalidate_fonts, sn_core_new, sn_core_press, sn_core_query,
-    sn_core_rect, sn_core_scroll_size, sn_core_set_env, sn_core_set_reader, sn_core_set_scroll,
-    sn_core_set_surface, sn_core_svg_image, sn_core_tick, sn_svg_image_free, sn_svg_image_svg,
+    sn_commit_body, sn_commit_keyboard_mode, sn_commit_theme_color, sn_commit_viewport_fit,
+    sn_core_a11y_tree, sn_core_animations, sn_core_apply, sn_core_computed, sn_core_free,
+    sn_core_hit_test, sn_core_hit_test_surface, sn_core_invalidate_fonts, sn_core_new,
+    sn_core_press, sn_core_query, sn_core_rect, sn_core_scroll_size, sn_core_set_env,
+    sn_core_set_reader, sn_core_set_scroll, sn_core_set_surface, sn_core_svg_image, sn_core_tick,
+    sn_svg_image_free, sn_svg_image_svg,
 };
 use nativium_core::op;
 
@@ -1711,6 +1712,32 @@ fn a_commit_keeps_the_viewport_mode_it_was_made_with() {
         assert_eq!(sn_commit_keyboard_mode(second), 0);
         sn_commit_free(first);
         sn_commit_free(second);
+    }
+}
+
+#[test]
+fn a_commit_names_the_first_body_of_the_page() {
+    let strings = ["body", "div"];
+    unsafe {
+        let mut calls = 0u32;
+        let core = sn_core_new((&raw mut calls).cast(), measure, None);
+        let body_after = |words: &[u32]| {
+            assert!(apply(core, words, &strings));
+            let commit = sn_core_commit(core, true, false);
+            let body = sn_commit_body(commit);
+            sn_commit_free(commit);
+            body
+        };
+        assert_eq!(body_after(&[]), 1);
+        let second = [op::CREATE_ELEMENT, 2, 0, op::INSERT, 0, 2, op::NONE];
+        assert_eq!(body_after(&second), 1);
+        assert_eq!(body_after(&[op::REMOVE, 1]), 2);
+        let inner = [op::CREATE_ELEMENT, 3, 1, op::INSERT, 0, 3, 2];
+        assert_eq!(body_after(&inner), 2);
+        assert_eq!(body_after(&[op::INSERT, 3, 1, op::NONE]), 2);
+        assert_eq!(body_after(&[op::REMOVE, 2]), u32::MAX);
+        assert_eq!(body_after(&[op::INSERT, 0, 1, op::NONE]), 1);
+        sn_core_free(core);
     }
 }
 

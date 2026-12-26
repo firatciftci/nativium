@@ -1868,7 +1868,7 @@ impl Accessibility {
         let scroller = core
             .render_node(id)
             .is_some_and(|node| node.id == id && core.scroll_axes(node) != 0)
-            && id != crate::tree::BODY;
+            && !tree.is_body(id);
         let scope = role::Scope {
             sectioning: ctx.sectioning,
             in_select: ctx.in_select,
@@ -2828,7 +2828,7 @@ impl Accessibility {
                     found.push((index.unwrap_or(0), id));
                 } else if index.is_none()
                     && id != HTML
-                    && id != crate::tree::BODY
+                    && !tree.is_body(id)
                     && core.render_node(id).is_some_and(|node| {
                         let axes = core.scroll_axes(node);
                         node.id == id

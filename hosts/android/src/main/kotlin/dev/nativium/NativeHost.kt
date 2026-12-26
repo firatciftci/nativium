@@ -217,6 +217,8 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
 
   fun themeColor(): Int = if (handle == 0L) 0 else nativeThemeColor(handle)
 
+  fun body(): Int = if (handle == 0L) NodeView.NONE else nativeBody(handle)
+
   fun viewportMode(): Int = if (handle == 0L) 0 else nativeViewportMode(handle)
 
   fun pieces(id: Int): FloatArray = if (handle == 0L) FloatArray(0) else nativePieces(handle, id)
@@ -818,6 +820,8 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
   private external fun nativeSvgPixels(handle: Long, id: Int): ByteArray
 
   private external fun nativeThemeColor(handle: Long): Int
+
+  private external fun nativeBody(handle: Long): Int
 
   private external fun nativeViewportMode(handle: Long): Int
   private external fun nativePieces(handle: Long, id: Int): FloatArray

@@ -3,6 +3,7 @@ import type { EnginePage, LoadRequest, Source, Verdict } from "#web/load";
 import { useFamily } from "#native/linked";
 import {
   attachFrame,
+  bodyOf,
   document,
   documentSelection,
   SNElement as ElementClass,
@@ -448,8 +449,9 @@ export class FrameWindow extends EventTarget {
   }
 
   focus(): void {
-    const { body } = this.#context.document;
-    if (Reflect.get(body, "isContentEditable") === true) body.focus();
+    const body = bodyOf(this.#context.document);
+    if (body != null && Reflect.get(body, "isContentEditable") === true)
+      body.focus();
   }
 
   blur(): void {}

@@ -9,7 +9,7 @@ use crate::container;
 use crate::layout::{Paint, RenderNode};
 use crate::paint::{self, Matrix, Projective};
 use crate::style::{ComputedStyle, Display, Position};
-use crate::tree::{BODY, HTML, NodeId, Pseudo, is_pseudo};
+use crate::tree::{HTML, NodeId, Pseudo, is_pseudo};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Layer {
@@ -341,8 +341,8 @@ impl Core {
         let promised = paint.animated
             || (&*paint.will_change != "auto"
                 && paint.will_change.split(", ").any(creates_stacking));
-        let clips = node.id != BODY
-            && node.id != HTML
+        let clips = node.id != HTML
+            && !self.tree().is_body(node.id)
             && (container::clips(style)
                 || style.overflow_y != Overflow::Visible
                 || style.clip_rect().is_some());

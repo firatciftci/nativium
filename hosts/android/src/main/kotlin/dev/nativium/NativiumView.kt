@@ -930,7 +930,7 @@ public class NativiumView @JvmOverloads public constructor(
   private fun updateBars() {
     val base = if (views[0]?.isDark == true) DARK_CANVAS else Color.WHITE
     val propagated =
-      listOf(views[0], views[1]).firstNotNullOfOrNull { view -> view?.fillColor?.takeIf { it ushr 24 != 0 } }
+      listOf(views[0], views[host.body()]).firstNotNullOfOrNull { view -> view?.fillColor?.takeIf { it ushr 24 != 0 } }
     val canvas = propagated?.let { ColorUtils.compositeColors(it, base) } ?: base
     if (canvasColor != canvas) {
       canvasColor = canvas

@@ -10,6 +10,7 @@ import { installUpdates } from "#native/updates";
 import { profile } from "#profile";
 import {
   beforeFlush,
+  bodyOf,
   canRequestClose,
   didBeginFrame,
   didRequestClose,
@@ -93,7 +94,6 @@ import {
   keepWhileListening,
   KeyboardEvent,
   LISTENER_CHANGED,
-  makePassiveByDefault,
   MediaQueryListEvent,
   MessageEvent,
   MouseEvent,
@@ -101,6 +101,7 @@ import {
   PointerEvent,
   PopStateEvent,
   PromiseRejectionEvent,
+  setPassiveRoots,
   SnapEvent,
   SubmitEvent,
   TextEvent,
@@ -958,8 +959,8 @@ function installStorageManager(): { storage?: StorageManager } {
 }
 
 function paintLevel(): number {
-  const { body } = document;
-  if (body.firstChild == null) return 0;
+  const body = bodyOf(document);
+  if (body?.firstChild == null) return 0;
   return (body.textContent ?? "").trim() !== "" ||
     body.querySelector("img, svg, canvas, video") != null
     ? 2
@@ -1323,8 +1324,8 @@ export function installWindow(): void {
     getter(name, () => nativeHost()?.viewport?.()[index] ?? 0);
   define("visualViewport", visualViewport);
   define("VisualViewport", VisualViewport);
-  for (const root of [windowTarget, document, html, document.body])
-    makePassiveByDefault(root);
+  const roots = new Set<object>([windowTarget, document, html]);
+  setPassiveRoots((target) => roots.has(target) || target === bodyOf(document));
   const globals = {
     Window,
     BarProp,

@@ -3,6 +3,7 @@ import type { HandleDrag, SelectionView } from "#web/editor.native";
 import { profile } from "#profile";
 import {
   activeElement,
+  bodyOrRoot,
   caretPoint,
   computedOf,
   document,
@@ -820,7 +821,7 @@ function didCopy(): boolean {
 
 function selectAllText(isActive: boolean): void {
   const range = new Range();
-  range.selectNodeContents(asTree(document.body));
+  range.selectNodeContents(asTree(bodyOrRoot()));
   apply(range, isActive);
 }
 

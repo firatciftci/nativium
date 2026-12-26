@@ -8,7 +8,7 @@ it("scrolls every scroll container around the element into view", async () => {
   const box = document.createElement("div");
   box.innerHTML =
     '<div style="height: 2000px"></div><div class="inner" style="height: 200px; overflow-y: auto"><div style="height: 1000px"></div><p class="target" style="height: 40px; margin: 0">Target</p><div style="height: 1000px"></div></div><div style="height: 2000px"></div>';
-  document.body.append(box);
+  document.body!.append(box);
   const inner = app.find((element) => element.className === "inner");
   const target = app.find((element) => element.className === "target");
   const top = (): number => Math.round(target.getBoundingClientRect().top);
@@ -45,7 +45,7 @@ it("keeps fixed boxes on the viewport and sticky boxes in their scrollport while
 </div>
 <div class="header" style="position: sticky; top: 10px; height: 30px"></div>
 <div style="height: 3000px"></div>`;
-  document.body.append(box);
+  document.body!.append(box);
   app.settle();
   const find = (name: string): HTMLElement =>
     app.find((element) => element.className === name);

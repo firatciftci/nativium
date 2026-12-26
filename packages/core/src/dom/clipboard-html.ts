@@ -1,5 +1,6 @@
 import type { SNChild } from "#renderer";
 import {
+  bodyOrRoot,
   computedOf,
   document,
   flush,
@@ -1541,7 +1542,7 @@ export function stagedHtml(markup: string): string {
   const body = document.createElement("body");
   body.innerHTML = markup;
   root.append(body);
-  document.body.append(host);
+  bodyOrRoot().append(host);
   try {
     flush();
     return new Markup(

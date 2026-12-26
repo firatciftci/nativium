@@ -15,7 +15,7 @@ it("picks files through the native picker and submits them with the form", async
   input.setAttribute("name", "photos");
   Object.assign(input, { accept: "image/*", multiple: true });
   form.append(input);
-  document.body.append(form);
+  document.body!.append(form);
   const events: Array<string> = [];
   for (const type of ["input", "change", "cancel"])
     input.addEventListener(type, () => {
@@ -88,7 +88,7 @@ it("opens the picker from script only with transient user activation", async () 
   trigger.addEventListener("click", () => {
     input.click();
   });
-  document.body.append(input, trigger);
+  document.body!.append(input, trigger);
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   input.click();
   expect(internals(app).web.pick).toBeNull();
@@ -121,7 +121,7 @@ it("opens the picker from a label whose htmlFor a script set", async () => {
   input.id = "documents";
   label.htmlFor = "documents";
   label.append("Pick documents");
-  document.body.append(label, input);
+  document.body!.append(label, input);
   expect(label.getAttribute("for")).toBe("documents");
   expect(label.control).toBe(input);
   app.tap(dom(label));

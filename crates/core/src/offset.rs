@@ -2,7 +2,7 @@ use crate::Core;
 use crate::container;
 use crate::layout::{self, Frame};
 use crate::style::{ComputedStyle, Position};
-use crate::tree::{BODY, HTML, NodeId};
+use crate::tree::{HTML, NodeId};
 
 pub struct Offset {
     pub parent: Option<NodeId>,
@@ -54,16 +54,14 @@ impl Core {
     }
 
     fn is_body(&self, id: NodeId) -> bool {
-        id == BODY
-            || self
+        self.tree
+            .element(id)
+            .is_some_and(|element| element.tag == "body")
+            && self
                 .tree
-                .element(id)
-                .is_some_and(|element| element.tag == "body")
-                && self
-                    .tree
-                    .get(id)
-                    .and_then(|node| node.parent)
-                    .is_some_and(|parent| self.is_root(parent))
+                .get(id)
+                .and_then(|node| node.parent)
+                .is_some_and(|parent| self.is_root(parent))
     }
 
     fn origin_of(&self, id: NodeId) -> Option<[f32; 2]> {

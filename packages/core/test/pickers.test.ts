@@ -30,7 +30,7 @@ it("closes the native picker when its input leaves the document, as Chromium doe
   const input = document.createElement("input");
   input.type = "color";
   section.append(input);
-  document.body.append(section);
+  document.body!.append(section);
   const events: Array<string> = [];
   input.addEventListener("input", () => {
     events.push("input");
@@ -39,7 +39,7 @@ it("closes the native picker when its input leaves the document, as Chromium doe
   expect(web.picker?.type).toBe("color");
   section.remove();
   expect(web.picker).toBeNull();
-  document.body.append(section);
+  document.body!.append(section);
   app.tap(dom(input));
   expect(web.picker?.type).toBe("color");
   web.choosePicked("#ff0000");
@@ -55,7 +55,7 @@ it("asks the native picker and applies its choice like Chromium", async () => {
   input.type = "date";
   input.value = "2026-12-10";
   input.setAttribute("min", "2026-01-01");
-  document.body.append(input);
+  document.body!.append(input);
   const events: Array<string> = [];
   for (const type of ["input", "change"])
     input.addEventListener(type, () => {

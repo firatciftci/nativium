@@ -470,10 +470,10 @@ const PASSIVE_BY_DEFAULT = new Set([
   "wheel",
   "mousewheel",
 ]);
-const passiveRoots = new WeakSet<object>();
+const passiveRoots = { isRoot: (_target: object): boolean => false };
 
-export function makePassiveByDefault(target: object): void {
-  passiveRoots.add(target);
+export function setPassiveRoots(isRoot: (target: object) => boolean): void {
+  passiveRoots.isRoot = isRoot;
 }
 
 function listenersOf(target: object): Map<string, Array<Listener>> {
@@ -762,7 +762,7 @@ export class EventTarget {
       once = false,
       signal,
       capture = false,
-      passive = PASSIVE_BY_DEFAULT.has(type) && passiveRoots.has(this),
+      passive = PASSIVE_BY_DEFAULT.has(type) && passiveRoots.isRoot(this),
     } = typeof options === "boolean" ? { capture: options } : options;
     if (signal?.aborted === true) return;
     const listeners = listenersOf(this);

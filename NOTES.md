@@ -13,6 +13,11 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - `minified.test.ts` runs every oracle fixture through the minifier and compares the result with the unminified fixture. Where they differ, Chromium with the same minified CSS decides.
 - The web build still uses Vite's minifier, so on the web an app that sets `scale` beside `transform` in one rule looks wrong in a release until Vite ships the fixed Lightning CSS.
 
+### 2026-12-25: The body and the head are looked up when they're read
+
+- `document.body` is the first `body` or `frameset` child of the root element, and `document.head` its first `head`. Both can be missing, as in Chromium. Astro's `ClientRouter` and Turbo replace the body on each navigation; the engine used to keep the first one, so the second navigation changed a body that nobody saw.
+- The core asks its tree the same question wherever the body is special: overflow that goes to the viewport, hit testing, selection, and accessibility. Each commit names the body (`sn_commit_body`), because the hosts paint its background on the canvas when the root has none.
+
 ### 2026-12-25: Content is sorted by who wrote it, not by browser feature
 
 - **The app's own pages and code** run in the engine and work as in Chromium, within the published subset.

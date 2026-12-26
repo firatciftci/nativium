@@ -89,6 +89,7 @@ import {
   activeElement,
   beginFrame,
   body,
+  bodyOrRoot,
   clear,
   codeOfKey,
   connect,
@@ -846,7 +847,7 @@ class Headless {
 
   private loadImages(): boolean {
     let hasLoaded = this.loadCssImages();
-    for (const element of elements(body)) {
+    for (const element of elements(bodyOrRoot())) {
       const isImage =
         slots(element).tag === "img" ||
         (slots(element).tag === "input" && element.type === "image");
@@ -973,14 +974,14 @@ class Headless {
   ): Match;
   find(isMatch: (element: HTMLElement) => boolean): HTMLElement;
   find(isMatch: (element: HTMLElement) => boolean): HTMLElement {
-    for (const element of elements(body)) {
+    for (const element of elements(bodyOrRoot())) {
       if (isMatch(dom(element))) return dom(element);
     }
     throw new Error("no matching element");
   }
 
   *elements(): Generator<HTMLElement> {
-    for (const element of elements(body)) yield dom(element);
+    for (const element of elements(bodyOrRoot())) yield dom(element);
   }
 
   byTag<Tag extends keyof HTMLElementTagNameMap>(
@@ -990,7 +991,7 @@ class Headless {
     tag: Tag,
   ): SVGElementTagNameMap[Tag];
   byTag(tag: string): Element {
-    for (const element of elements(body))
+    for (const element of elements(bodyOrRoot()))
       if (slots(element).tag === tag) return dom(element);
     throw new Error(`no <${tag}> element`);
   }
@@ -999,7 +1000,7 @@ class Headless {
     return this.find((element) => textOf(own(element)).trim() === text);
   }
 
-  text(element: Element = dom(body)): string {
+  text(element: Element = dom(bodyOrRoot())): string {
     return textOf(own(element));
   }
 
@@ -1099,7 +1100,7 @@ class Headless {
     const target = own(element);
     this.settle();
     this.scrollTo(
-      target === body ? slots(html).nodeId : slots(target).nodeId,
+      element === document.body ? slots(html).nodeId : slots(target).nodeId,
       x,
       y,
     );
@@ -1108,7 +1109,8 @@ class Headless {
 
   release(element: Element, x: number, y: number, dx = 0, dy = 0): void {
     const target = own(element);
-    const id = target === body ? slots(html).nodeId : slots(target).nodeId;
+    const id =
+      element === document.body ? slots(html).nodeId : slots(target).nodeId;
     this.settle();
     this.scrollTo(id, x, y);
     this.settle();

@@ -11,7 +11,8 @@ import { host } from "#host";
 import { nodeIdOf, presentedViews } from "#native-bridge";
 import {
   activeElement,
-  body,
+  bodyOf,
+  bodyOrRoot,
   didHostKey,
   document,
   elementById,
@@ -132,7 +133,7 @@ function find(selector: string): SNElement {
   if (selector.startsWith("text=")) {
     const text = selector.slice("text=".length);
     let found: SNElement | null = null;
-    for (const element of elements(body)) {
+    for (const element of elements(bodyOrRoot())) {
       if (textOf(element) === text) found = element;
     }
     if (found != null) return found;
@@ -144,7 +145,7 @@ function find(selector: string): SNElement {
     const found = host.shadowRoot?.querySelector(selector);
     if (found != null) return found;
   }
-  for (const candidate of elements(body)) {
+  for (const candidate of elements(bodyOrRoot())) {
     if (textOf(candidate) === selector)
       throw new Error(
         `no element matches ${selector}, but an element has that exact text: select it with text=${selector}`,
@@ -472,7 +473,11 @@ function press(args: Array<string>): unknown {
   const native = host();
   const [name = "", option] = args;
   const active = activeElement();
-  if (active !== body && EDITOR_KEYS.has(name) && isContentEditable(active))
+  if (
+    active !== bodyOf(document) &&
+    EDITOR_KEYS.has(name) &&
+    isContentEditable(active)
+  )
     return driveEditor(active, { text: "", key: name });
   const named = KEY_NAMES[name];
   const spec =
@@ -486,7 +491,10 @@ function press(args: Array<string>): unknown {
   else native.press(spec, isHeld);
   settle();
   const focused = activeElement();
-  return { key: name, focused: focused === body ? null : slots(focused).tag };
+  return {
+    key: name,
+    focused: focused === bodyOf(document) ? null : slots(focused).tag,
+  };
 }
 
 function type(args: Array<string>): unknown {

@@ -6,6 +6,7 @@ import {
   document,
   documentBaseURI,
   documentURL,
+  headOf,
   isConnectedAnywhere,
   nodeTree,
   ownerOf,
@@ -29,7 +30,6 @@ import {
 import { dispatch } from "#web/events";
 import { appOrigin, engine } from "#web/load";
 import { trustedString, trustedValueOf } from "#web/trusted-types";
-import { headOf } from "./documents.ts";
 import { treeHooks } from "./lists.ts";
 import { incumbentGlobal, realmDocument } from "./realms.ts";
 import { isOpaque, sandboxOf } from "./sandbox.ts";

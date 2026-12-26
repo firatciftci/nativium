@@ -2,6 +2,8 @@ import { connection } from "#connection";
 import {
   afterConnect,
   document,
+  headOf,
+  html,
   readAttribute,
   slots,
   SNElement,
@@ -26,8 +28,12 @@ afterConnect(() => {
   for (const href of built.keys()) addLink(href);
 });
 
+function styleParent(): SNElement {
+  return headOf(document) ?? html;
+}
+
 function cspNonce(): string {
-  for (const element of document.head.children)
+  for (const element of styleParent().children)
     if (
       element instanceof SNElement &&
       slots(element).tag === "meta" &&
@@ -45,7 +51,7 @@ function addStyle(id: string, content: string): void {
   const nonce = cspNonce();
   if (nonce !== "") style.setAttribute("nonce", nonce);
   if (inserted.last?.parentNode == null) {
-    document.head.append(style);
+    styleParent().append(style);
     setTimeout(() => {
       inserted.last = null;
     }, 0);
@@ -59,7 +65,7 @@ function addLink(href: string): void {
   link.setAttribute("rel", "stylesheet");
   link.setAttribute("crossorigin", "");
   link.setAttribute("href", href);
-  document.head.append(link);
+  styleParent().append(link);
 }
 
 export function updateStyle(id: string, content: string): void {

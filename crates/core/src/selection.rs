@@ -757,7 +757,7 @@ impl Core {
             if render.hidden
                 || render.paint.class() != 0
                 || node == crate::tree::HTML
-                || node == crate::tree::BODY
+                || self.tree.is_body(node)
                 || !self.is_inside(node, hit)
                 || self.style(node).is_none_or(|style| {
                     style.display.is_inline_level()
@@ -810,11 +810,12 @@ impl Core {
                 .min()?;
             return Some((self.render[start.1].node, start.0, 0));
         }
-        if candidates.is_empty() && hit != crate::tree::HTML && hit != crate::tree::BODY {
+        let is_page = hit == crate::tree::HTML || self.tree.is_body(hit);
+        if candidates.is_empty() && !is_page {
             return Some((hit, 0, 0));
         }
         match above {
-            Some(above) if hit != crate::tree::HTML && hit != crate::tree::BODY => {
+            Some(above) if !is_page => {
                 let end = line_of(above)
                     .into_iter()
                     .filter_map(|c| {
@@ -824,7 +825,7 @@ impl Core {
                     .max()?;
                 Some((self.render[end.1].node, end.0, 0))
             }
-            _ => Some((crate::tree::BODY, 0, 2)),
+            _ => Some((self.tree.body()?, 0, 2)),
         }
     }
 

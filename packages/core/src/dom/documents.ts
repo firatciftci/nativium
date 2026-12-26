@@ -1,4 +1,4 @@
-import type { SNChild } from "#renderer";
+import type { SNChild, SNElement } from "#renderer";
 import {
   cachedList,
   classesOf,
@@ -12,18 +12,19 @@ import {
   documentURL,
   doesMatch,
   frameHostOf,
+  headOf,
+  htmlChild,
   HTMLDocument,
   insertIntoDocument,
-  nodeTree,
   queryAll,
   reacting,
+  rootElementOf,
   setDocumentMode,
   setDocumentURL,
   setOwner,
   slots,
   SNDocument,
   SNDocumentType,
-  SNElement,
   SNProcessingInstruction,
   SNText,
   textOf,
@@ -101,10 +102,6 @@ function isMain(owner: SNDocument, name: string): boolean {
 
 function frameOverride(owner: SNDocument, name: string): Override | undefined {
   return frameHostOf(owner) == null ? undefined : frameMembers[name];
-}
-
-export function headOf(owner: SNDocument): SNElement | null {
-  return htmlChild(rootOf(owner), ["head"]);
 }
 
 export function newDocument(contentType: string, url?: string): SNDocument {
@@ -227,34 +224,8 @@ function implementationOf(owner: SNDocument): DOMImplementation {
   return found;
 }
 
-function rootOf(owner: SNDocument): SNElement | null {
-  for (const child of documentNodes(owner))
-    if (child instanceof SNElement) return child;
-  return null;
-}
-
-function htmlChild(
-  parent: SNElement | null,
-  names: Array<string>,
-): SNElement | null {
-  if (
-    parent == null ||
-    slots(parent).namespaceURI !== HTML_NAMESPACE ||
-    slots(parent).tag !== "html"
-  )
-    return null;
-  for (const child of nodeTree.children(parent))
-    if (
-      child instanceof SNElement &&
-      slots(child).namespaceURI === HTML_NAMESPACE &&
-      names.includes(slots(child).tag)
-    )
-      return child;
-  return null;
-}
-
 function titleOf(owner: SNDocument): SNElement | null {
-  const root = rootOf(owner);
+  const root = rootElementOf(owner);
   if (root == null) return null;
   for (const found of [root, ...descendants(root)])
     if (
@@ -266,7 +237,7 @@ function titleOf(owner: SNDocument): SNElement | null {
 }
 
 function everything(owner: SNDocument): Array<SNElement> {
-  const root = rootOf(owner);
+  const root = rootElementOf(owner);
   return root == null ? [] : [root, ...descendants(root)];
 }
 
@@ -275,7 +246,7 @@ function query(
   selector: string,
   method: string,
 ): Array<SNElement> {
-  const root = rootOf(owner);
+  const root = rootElementOf(owner);
   if (root == null) return [];
   const found = queryAll(root, selector, method, "Document");
   return doesMatch(root, selector, method, "Document")
@@ -290,28 +261,26 @@ type Override = {
 };
 
 const SECONDARY: Record<string, Override> = {
-  documentElement: { get: rootOf },
+  documentElement: { get: rootElementOf },
   scrollingElement: { get: viewportElement },
-  firstElementChild: { get: rootOf },
-  lastElementChild: { get: rootOf },
-  childElementCount: { get: (owner) => (rootOf(owner) == null ? 0 : 1) },
+  firstElementChild: { get: rootElementOf },
+  lastElementChild: { get: rootElementOf },
+  childElementCount: { get: (owner) => (rootElementOf(owner) == null ? 0 : 1) },
   children: {
     get: (owner) =>
       cachedList(owner, "children", () =>
         elementCollection(() => {
-          const root = rootOf(owner);
+          const root = rootElementOf(owner);
           return root == null ? [] : [root];
         }, true),
       ),
   },
-  head: { get: headOf },
-  body: { get: (owner) => htmlChild(rootOf(owner), ["body", "frameset"]) },
   defaultView: { get: () => null },
   compatMode: {
     get: (owner) =>
       documentMode(owner) === "quirks" ? "BackCompat" : "CSS1Compat",
   },
-  activeElement: { get: (owner) => htmlChild(rootOf(owner), ["body"]) },
+  activeElement: { get: (owner) => htmlChild(rootElementOf(owner), "body") },
   cookie: { get: () => "", set: () => {} },
   referrer: { get: () => "" },
   title: {
@@ -324,7 +293,7 @@ const SECONDARY: Record<string, Override> = {
             .trim();
     },
     set: (owner, value) => {
-      const root = rootOf(owner);
+      const root = rootElementOf(owner);
       if (root == null || slots(root).namespaceURI !== HTML_NAMESPACE) return;
       const found = titleOf(owner);
       if (found != null) {

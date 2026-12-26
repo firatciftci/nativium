@@ -1233,6 +1233,7 @@ struct Renderer {
   int32_t theme = 0;
   int32_t sentTheme = 0;
   int32_t viewportMode = 0;
+  uint32_t body = NONE;
   std::vector<int32_t> frame;
   std::vector<const Node*> emitted;
   std::vector<int32_t> removed;
@@ -1286,6 +1287,7 @@ struct Renderer {
     printing = commit.printing;
     const SnCommit* frame = commit.frame.get();
     theme = argb(sn_commit_theme_color(frame));
+    body = sn_commit_body(frame);
     viewportMode = sn_commit_viewport_fit(frame) | sn_commit_keyboard_mode(frame) << 4;
     if (commit.fonts != nullptr) env()->CallVoidMethod(owner.get(), showFonts, commit.fonts.get());
     if (commit.hasChanges) pull(frame);
@@ -4225,6 +4227,10 @@ JNIEXPORT jbyteArray JNICALL Java_dev_nativium_NativeHost_nativeSvgPixels(JNIEnv
 
 JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeThemeColor(JNIEnv*, jobject, jlong handle) {
   return drawn(handle)->theme;
+}
+
+JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeBody(JNIEnv*, jobject, jlong handle) {
+  return static_cast<jint>(drawn(handle)->body);
 }
 
 JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeViewportMode(JNIEnv*, jobject, jlong handle) {

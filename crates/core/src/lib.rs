@@ -6124,8 +6124,8 @@ impl Core {
         let scrolls = |overflow: Overflow| matches!(overflow, Overflow::Hidden | Overflow::Scroll);
         self.style(node).is_some_and(|style| {
             (scrolls(style.overflow_x) || scrolls(style.overflow_y))
-                && !(node == tree::BODY
-                    && (style.overflow_x, style.overflow_y) == self.viewport_overflow())
+                && !((style.overflow_x, style.overflow_y) == self.viewport_overflow()
+                    && self.tree.is_body(node))
         })
     }
 
@@ -6736,7 +6736,7 @@ impl Core {
         };
         let root = of(HTML);
         if root == (Overflow::Visible, Overflow::Visible) {
-            of(tree::BODY)
+            self.tree.body().map_or(root, of)
         } else {
             root
         }
@@ -6770,7 +6770,7 @@ impl Core {
             let vertical = !fixed && open(y) && node.content[1] > height + 0.5;
             return u8::from(horizontal) | (u8::from(vertical) << 1);
         }
-        if id == tree::BODY
+        if self.tree.is_body(id)
             && self.style(HTML).is_some_and(|html| {
                 (html.overflow_x, html.overflow_y) == (Overflow::Visible, Overflow::Visible)
             })
@@ -7132,7 +7132,7 @@ impl Core {
 
     pub fn resizer(&self, id: NodeId) -> u8 {
         if id == HTML
-            || id == tree::BODY
+            || self.tree.is_body(id)
                 && self.style(HTML).is_some_and(|html| {
                     (html.overflow_x, html.overflow_y) == (Overflow::Visible, Overflow::Visible)
                 })
@@ -7470,7 +7470,7 @@ impl Core {
                 .filter(|_| !is_text && !is_inline)
                 .map(|style| {
                     let propagated = node.node == HTML
-                        || node.node == tree::BODY
+                        || self.tree.is_body(node.node)
                             && (style.overflow_x, style.overflow_y) == self.viewport_overflow();
                     let clips = |overflow: taffy::Overflow| {
                         overflow != taffy::Overflow::Visible && !propagated

@@ -9,7 +9,7 @@ use crate::paint::{self, Projective};
 use crate::pin::Pin;
 use crate::stack::{self, PaintTree};
 use crate::style::{self, ComputedStyle, Display};
-use crate::tree::{self, HTML, NodeId};
+use crate::tree::{HTML, NodeId};
 use crate::vector::{Command, DisplayList, HitRule};
 use crate::{Core, Role, contour, device, ffi, resizer};
 
@@ -847,7 +847,7 @@ impl Core {
             ),
             (
                 PRIMARY,
-                is_primary && node.id != HTML && node.id != tree::BODY,
+                is_primary && node.id != HTML && !self.tree.is_body(node.id),
             ),
             (HIDDEN, node.hidden),
             (
@@ -1004,7 +1004,7 @@ impl Core {
                 style.map_or(style::TOUCH_AUTO, |style| style.touch_action),
             ));
             if node != HTML
-                && node != tree::BODY
+                && !self.tree.is_body(node)
                 && style.is_some_and(|style| {
                     style.overflow_x == Overflow::Scroll || style.overflow_y == Overflow::Scroll
                 })

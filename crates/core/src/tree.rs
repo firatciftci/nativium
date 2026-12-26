@@ -1285,6 +1285,18 @@ impl Tree {
             .filter(|&child| !is_pseudo(child) && self.element(child).is_some())
     }
 
+    pub fn body(&self) -> Option<NodeId> {
+        self.element_children(HTML).find(|&child| {
+            self.element(child).is_some_and(|element| {
+                element.namespace == Namespace::Html && element.tag == "body"
+            })
+        })
+    }
+
+    pub fn is_body(&self, id: NodeId) -> bool {
+        self.get(id).is_some_and(|node| node.parent == Some(HTML)) && self.body() == Some(id)
+    }
+
     pub fn capacity(&self) -> usize {
         self.nodes.len()
     }

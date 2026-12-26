@@ -99,6 +99,7 @@ pub struct SnCommit {
     pins: Vec<(u32, Option<Arc<SnPin>>)>,
     hits: Option<Arc<Scene>>,
     scrolls: Vec<(u32, [f32; 2])>,
+    body: u32,
     viewport_fit: u8,
     keyboard_mode: u8,
     theme_color: SnColor,
@@ -468,6 +469,7 @@ pub fn commit(
         pins: Vec::new(),
         hits: None,
         scrolls: Vec::new(),
+        body: u32::MAX,
         viewport_fit: 0,
         keyboard_mode: 0,
         theme_color: Rgba::TRANSPARENT.into(),
@@ -548,6 +550,7 @@ pub fn commit(
             out.selection = Some(committed.selection.clone());
         }
     }
+    out.body = core.tree().body().unwrap_or(u32::MAX);
     out.viewport_fit = core.viewport_meta().fit as u8;
     out.keyboard_mode = core.keyboard_mode() as u8;
     out.theme_color = core.theme_color().unwrap_or(Rgba::TRANSPARENT).into();
@@ -722,6 +725,14 @@ pub unsafe extern "C" fn sn_commit_a11y(commit: *const SnCommit) -> SnBytes {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_commit_a11y_full(commit: *const SnCommit) -> bool {
     unsafe { &*commit }.a11y_full
+}
+
+/// # Safety
+/// `commit` must be live. The page's body, whose background goes to the canvas when the root element
+/// has none, or `u32::MAX` when the page has no body.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_commit_body(commit: *const SnCommit) -> u32 {
+    unsafe { &*commit }.body
 }
 
 /// # Safety

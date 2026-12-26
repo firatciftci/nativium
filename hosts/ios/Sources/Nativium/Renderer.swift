@@ -144,6 +144,7 @@ final class Renderer {
   private var tint = (light: UIColor.tintColor.cgColor, dark: UIColor.tintColor.cgColor)
   private var isBusy = false
   private var realized = 0
+  private(set) var body = noNode
   private var configured = 0
   private var last = (changed: 0, removed: 0, configured: 0)
 
@@ -267,12 +268,13 @@ final class Renderer {
     var changed: Array<UInt32> = []
     changed.reserveCapacity(changes.count)
     var needsCull = false
-    var canvas = false
+    var canvas = body != sn_commit_body(commit)
+    body = sn_commit_body(commit)
     for (index, raw) in UnsafeBufferPointer(start: changes.nodes, count: changes.count).enumerated() {
       let node = Node(raw)
       let data = sn_commit_node_data(commit, index).map(NodeData.init)
       if node.parent == noNode, node.id == 0 { top = node.id }
-      if node.id == 0 || node.id == 1 { canvas = true }
+      if node.id == 0 || node.id == body { canvas = true }
       if let entry = entries[node.id] {
         let old = entry.node
         if old.parent != node.parent {

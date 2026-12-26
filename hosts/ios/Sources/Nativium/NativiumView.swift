@@ -620,7 +620,7 @@ final class Answer<Value>: @unchecked Sendable {
     CATransaction.commit()
     renderer.timing = (produced, CACurrentMediaTime() - applied)
     if canvas, let html = renderer.node(0) {
-      let body = renderer.node(1)
+      let body = renderer.node(renderer.body)
       let fill = [html.background, body?.background].compactMap { $0 }.first { $0.a > 0 }
       let dark = SnColor(r: 18 / 255, g: 18 / 255, b: 18 / 255, a: 1)
       let base = html.isDark ? dark : SnColor(r: 1, g: 1, b: 1, a: 1)

@@ -27,7 +27,7 @@ it("loads @font-face rules through document.fonts with Chromium's statuses and e
     `@font-face { font-family: Face; src: url(http://127.0.0.1:${port}/face.ttf); font-weight: 400; }`,
     `@font-face { font-family: Face; src: url(http://127.0.0.1:${port}/bold.ttf); font-weight: bold; }`,
   ].join("\n");
-  document.head.append(style);
+  document.head!.append(style);
   const { fonts } = document;
   const [regular, bold] = [...fonts];
   expect([fonts.size, regular?.weight, bold?.weight, regular?.status]).toEqual([
@@ -114,7 +114,7 @@ it("puts script faces in the document's font list and loads pending ones that la
   const element = document.createElement("p");
   element.style.cssText = "font-family: 'Remote Face'";
   element.textContent = "text";
-  document.body.append(element);
+  document.body!.append(element);
   expect(remote.status).toBe("unloaded");
   app.settle();
   await Promise.resolve();
