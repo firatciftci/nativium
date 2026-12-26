@@ -273,6 +273,11 @@ it("loads linked family parts at startup and XPath, IndexedDB, and canvas on fir
         'const context = document.createElement("canvas").getContext("2d"); context.fillStyle = "red"; [context instanceof CanvasRenderingContext2D, context.fillStyle, typeof createImageBitmap].join()',
       ),
     ).toBe("true,#ff0000,function");
+    expect(
+      await (host.evaluate(
+        'new Promise((resolve) => document.createElement("canvas").toBlob((blob) => resolve([blob instanceof Blob, blob.type, blob.size > 0].join())))',
+      ) as Promise<string>),
+    ).toBe("true,image/png,true");
     expect(parts()).toBe("contacts,speech,xpath,indexeddb,canvas");
   } finally {
     host.close();

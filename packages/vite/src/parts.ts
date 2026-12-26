@@ -196,7 +196,7 @@ function partsModule(shared: Array<string>): string {
   const entries: Array<string> = [];
   for (const [index, id] of shared.entries()) {
     lines.push(`import * as shared${index} from ${JSON.stringify(id)};`);
-    entries.push(`${sharedName(id)}: shared${index}`);
+    entries.push(`get ${sharedName(id)}() { return shared${index}; }`);
   }
   lines.push(
     `Object.defineProperty(globalThis, ${JSON.stringify(SHARED_GLOBAL)}, { value: { ${entries.join(", ")} }, configurable: true });`,

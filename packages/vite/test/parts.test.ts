@@ -4,6 +4,7 @@ import { createContext, runInContext } from "node:vm";
 import { expect, it } from "vitest";
 import { lazyParts, lazyPartsModule } from "#parts";
 import { emitWorkers } from "#workers";
+import { throwOnEarlyReads } from "./early-reads.ts";
 
 type Hooks = {
   buildStart: () => void;
@@ -91,7 +92,7 @@ it("loads the web streams and EventSource polyfills in a worker on first use", a
       platform: "ios",
     }),
   });
-  runInContext(runtime, context);
+  runInContext(throwOnEarlyReads(runtime), context);
   expect(loads).toEqual([]);
   expect(
     await (runInContext(
