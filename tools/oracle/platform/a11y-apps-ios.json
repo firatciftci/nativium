@@ -430,6 +430,10 @@
       "  > button \"Count: 0\" [button]",
       "  > textField \"\" [bit18]",
       "  > staticText \"Hello, nobody\" [staticText]",
+      "  > other \"form\"",
+      "  > textField \"\" value=\"Ada\" [bit18]",
+      "  > button \"Send\" [button]",
+      "  > staticText \"Sent by nobody\" [staticText]",
       "click on \"Count: 0\": ok",
       "setText \"Ada\": ok",
       "read:",
@@ -439,7 +443,11 @@
       "  > textField \"\" value=\"Ada\" [bit18 bit21]",
       "  > staticText \"Hello, Ada\" [staticText]",
       "  > other \"Item 1\"",
-      "  > staticText \"• Item 1\" [staticText]"
+      "  > staticText \"• Item 1\" [staticText]",
+      "  > other \"form\"",
+      "  > textField \"\" value=\"Ada\" [bit18]",
+      "  > button \"Send\" [button]",
+      "  > staticText \"Sent by nobody\" [staticText]"
     ],
     "lit": [
       "read:",
@@ -448,6 +456,10 @@
       "  > button \"Count: 0\" [button]",
       "  > textField \"\" [bit18]",
       "  > staticText \"Hello, nobody\" [staticText]",
+      "  > other \"form\"",
+      "  > textField \"\" value=\"Ada\" [bit18]",
+      "  > button \"Send\" [button]",
+      "  > staticText \"Sent by nobody\" [staticText]",
       "click on \"Count: 0\": ok",
       "setText \"Ada\": ok",
       "read:",
@@ -457,7 +469,11 @@
       "  > textField \"\" value=\"Ada\" [bit18 bit21]",
       "  > staticText \"Hello, Ada\" [staticText]",
       "  > other \"Item 1\"",
-      "  > staticText \"• Item 1\" [staticText]"
+      "  > staticText \"• Item 1\" [staticText]",
+      "  > other \"form\"",
+      "  > textField \"\" value=\"Ada\" [bit18]",
+      "  > button \"Send\" [button]",
+      "  > staticText \"Sent by nobody\" [staticText]"
     ],
     "preact": [
       "read:",
@@ -466,6 +482,10 @@
       "  > button \"Count: 0\" [button]",
       "  > textField \"\" [bit18]",
       "  > staticText \"Hello, nobody\" [staticText]",
+      "  > other \"form\"",
+      "  > textField \"\" value=\"Ada\" [bit18]",
+      "  > button \"Send\" [button]",
+      "  > staticText \"Sent by nobody\" [staticText]",
       "click on \"Count: 0\": ok",
       "setText \"Ada\": ok",
       "read:",
@@ -475,7 +495,11 @@
       "  > textField \"\" value=\"Ada\" [bit18 bit21]",
       "  > staticText \"Hello, Ada\" [staticText]",
       "  > other \"Item 1\"",
-      "  > staticText \"• Item 1\" [staticText]"
+      "  > staticText \"• Item 1\" [staticText]",
+      "  > other \"form\"",
+      "  > textField \"\" value=\"Ada\" [bit18]",
+      "  > button \"Send\" [button]",
+      "  > staticText \"Sent by nobody\" [staticText]"
     ],
     "react": [
       "read:",
@@ -484,6 +508,10 @@
       "  > button \"Count: 0\" [button]",
       "  > textField \"\" [bit18]",
       "  > staticText \"Hello, nobody\" [staticText]",
+      "  > other \"form\"",
+      "  > textField \"\" value=\"Ada\" [bit18]",
+      "  > button \"Send\" [button]",
+      "  > staticText \"Sent by nobody\" [staticText]",
       "click on \"Count: 0\": ok",
       "setText \"Ada\": ok",
       "read:",
@@ -493,7 +521,11 @@
       "  > textField \"\" value=\"Ada\" [bit18 bit21]",
       "  > staticText \"Hello, Ada\" [staticText]",
       "  > other \"Item 1\"",
-      "  > other \"•\""
+      "  > other \"•\"",
+      "  > other \"form\"",
+      "  > textField \"\" value=\"Ada\" [bit18]",
+      "  > button \"Send\" [button]",
+      "  > staticText \"Sent by nobody\" [staticText]"
     ],
     "solid": [
       "read:",
@@ -502,6 +534,10 @@
       "  > button \"Count: 0\" [button]",
       "  > textField \"\" [bit18]",
       "  > staticText \"Hello, nobody\" [staticText]",
+      "  > other \"form\"",
+      "  > textField \"\" value=\"Ada\" [bit18]",
+      "  > button \"Send\" [button]",
+      "  > staticText \"Sent by nobody\" [staticText]",
       "click on \"Count: 0\": ok",
       "setText \"Ada\": ok",
       "read:",
@@ -511,7 +547,11 @@
       "  > textField \"\" value=\"Ada\" [bit18 bit21]",
       "  > staticText \"Hello, Ada\" [staticText]",
       "  > other \"Item 1\"",
-      "  > other \"•\""
+      "  > other \"•\"",
+      "  > other \"form\"",
+      "  > textField \"\" value=\"Ada\" [bit18]",
+      "  > button \"Send\" [button]",
+      "  > staticText \"Sent by nobody\" [staticText]"
     ],
     "svelte": [
       "read:",
@@ -520,6 +560,10 @@
       "  > button \"Count: 0\" [button]",
       "  > textField \"\" [bit18]",
       "  > staticText \"Hello, nobody\" [staticText]",
+      "  > other \"form\"",
+      "  > textField \"\" value=\"Ada\" [bit18]",
+      "  > button \"Send\" [button]",
+      "  > staticText \"Sent by nobody\" [staticText]",
       "click on \"Count: 0\": ok",
       "setText \"Ada\": ok",
       "read:",
@@ -529,7 +573,11 @@
       "  > textField \"\" value=\"Ada\" [bit18 bit21]",
       "  > staticText \"Hello, Ada\" [staticText]",
       "  > other \"Item 1\"",
-      "  > other \"•\""
+      "  > other \"•\"",
+      "  > other \"form\"",
+      "  > textField \"\" value=\"Ada\" [bit18]",
+      "  > button \"Send\" [button]",
+      "  > staticText \"Sent by nobody\" [staticText]"
     ],
     "vue": [
       "read:",
@@ -538,6 +586,10 @@
       "  > button \"Count: 0\" [button]",
       "  > textField \"\" [bit18]",
       "  > staticText \"Hello, nobody\" [staticText]",
+      "  > other \"form\"",
+      "  > textField \"\" value=\"Ada\" [bit18]",
+      "  > button \"Send\" [button]",
+      "  > staticText \"Sent by nobody\" [staticText]",
       "click on \"Count: 0\": ok",
       "setText \"Ada\": ok",
       "read:",
@@ -547,7 +599,11 @@
       "  > textField \"\" value=\"Ada\" [bit18 bit21]",
       "  > staticText \"Hello, Ada\" [staticText]",
       "  > other \"Item 1\"",
-      "  > staticText \"• Item 1\" [staticText]"
+      "  > staticText \"• Item 1\" [staticText]",
+      "  > other \"form\"",
+      "  > textField \"\" value=\"Ada\" [bit18]",
+      "  > button \"Send\" [button]",
+      "  > staticText \"Sent by nobody\" [staticText]"
     ],
     "astro": [
       "read:",
@@ -576,7 +632,12 @@
       "read:",
       "  > other \"About\" value=\"1\" [header]",
       "  > staticText \"From the server\" [staticText]",
-      "  > link \"Home\" [link bit32]"
+      "  > link \"Home\" [link bit32]",
+      "  > link \"Form\" [link]",
+      "  > link \"Moved\" [link]",
+      "  > link \"Broken\" [link]",
+      "  > link \"Missing\" [link]",
+      "  > link \"Sign in\" [link]"
     ],
     "astro-static": [
       "read:",
@@ -612,9 +673,9 @@
       "  > other \"main\"",
       "  > other \"Next.js\" value=\"1\" [header]",
       "  > button \"Count: 0\" [button]",
+      "  > button \"Greet\" [button]",
       "  > textField \"\" [bit18]",
       "  > staticText \"Hello, nobody\" [staticText]",
-      "  > button \"Greet\" [button]",
       "  > other \"Item 1\"",
       "  > staticText \"• Item 1\" [staticText]",
       "  > other \"Item 2\"",
@@ -627,9 +688,9 @@
       "  > other \"main\"",
       "  > other \"Next.js\" value=\"1\" [header]",
       "  > button \"Count: 1\" [button]",
+      "  > button \"Greet\" [button]",
       "  > textField \"\" value=\"Ada\" [bit18 bit21]",
       "  > staticText \"Hello, Ada\" [staticText]",
-      "  > button \"Greet\" [button]",
       "  > other \"Item 1\"",
       "  > staticText \"• Item 1\" [staticText]",
       "  > other \"Item 2\"",
@@ -643,7 +704,12 @@
       "  > other \"main\"",
       "  > other \"About\" value=\"1\" [header]",
       "  > staticText \"From the server\" [staticText]",
-      "  > link \"Home\" [link bit32]"
+      "  > link \"Home\" [link bit32]",
+      "  > link \"Form\" [link]",
+      "  > link \"Moved\" [link]",
+      "  > link \"Broken\" [link]",
+      "  > link \"Missing\" [link]",
+      "  > link \"Sign in\" [link]"
     ],
     "sveltekit": [
       "read:",
@@ -676,6 +742,11 @@
       "  > other \"About\" value=\"1\" [header]",
       "  > staticText \"From the server\" [staticText]",
       "  > link \"Home\" [link bit32]",
+      "  > link \"Form\" [link]",
+      "  > link \"Moved\" [link]",
+      "  > link \"Broken\" [link]",
+      "  > link \"Missing\" [link]",
+      "  > link \"Sign in\" [link]",
       "  > staticText \"untitled page\" [staticText]"
     ],
     "tanstack-start": [
@@ -708,7 +779,12 @@
       "  > other \"main\"",
       "  > other \"About\" value=\"1\" [header]",
       "  > staticText \"From the server\" [staticText]",
-      "  > link \"Home\" [link bit32]"
+      "  > link \"Home\" [link bit32]",
+      "  > link \"Form\" [link]",
+      "  > link \"Moved\" [link]",
+      "  > link \"Broken\" [link]",
+      "  > link \"Missing\" [link]",
+      "  > link \"Sign in\" [link]"
     ],
     "nuxt": [
       "read:",
@@ -740,7 +816,12 @@
       "  > other \"main\"",
       "  > other \"About\" value=\"1\" [header]",
       "  > staticText \"From the server\" [staticText]",
-      "  > link \"Home\" [link bit32]"
+      "  > link \"Home\" [link bit32]",
+      "  > link \"Form\" [link]",
+      "  > link \"Moved\" [link]",
+      "  > link \"Broken\" [link]",
+      "  > link \"Missing\" [link]",
+      "  > link \"Sign in\" [link]"
     ],
     "react-router": [
       "read:",
@@ -772,7 +853,12 @@
       "  > other \"main\"",
       "  > other \"About\" value=\"1\" [header]",
       "  > staticText \"From the server\" [staticText]",
-      "  > link \"Home\" [link bit32]"
+      "  > link \"Home\" [link bit32]",
+      "  > link \"Form\" [link]",
+      "  > link \"Moved\" [link]",
+      "  > link \"Broken\" [link]",
+      "  > link \"Missing\" [link]",
+      "  > link \"Sign in\" [link]"
     ],
     "corpus-chart-js": [
       "wait 5000: ok",

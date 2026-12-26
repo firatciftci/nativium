@@ -359,6 +359,9 @@
       "  > Button \"Count: 0\"",
       "  > EditText \"\"",
       "  > TextView \"Hello, nobody\"",
+      "  > EditText \"Ada\"",
+      "  > Button \"Send\"",
+      "  > TextView \"Sent by nobody\"",
       "click on \"Count: 0\": ok focus=Button \"Count: 1\" input=Button \"Count: 1\"",
       "setText \"Ada\": ok focus=Button \"Count: 1\" input=Button \"Count: 1\"",
       "read:",
@@ -367,7 +370,10 @@
       "  > EditText \"Ada\"",
       "  > TextView \"Hello, Ada\"",
       "  > View \"•\"",
-      "  > TextView \"Item 1\""
+      "  > TextView \"Item 1\"",
+      "  > EditText \"Ada\"",
+      "  > Button \"Send\"",
+      "  > TextView \"Sent by nobody\""
     ],
     "lit": [
       "read:",
@@ -375,6 +381,9 @@
       "  > Button \"Count: 0\"",
       "  > EditText \"\"",
       "  > TextView \"Hello, nobody\"",
+      "  > EditText \"Ada\"",
+      "  > Button \"Send\"",
+      "  > TextView \"Sent by nobody\"",
       "click on \"Count: 0\": ok focus=Button \"Count: 1\" input=Button \"Count: 1\"",
       "setText \"Ada\": ok focus=Button \"Count: 1\" input=Button \"Count: 1\"",
       "read:",
@@ -384,7 +393,10 @@
       "  > TextView \"Hello, Ada\"",
       "  > View \"•\"",
       "  > TextView \"Item\"",
-      "  > TextView \"1\""
+      "  > TextView \"1\"",
+      "  > EditText \"Ada\"",
+      "  > Button \"Send\"",
+      "  > TextView \"Sent by nobody\""
     ],
     "preact": [
       "read:",
@@ -392,6 +404,9 @@
       "  > Button \"Count: 0\"",
       "  > EditText \"\"",
       "  > TextView \"Hello, nobody\"",
+      "  > EditText \"Ada\"",
+      "  > Button \"Send\"",
+      "  > TextView \"Sent by nobody\"",
       "click on \"Count: 0\": ok focus=Button \"Count: 1\" input=Button \"Count: 1\"",
       "setText \"Ada\": ok focus=Button \"Count: 1\" input=Button \"Count: 1\"",
       "read:",
@@ -401,7 +416,10 @@
       "  > TextView \"Hello, Ada\"",
       "  > View \"•\"",
       "  > TextView \"Item\"",
-      "  > TextView \"1\""
+      "  > TextView \"1\"",
+      "  > EditText \"Ada\"",
+      "  > Button \"Send\"",
+      "  > TextView \"Sent by nobody\""
     ],
     "react": [
       "read:",
@@ -409,6 +427,9 @@
       "  > Button \"Count: 0\"",
       "  > EditText \"\"",
       "  > TextView \"Hello, nobody\"",
+      "  > EditText \"Ada\"",
+      "  > Button \"Send\"",
+      "  > TextView \"Sent by nobody\"",
       "click on \"Count: 0\": ok focus=Button \"Count: 1\" input=Button \"Count: 1\"",
       "setText \"Ada\": ok focus=Button \"Count: 1\" input=Button \"Count: 1\"",
       "read:",
@@ -418,7 +439,10 @@
       "  > TextView \"Hello, Ada\"",
       "  > View \"•\"",
       "  > TextView \"Item\"",
-      "  > TextView \"1\""
+      "  > TextView \"1\"",
+      "  > EditText \"Ada\"",
+      "  > Button \"Send\"",
+      "  > TextView \"Sent by nobody\""
     ],
     "solid": [
       "read:",
@@ -426,6 +450,9 @@
       "  > Button \"Count: 0\"",
       "  > EditText \"\"",
       "  > TextView \"Hello, nobody\"",
+      "  > EditText \"Ada\"",
+      "  > Button \"Send\"",
+      "  > TextView \"Sent by nobody\"",
       "click on \"Count: 0\": ok focus=Button \"Count: 1\" input=Button \"Count: 1\"",
       "setText \"Ada\": ok focus=Button \"Count: 1\" input=Button \"Count: 1\"",
       "read:",
@@ -435,7 +462,10 @@
       "  > TextView \"Hello, Ada\"",
       "  > View \"•\"",
       "  > TextView \"Item\"",
-      "  > TextView \"1\""
+      "  > TextView \"1\"",
+      "  > EditText \"Ada\"",
+      "  > Button \"Send\"",
+      "  > TextView \"Sent by nobody\""
     ],
     "svelte": [
       "read:",
@@ -443,6 +473,9 @@
       "  > Button \"Count: 0\"",
       "  > EditText \"\"",
       "  > TextView \"Hello, nobody\"",
+      "  > EditText \"Ada\"",
+      "  > Button \"Send\"",
+      "  > TextView \"Sent by nobody\"",
       "click on \"Count: 0\": ok focus=Button \"Count: 1\" input=Button \"Count: 1\"",
       "setText \"Ada\": ok focus=Button \"Count: 1\" input=Button \"Count: 1\"",
       "read:",
@@ -451,7 +484,10 @@
       "  > EditText \"Ada\"",
       "  > TextView \"Hello, Ada\"",
       "  > View \"•\"",
-      "  > TextView \"Item 1\""
+      "  > TextView \"Item 1\"",
+      "  > EditText \"Ada\"",
+      "  > Button \"Send\"",
+      "  > TextView \"Sent by nobody\""
     ],
     "vue": [
       "read:",
@@ -459,6 +495,9 @@
       "  > Button \"Count: 0\"",
       "  > EditText \"\"",
       "  > TextView \"Hello, nobody\"",
+      "  > EditText \"Ada\"",
+      "  > Button \"Send\"",
+      "  > TextView \"Sent by nobody\"",
       "click on \"Count: 0\": ok focus=Button \"Count: 1\" input=Button \"Count: 1\"",
       "setText \"Ada\": ok focus=Button \"Count: 1\" input=Button \"Count: 1\"",
       "read:",
@@ -467,7 +506,10 @@
       "  > EditText \"Ada\"",
       "  > TextView \"Hello, Ada\"",
       "  > View \"•\"",
-      "  > TextView \"Item 1\""
+      "  > TextView \"Item 1\"",
+      "  > EditText \"Ada\"",
+      "  > Button \"Send\"",
+      "  > TextView \"Sent by nobody\""
     ],
     "astro": [
       "read:",
@@ -496,7 +538,12 @@
       "read:",
       "  > TextView \"About\" role=\"heading 1\"",
       "  > TextView \"From the server\"",
-      "  > View \"Home\" role=\"link\""
+      "  > View \"Home\" role=\"link\"",
+      "  > View \"Form\" role=\"link\"",
+      "  > View \"Moved\" role=\"link\"",
+      "  > View \"Broken\" role=\"link\"",
+      "  > View \"Missing\" role=\"link\"",
+      "  > View \"Sign in\" role=\"link\""
     ],
     "astro-static": [
       "read:",
@@ -504,6 +551,9 @@
       "  > Button \"Count: 0\"",
       "  > EditText \"\"",
       "  > TextView \"Hello, nobody\"",
+      "  > EditText \"Ada\"",
+      "  > Button \"Send\"",
+      "  > TextView \"Sent by nobody\"",
       "  > View \"•\"",
       "  > TextView \"Item 1\"",
       "  > View \"•\"",
@@ -516,6 +566,9 @@
       "  > Button \"Count: 1\"",
       "  > EditText \"Ada\"",
       "  > TextView \"Hello, Ada\"",
+      "  > EditText \"Ada\"",
+      "  > Button \"Send\"",
+      "  > TextView \"Sent by nobody\"",
       "  > View \"•\"",
       "  > TextView \"Item 1\"",
       "  > View \"•\"",
@@ -531,9 +584,9 @@
       "read:",
       "  > TextView \"Next.js\" role=\"heading 1\"",
       "  > Button \"Count: 0\"",
+      "  > Button \"Greet\"",
       "  > EditText \"\"",
       "  > TextView \"Hello, nobody\"",
-      "  > Button \"Greet\"",
       "  > View \"•\"",
       "  > TextView \"Item 1\"",
       "  > View \"•\"",
@@ -544,9 +597,9 @@
       "read:",
       "  > TextView \"Next.js\" role=\"heading 1\"",
       "  > Button \"Count: 1\"",
+      "  > Button \"Greet\"",
       "  > EditText \"Ada\"",
       "  > TextView \"Hello, Ada\"",
-      "  > Button \"Greet\"",
       "  > View \"•\"",
       "  > TextView \"Item 1\"",
       "  > View \"•\"",
@@ -558,7 +611,12 @@
       "  > View \"About\" role=\"alert\"",
       "  > TextView \"About\" role=\"heading 1\"",
       "  > TextView \"From the server\"",
-      "  > View \"Home\" role=\"link visited\""
+      "  > View \"Home\" role=\"link visited\"",
+      "  > View \"Form\" role=\"link\"",
+      "  > View \"Moved\" role=\"link\"",
+      "  > View \"Broken\" role=\"link\"",
+      "  > View \"Missing\" role=\"link\"",
+      "  > View \"Sign in\" role=\"link\""
     ],
     "react-router": [
       "read:",
@@ -587,7 +645,12 @@
       "read:",
       "  > TextView \"About\" role=\"heading 1\"",
       "  > TextView \"From the server\"",
-      "  > View \"Home\" role=\"link\""
+      "  > View \"Home\" role=\"link\"",
+      "  > View \"Form\" role=\"link\"",
+      "  > View \"Moved\" role=\"link\"",
+      "  > View \"Broken\" role=\"link\"",
+      "  > View \"Missing\" role=\"link\"",
+      "  > View \"Sign in\" role=\"link\""
     ],
     "sveltekit": [
       "read:",
@@ -618,6 +681,11 @@
       "  > TextView \"About\" role=\"heading 1\"",
       "  > TextView \"From the server\"",
       "  > View \"Home\" role=\"link\"",
+      "  > View \"Form\" role=\"link\"",
+      "  > View \"Moved\" role=\"link\"",
+      "  > View \"Broken\" role=\"link\"",
+      "  > View \"Missing\" role=\"link\"",
+      "  > View \"Sign in\" role=\"link\"",
       "  > TextView \"untitled page\""
     ],
     "tanstack-start": [
@@ -647,7 +715,12 @@
       "read:",
       "  > TextView \"About\" role=\"heading 1\"",
       "  > TextView \"From the server\"",
-      "  > View \"Home\" role=\"link\""
+      "  > View \"Home\" role=\"link\"",
+      "  > View \"Form\" role=\"link\"",
+      "  > View \"Moved\" role=\"link\"",
+      "  > View \"Broken\" role=\"link\"",
+      "  > View \"Missing\" role=\"link\"",
+      "  > View \"Sign in\" role=\"link\""
     ],
     "nuxt": [
       "read:",
@@ -676,7 +749,12 @@
       "read:",
       "  > TextView \"About\" role=\"heading 1\"",
       "  > TextView \"From the server\"",
-      "  > View \"Home\" role=\"link visited\""
+      "  > View \"Home\" role=\"link visited\"",
+      "  > View \"Form\" role=\"link\"",
+      "  > View \"Moved\" role=\"link\"",
+      "  > View \"Broken\" role=\"link\"",
+      "  > View \"Missing\" role=\"link\"",
+      "  > View \"Sign in\" role=\"link\""
     ],
     "corpus-chart-js": [
       "wait 5000: ok focus=page input=page",
