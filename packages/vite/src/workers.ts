@@ -370,9 +370,11 @@ export async function emitWorkers(
     emitter.emitFile({ type: "asset", fileName, source });
 }
 
-function within(folder: string, file: string): string | null {
+export function within(folder: string, file: string): string | null {
   const relative = path.relative(folder, file);
-  return relative.startsWith("..") || path.isAbsolute(relative)
+  return relative === ".." ||
+    relative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relative)
     ? null
     : relative;
 }

@@ -18,6 +18,7 @@ import {
   NATIVE,
   serverOrigin,
 } from "./plugins.ts";
+import { doesNamePrivateFile, judgeOpenedFiles } from "./served-files.ts";
 import { mapStack } from "./stack.ts";
 
 const DEV_CLIENT = normalizePath(
@@ -170,6 +171,9 @@ export function devServer(
         },
       };
     },
+    configResolved(config) {
+      if (config.command === "serve") judgeOpenedFiles(config);
+    },
     configureServer(server) {
       logger = server.config.logger;
       devServer = server;
@@ -179,7 +183,10 @@ export function devServer(
       if (http != null) hub.attach(http);
       const origin = (): string => originOf(server);
       server.middlewares.use((request, response, next) => {
-        if (
+        if (doesNamePrivateFile(server, request)) {
+          response.statusCode = 403;
+          response.end();
+        } else if (
           !hub.bounceSignIn(request, response) &&
           !hub.inspectors.serve(request, response, origin())
         )
