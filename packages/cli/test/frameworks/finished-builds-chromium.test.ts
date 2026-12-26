@@ -1,5 +1,5 @@
 import { HeadlessHost } from "@nativium/core/internal/dev";
-import { readdirSync } from "node:fs";
+import { globSync } from "node:fs";
 import path from "node:path";
 import { env } from "node:process";
 import { chromium } from "playwright-core";
@@ -51,7 +51,7 @@ const WALKS: Record<string, Array<string>> = {
   "tanstack-start": [...SERVED, "form"],
 };
 const KNOWN_DIFFERENCES: Record<string, Array<string>> = {
-  "frameworks/next-web-build-error-page": ["next"],
+  "frameworks/next-404-blank": ["next missing page"],
   "webapi/form-answer-not-shown": ["astro post", "react-router post"],
   "webapi/navigation-asks-the-server": [
     "nuxt sign-in",
@@ -97,7 +97,10 @@ async function takeStep(
 const picked = env.NATIVIUM_WALK ?? "react-router";
 
 it("walks every framework's app", () => {
-  expect(new Set(Object.keys(APPS))).toEqual(new Set(readdirSync(FRAMEWORKS)));
+  const manifests = globSync("*/package.json", { cwd: FRAMEWORKS });
+  expect(new Set(Object.keys(APPS))).toEqual(
+    new Set(manifests.map((file) => path.dirname(file))),
+  );
 });
 
 it.for(picked === "all" ? Object.keys(APPS) : [picked])(

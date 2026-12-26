@@ -32,6 +32,14 @@ async function walk(
   await vi.waitFor(async () => {
     expect(await run(text(".greeting"))).toBe("Hello from the server, Ada");
   }, SETTLE);
+  await act(".about");
+  await vi.waitFor(async () => {
+    expect(await run(text("h1"))).toBe("About");
+  }, SETTLE);
+  await act(".to-broken");
+  await vi.waitFor(async () => {
+    expect(await run(text("h1"))).toBe("Failed");
+  }, SETTLE);
 }
 
 it("runs Next.js through vinext in development, with Server Components on the dev server", async () => {

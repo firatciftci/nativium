@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Counter } from "./counter";
+import { Echo } from "./echo";
 
 export default async function Home() {
   const items = ["Item 1", "Item 2"];
@@ -7,6 +8,7 @@ export default async function Home() {
     <main>
       <h1>Next.js</h1>
       <Counter />
+      <Echo />
       <ul>
         {items.map((item) => (
           <li key={item}>{item}</li>

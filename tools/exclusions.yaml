@@ -1690,9 +1690,9 @@
   reason: Windows has no file modes, so there the test reads the file's access list.
   track: release
 - file: packages/cli/test/frameworks/finished-builds-chromium.test.ts
-  match: frameworks/next-web-build-error-page
+  match: frameworks/next-404-blank
   kind: known difference
-  reason: The web build of a Next.js app with a client component shows Next.js's error page. The test fails when a step works, and then the mark goes.
+  reason: A link to a page that a Next.js app doesn't have ends on an empty page. The test fails when a step works, and then the mark goes.
   track: frameworks
 - file: packages/cli/test/frameworks/finished-builds-chromium.test.ts
   match: webapi/form-answer-not-shown

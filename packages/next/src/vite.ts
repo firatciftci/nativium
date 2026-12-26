@@ -17,6 +17,11 @@ const BROWSER_ENTRY = "virtual:vinext-app-browser-entry";
 const WEB_ONLY = new Set([
   "rsc:virtual:vite-rsc/assets-manifest",
   "rsc:virtual:vite-rsc/track-bundles",
+  "vinext:cloudflare-build",
+  "vinext:inline-css-manifest",
+  "vinext:next-client-runtime-manifests",
+  "vinext:pages-client-assets",
+  "vinext:precompress",
 ]);
 const OWN_NAME = new Set(["vinext:rsc-client-reference-loaders"]);
 
@@ -32,7 +37,10 @@ function entryPlugin(): Plugin {
     },
     load(id) {
       if (id === `\0${SETUP}`)
-        return 'document.documentElement.id = "__next_error__";';
+        return [
+          "globalThis.__webpack_chunk_load__ = async () => {};",
+          'document.documentElement.id = "__next_error__";',
+        ].join("\n");
       if (id === `\0${REFRESH}`)
         return [
           'import { injectIntoGlobalHook } from "/@react-refresh";',

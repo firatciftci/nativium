@@ -147,7 +147,9 @@ export function webServer(
 ): { child: ChildProcess; output: Array<string>; started: Promise<string> } {
   const output: Array<string> = [];
   const announce = isAnnounced ? ["--import", ANNOUNCE] : [];
-  const child = spawn(process.execPath, [...announce, script, ...args], {
+  const shared = script === VITE ? ["--bypass-lock"] : [];
+  const command = [...announce, script, ...args, ...shared];
+  const child = spawn(process.execPath, command, {
     cwd: root,
     env: { ...env, ...variables },
     stdio: ["ignore", "pipe", "pipe"],
