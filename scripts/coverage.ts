@@ -278,15 +278,29 @@ async function check(lines: Array<Line>): Promise<number> {
   const suites = loaded?.SUITES ?? {};
   const { errors, map } = report(root, lines, suites);
   const target = path.join(root, MAP);
-  if (
-    errors.length === 0 &&
-    (!existsSync(target) ||
-      !isDeepStrictEqual(JSON.parse(readFileSync(target, "utf8")), map))
-  ) {
+  const recorded = existsSync(target)
+    ? (JSON.parse(readFileSync(target, "utf8")) as Record<
+        string,
+        Array<string>
+      >)
+    : null;
+  if (errors.length === 0 && !isDeepStrictEqual(recorded, map)) {
     writeFileSync(target, `${JSON.stringify(map, null, 2)}\n`);
-    errors.push(
-      `${MAP} changed, since the checks that exercise an area changed; it was rewritten, so commit it`,
+    const lost = Object.entries(map).flatMap(([area, found]) =>
+      (recorded?.[area] ?? [])
+        .filter((kind) => !kind.startsWith("gap ") && !found.includes(kind))
+        .map((kind) => `${area} (${kind})`),
     );
+    if (recorded == null)
+      errors.push(`${MAP} was missing; it was written, so commit it`);
+    else if (lost.length > 0)
+      errors.push(
+        `${MAP} was rewritten, since checks no longer exercise an area: ${lost.join(", ")}; restore them, or commit it if that's meant`,
+      );
+    else
+      process.stdout.write(
+        `${MAP} was rewritten with the checks areas gained; commit it with your next change\n`,
+      );
   }
   for (const error of errors) process.stdout.write(`${error}\n`);
   process.stdout.write(

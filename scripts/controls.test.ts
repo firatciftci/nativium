@@ -268,7 +268,7 @@ const PLANTED_GAP = JSON.stringify([
 
 control(
   ["COVERAGE"],
-  "coverage fails naming a new source area no check exercises, passes once a gap owns it, and fails on a stale gap",
+  "coverage fails naming a new source area no check exercises, passes once a gap owns it or a check is gained, and fails on a lost check or a stale gap",
   () => {
     const planted = step(covered(PLANTED_SOURCE), steps.COVERAGE);
     expect(planted.status, planted.output).toBe(1);
@@ -283,7 +283,7 @@ control(
     });
     const first = step(owned, steps.COVERAGE);
     expect(first.status, first.output).toBe(1);
-    expect(first.output).toContain("tools/coverage.json changed");
+    expect(first.output).toContain("tools/coverage.json was missing");
     const second = step(owned, steps.COVERAGE);
     expect(second.status, second.output).toBe(0);
     const map = path.join(owned, "tools/coverage.json");
@@ -297,6 +297,23 @@ control(
     writeFileSync(map, `${JSON.stringify(written)}\n`);
     const formatted = step(owned, steps.COVERAGE);
     expect(formatted.status, formatted.output).toBe(0);
+    writeFileSync(map, JSON.stringify({ ...(written as object), scripts: [] }));
+    const gained = step(owned, steps.COVERAGE);
+    expect(gained.status, gained.output).toBe(0);
+    expect(gained.output).toContain("the checks areas gained");
+    expect(JSON.parse(readFileSync(map, "utf8"))).toEqual(written);
+    writeFileSync(
+      map,
+      JSON.stringify({
+        ...(written as object),
+        scripts: ["headless", "oracle"],
+      }),
+    );
+    const lost = step(owned, steps.COVERAGE);
+    expect(lost.status, lost.output).toBe(1);
+    expect(lost.output).toContain(
+      "checks no longer exercise an area: scripts (oracle)",
+    );
     const stale = step(
       covered({ "tools/coverage-gaps.json": PLANTED_GAP }),
       steps.COVERAGE,
@@ -365,7 +382,7 @@ control(
       );
       expect(partial.status, partial.output).toBe(2);
     }
-    expect(merged.output).toContain("tools/coverage.json changed");
+    expect(merged.output).toContain("tools/coverage.json was missing");
     expect(
       JSON.parse(readFileSync(path.join(root, "tools/coverage.json"), "utf8")),
     ).toEqual({
