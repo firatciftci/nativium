@@ -1,12 +1,12 @@
-import type { Plugin } from "vite";
+import type { Plugin, Rolldown } from "vite";
 import { SOURCE_ROOT } from "@nativium/core/internal/build";
-import MagicString from "magic-string";
 import path from "node:path";
 import { normalizePath } from "vite";
 
 export const CHUNK_FILES = "__nativium/chunks/[name]-[hash].js";
 export const APP_FILES = "__nativium/app-files.json";
 const DEFINE = "__nativiumChunk";
+const SOURCE_MAP_URL = /\n\/\/# sourceMappingURL=[^\n]*\n?$/u;
 
 const RUNTIME = String.raw`var chunks = Object.create(null);
 var loaded = Object.create(null);
@@ -78,6 +78,23 @@ function appFiles(graph: Graph): Array<string> {
   return [...files];
 }
 
+export function wrapChunk(
+  bundle: Rolldown.OutputBundle,
+  chunk: Rolldown.OutputChunk,
+  before: string,
+  after: string,
+): void {
+  const { code, fileName } = chunk;
+  const ending = SOURCE_MAP_URL.exec(code)?.[0] ?? "";
+  chunk.code = `${before}${code.slice(0, code.length - ending.length)}${after}${ending}`;
+  const added = ";".repeat(before.split("\n").length - 1);
+  if (chunk.map != null) chunk.map.mappings = added + chunk.map.mappings;
+  const map = bundle[`${fileName}.map`];
+  if (map?.type !== "asset") return;
+  const json = JSON.parse(String(map.source)) as { mappings: string };
+  map.source = JSON.stringify({ ...json, mappings: added + json.mappings });
+}
+
 export function nativeChunks(): Plugin {
   return {
     name: "nativium:chunks",
@@ -86,26 +103,26 @@ export function nativeChunks(): Plugin {
       options.format === "cjs"
         ? { ...options, codeSplitting: { groups: [] } }
         : null,
-    renderChunk(source, chunk, options) {
-      if (options.format !== "cjs") return null;
-      const code = new MagicString(source);
-      if (chunk.isEntry)
-        code
-          .prepend(
-            `"use strict";(function () {\n${RUNTIME}(function (exports, require) {\n`,
-          )
-          .append(
-            `\n})((loaded[${JSON.stringify(chunk.fileName)}] = namespace()), requireFrom(""));\n})();`,
-          );
-      else
-        code
-          .prepend(
-            `"use strict";${DEFINE}(${JSON.stringify(chunk.fileName)}, function (exports, require) {\n`,
-          )
-          .append("\n});");
-      return { code: code.toString(), map: code.generateMap({ hires: true }) };
-    },
-    generateBundle() {
+    generateBundle({ format }, bundle) {
+      if (format === "cjs")
+        for (const item of Object.values(bundle)) {
+          if (item.type !== "chunk") continue;
+          const file = JSON.stringify(item.fileName);
+          if (item.isEntry)
+            wrapChunk(
+              bundle,
+              item,
+              `"use strict";(function () {\n${RUNTIME}(function (exports, require) {\n`,
+              `\n})((loaded[${file}] = namespace()), requireFrom(""));\n})();`,
+            );
+          else
+            wrapChunk(
+              bundle,
+              item,
+              `"use strict";${DEFINE}(${file}, function (exports, require) {\n`,
+              "\n});",
+            );
+        }
       this.emitFile({
         type: "asset",
         fileName: APP_FILES,

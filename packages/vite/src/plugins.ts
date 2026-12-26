@@ -702,11 +702,9 @@ function nativeModules(): Plugin {
         if (sheet != null) sheets.push(sheet);
       }
       this.emitFile({ type: "asset", fileName, source: sheets.join("\n") });
-      const edited = new MagicString(code);
-      edited.replaceAll(SHEET_HREF, `${base}${fileName}`);
       return {
-        code: edited.toString(),
-        map: edited.generateMap({ hires: true }),
+        code: code.replaceAll(SHEET_HREF, () => `${base}${fileName}`),
+        map: null,
       };
     },
     generateBundle(_, bundle) {

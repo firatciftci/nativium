@@ -1,12 +1,12 @@
 import type { BuildEnvironment, ESTree, Plugin, ViteBuilder } from "vite";
 import MagicString from "magic-string";
 import { parseSync, Visitor } from "vite";
+import { wrapChunk } from "./chunks.ts";
 
 const NAME = "nativium:top-level-await";
 const ALL = "__nativium_all";
 const PART_SIZE = 1_000_000;
 const STATEMENT = /^(?:function|var) /gmu;
-const SOURCE_MAP_URL = /\n\/\/# sourceMappingURL=[^\n]*\n?$/u;
 
 type Api = { isAsync: boolean };
 
@@ -154,13 +154,12 @@ export function topLevelAwait(): Plugin {
       if (!api.isAsync) return;
       for (const item of Object.values(bundle)) {
         if (item.type !== "chunk" || !item.isEntry) continue;
-        const ending = SOURCE_MAP_URL.exec(item.code)?.[0] ?? "";
-        item.code = `"use strict";(async function () {\n${item.code.slice(0, item.code.length - ending.length)}\n})().catch(function (error) {\n  reportError(error);\n});${ending}`;
-        if (item.map != null) item.map.mappings = `;${item.map.mappings}`;
-        const map = bundle[`${item.fileName}.map`];
-        if (map?.type !== "asset") continue;
-        const json = JSON.parse(String(map.source)) as { mappings: string };
-        map.source = JSON.stringify({ ...json, mappings: `;${json.mappings}` });
+        wrapChunk(
+          bundle,
+          item,
+          '"use strict";(async function () {\n',
+          "\n})().catch(function (error) {\n  reportError(error);\n});",
+        );
       }
     },
   };
