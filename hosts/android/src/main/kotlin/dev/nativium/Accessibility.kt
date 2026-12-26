@@ -261,7 +261,10 @@ internal class Accessibility(
   fun provider(surface: Int, view: View): Provider? {
     if (!wanted() || isFindingChild()) return null
     activate()
-    return providers[surface]?.takeIf { it.view === view } ?: Provider(surface, view).also { providers[surface] = it }
+    return providers[surface]?.takeIf { it.view === view } ?: Provider(surface, view).also {
+      providers[surface] = it
+      root.post { if (isActive && accessibilityFocus == HOST && surfaceOf(focus) == surface && (items[focus]?.flags ?: 0) and EDITABLE != 0) followFocus() }
+    }
   }
 
   private fun isFindingChild(): Boolean =
@@ -273,7 +276,6 @@ internal class Accessibility(
     isActive = true
     setReader(true)
     for (update in read()) apply(update)
-    root.post { if (isActive && accessibilityFocus == HOST && (items[focus]?.flags ?: 0) and EDITABLE != 0) followFocus() }
   }
 
   private fun deactivate() {
