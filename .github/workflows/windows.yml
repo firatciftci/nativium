@@ -37,6 +37,7 @@ jobs:
           mkdir -p hermesc/win64-bin hermesc/win-arm64-bin
           cp ~/.cache/nativium/hermes/*/windows-x64/hermesc.exe hermesc/win64-bin/
           cp ~/.cache/nativium/hermes/*/windows-arm64/hermesc.exe hermesc/win-arm64-bin/
+          printf %s "$(basename "$(dirname ~/.cache/nativium/hermes/*/windows-x64)")" > hermesc/KEY
       - uses: actions/upload-artifact@v7
         with:
           name: hermesc

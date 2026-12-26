@@ -19,6 +19,7 @@ import {
   sourceLicense,
   stageLicenses,
 } from "nativium/internal/hosts";
+import { codecsDir } from "../../../scripts/build-codecs.ts";
 
 const folder = mkdtempSync(path.join(tmpdir(), "sn-licenses-"));
 const app = await bundleApp(
@@ -169,6 +170,11 @@ for (const [platform, unit, slice, linked] of [
       path.join(homedir(), ".cache/nativium/codecs/*", slice, "lib/libvpx.a"),
     ).length > 0,
   )(`lists the codecs that the recorder unit links on ${platform}`, () => {
+    const archive = path.join(codecsDir(slice), "lib/libvpx.a");
+    expect(
+      existsSync(archive),
+      `${archive} is missing; run node scripts/build-codecs.ts ${slice}`,
+    ).toBe(true);
     const codecs = staged(platform, [unit]).filter(({ name }) =>
       ["libvpx", "opus", "libaom"].includes(name),
     );

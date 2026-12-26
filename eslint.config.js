@@ -325,6 +325,7 @@ export default antfu(
       "packages/create/template/**",
       "packages/cli/test/build-cases.ts",
       "packages/cli/test/frameworks/*.ts",
+      "packages/cli/test/licenses.test.ts",
       "packages/core/test/fixtures/workers/spec.ts",
       "packages/core/test/fixtures/workers/storage.ts",
       "scripts/webrtc/device.ts",
