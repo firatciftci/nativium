@@ -101,9 +101,10 @@ export default {
     "packages/svelte": {
       entry: [
         "src/{reactivity,runtime,test-runtime,view.svelte}.ts",
-        "test/fixtures/{configured,golden,inline}/**/*.{js,svelte}",
+        "test/fixtures/{configured,golden,inline,platform}/**/*.{js,svelte}",
       ],
     },
+    "packages/astro": { entry: ["src/islands.ts"] },
     "packages/sveltekit": { entry: ["src/start.ts"] },
     "packages/nuxt": { ignoreDependencies: ["vue"] },
     "packages/react-router": {
@@ -152,6 +153,7 @@ export default {
     "build",
     "c++",
     "cbindgen",
+    "cc",
     "clang",
     "clang++",
     "cmake",
@@ -164,6 +166,7 @@ export default {
     "rustup",
     "sips",
     "uvx",
+    "zig",
   ],
   compilers: { svelte: scripts },
 } satisfies KnipConfig;
