@@ -190,6 +190,36 @@ async function registered(
   return { status: scheduler.status(), worker, big: big.output() };
 }
 
+function takenFrom(
+  parts: Array<Record<string, number>>,
+  optional: Array<string>,
+): { reserve: number; victims: Array<number> } {
+  const state = mkdtempSync(path.join(os.tmpdir(), "scheduler-slot-"));
+  const code = `
+    const ledger = await import(${JSON.stringify(path.join(here, "ledger.ts"))});
+    const book = new ledger.Ledger(${JSON.stringify(state)});
+    const now = Date.now();
+    const fields = { name: "serok-build", capacity: 11000, parts: ${JSON.stringify(parts)}, optional: ${JSON.stringify(optional)}, floor: 0, devices: {} };
+    const worker = {
+      host: "serok", remote: "", cpus: 12, dims: { os: "darwin", role: "build" }, toolchain: {}, quarantined: {}, slots: 1, level: 100, seen: now,
+      lends: true, disk: null, diskFloor: 0, footprints: {}, cores: {}, ...fields, ...book.reserve(fields),
+    };
+    const job = (id, extra) => ({
+      id, dims: { role: "build" }, devices: [], checkout: null, commit: null, tree: null, staged: null,
+      toolchain: {}, limit: 1800, command: ["true"], env: {}, nice: 0, wait: 1800, workers: null, fitted: true, skipped: [],
+      exit: null, uploaded: 0, size: 0, cpu: 0, given: null, preempted: null, lost: null, disk: null, ...extra,
+    });
+    const lane = job(1, { class: "background", label: "lane compile-hosts", state: "running", worker: "serok-build", attempt: 1, memory: 5000, declared: 5000, granted: 5000, submitted: now - 90000, started: now - 60000 });
+    const gate = job(2, { class: "gate", label: "compile-hosts ios android", state: "queued", worker: null, attempt: 0, memory: 8000, declared: 8000, granted: null, submitted: now, started: null });
+    const { victims } = ledger.decide(worker, [lane, gate], now, { isDrained: false });
+    process.stdout.write(JSON.stringify({ reserve: worker.reserve, victims: victims.map(({ id }) => id) }));`;
+  return JSON.parse(
+    execFileSync(process.execPath, ["--input-type=module", "-e", code], {
+      encoding: "utf8",
+    }),
+  ) as { reserve: number; victims: Array<number> };
+}
+
 describe("the memory kept for a fast job", () => {
   it("starts a reserved job that would not fit beside the kept floor, since a reservation outranks the floor and data never denies a job, and the control that lets the floor hold a reserved job keeps it waiting until its bound", async ({
     expect,
@@ -303,5 +333,15 @@ describe("the memory kept for a fast job", () => {
   }) => {
     expect(kept("").canary).toBe(1092);
     expect(kept("canary-honors-reservation").canary).toBeNull();
+  });
+
+  it("takes a one-slot build worker's slot from a lane for the gate's host build, while reserving nothing there, and the control without a gate part makes the gate wait for the lane", ({
+    expect,
+  }) => {
+    expect(takenFrom([{ hosts: 8000 }], ["hosts"])).toEqual({
+      reserve: 0,
+      victims: [1],
+    });
+    expect(takenFrom([], []).victims).toEqual([]);
   });
 });

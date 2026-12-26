@@ -913,6 +913,8 @@ export function localTargets(digest: string): Array<Target> {
       "build-worker",
       [
         "--capacity=11000",
+        "--gate-parts=hosts=8000",
+        "--gate-optional=hosts",
         `--checkouts=${checkouts}`,
         `--remote=${path.join(home, "nativium", "mirror.git")}`,
         `--profile=${path.join(home, ".config", "nativium", "build-worker-env.sh")}`,

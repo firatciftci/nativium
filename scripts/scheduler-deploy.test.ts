@@ -791,16 +791,23 @@ describe("the scheduler", () => {
   it("installs and restarts both of this Mac's own workers, the gate's and the one that builds the hosts, and finds each stale once another bundle lands, while the control that leaves the build worker to be restarted by hand installs only the gate's", ({
     expect,
   }) => {
-    const program = (role: string): unknown =>
+    const program = (role: string, args = ""): unknown =>
       expect.stringMatching(
         new RegExp(
-          String.raw`/scheduler/scripts/scheduler/worker\.ts<.*--dims=os=darwin,host=[^,]+,role=${role}<.*<string>--deployed<`,
+          String.raw`/scheduler/scripts/scheduler/worker\.ts<.*--dims=os=darwin,host=[^,]+,role=${role}<.*${args}<string>--deployed<`,
         ),
       );
     const state = { before: "", isCurrent: true, isStaleNext: true };
     expect(localWorkers("")).toMatchObject([
       { role: "gate", ...state, program: program("gate") },
-      { role: "build", ...state, program: program("build") },
+      {
+        role: "build",
+        ...state,
+        program: program(
+          "build",
+          "--gate-parts=hosts=8000<.*--gate-optional=hosts<.*",
+        ),
+      },
     ]);
     expect(localWorkers("build-worker-by-hand")).toMatchObject([
       { role: "gate", ...state },

@@ -189,8 +189,8 @@
         "fixture": "196ed2259ad79c3e"
       },
       "scheduler-deploy.test.ts": {
-        "test": "4ffb84ee87f01261",
-        "fixture": "33c8618f14ee6bbd"
+        "test": "12e994495786a8c4",
+        "fixture": "f233069d00f60567"
       },
       "scheduler-device-release.test.ts": {
         "test": "55f4bd5bab72e988",
@@ -289,8 +289,8 @@
         "fixture": "dcf9b28f887929b3"
       },
       "scheduler-kept.test.ts": {
-        "test": "06502aebb7bb10dd",
-        "fixture": "e63657eb2201eff0"
+        "test": "35556bd69922f0ce",
+        "fixture": "f233069d00f60567"
       },
       "scheduler-kill-verify-adopt.test.ts": {
         "test": "0374a592b7ac2ae3",
