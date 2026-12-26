@@ -452,58 +452,82 @@ pub fn parse_style_attribute(css: &str) -> Vec<Declaration> {
     parse_declarations(&mut Parser::new(css))
 }
 
-pub fn absolutize(css: &str, base: &url::Url) -> Option<String> {
-    let mut urls = Vec::new();
-    find_urls(&mut Parser::new(css), &mut urls);
+pub fn absolutize(css: &str, base: Option<&url::Url>) -> Option<String> {
+    let mut edits = Vec::new();
+    find_urls(&mut Parser::new(css), base.cloned(), false, &mut edits);
+    if edits.is_empty() {
+        return None;
+    }
     let mut out = String::with_capacity(css.len());
     let mut at = 0;
-    for (start, end, written) in urls {
-        if written.is_empty() || written.starts_with('#') {
-            continue;
-        }
-        let Ok(resolved) = base.join(&written) else {
-            continue;
-        };
+    for (start, end, text) in edits {
         out.push_str(&css[at..start]);
-        out.push_str(&format!("url(\"{resolved}\")"));
+        out.push_str(&text);
         at = end;
-    }
-    if at == 0 {
-        return None;
     }
     out.push_str(&css[at..]);
     Some(out)
 }
 
-fn find_urls(input: &mut Parser, urls: &mut Vec<(usize, usize, String)>) {
+fn find_urls(
+    input: &mut Parser,
+    mut base: Option<url::Url>,
+    in_image_set: bool,
+    edits: &mut Vec<(usize, usize, String)>,
+) {
     loop {
         let start = input.position().byte_index();
         let Ok(token) = input.next_including_whitespace_and_comments().cloned() else {
             return;
         };
-        let end = |input: &Parser| input.position().byte_index();
-        match token {
-            Token::UnquotedUrl(url) => urls.push((start, end(input), url.to_string())),
+        let written = match token {
+            Token::UnquotedUrl(url) => url.to_string(),
+            Token::QuotedString(url) if in_image_set => url.to_string(),
             Token::Function(name) if name.eq_ignore_ascii_case("url") => {
                 let written = input.parse_nested_block(|inner| {
                     let url = inner.expect_string()?.to_string();
                     inner.expect_exhausted()?;
                     Ok::<_, ParseError<()>>(url)
                 });
-                if let Ok(written) = written {
-                    urls.push((start, end(input), written));
+                let Ok(written) = written else { continue };
+                written
+            }
+            Token::AtKeyword(name) if &*name == "-sn-base" => {
+                let own = input.try_parse(|input| {
+                    let own = input.expect_string()?.to_string();
+                    input.expect_semicolon()?;
+                    Ok::<_, ParseError<()>>(own)
+                });
+                if let Ok(own) = own {
+                    base = url::Url::parse(&own).ok();
+                    edits.push((start, input.position().byte_index(), String::new()));
                 }
+                continue;
             }
             Token::Function(_)
             | Token::ParenthesisBlock
             | Token::SquareBracketBlock
             | Token::CurlyBracketBlock => {
+                let is_image_set = matches!(&token, Token::Function(name)
+                    if name.eq_ignore_ascii_case("image-set")
+                        || name.eq_ignore_ascii_case("-webkit-image-set"));
                 let _ = input.parse_nested_block(|inner| {
-                    find_urls(inner, urls);
+                    find_urls(inner, base.clone(), is_image_set, edits);
                     Ok::<_, ParseError<()>>(())
                 });
+                continue;
             }
-            _ => {}
+            _ => continue,
+        };
+        if written.is_empty() || written.starts_with('#') {
+            continue;
+        }
+        if let Some(resolved) = base.as_ref().and_then(|base| base.join(&written).ok()) {
+            edits.push((
+                start,
+                input.position().byte_index(),
+                format!("url(\"{resolved}\")"),
+            ));
         }
     }
 }

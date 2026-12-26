@@ -113,7 +113,7 @@ impl Core {
                     .base_url
                     .as_ref()
                     .filter(|_| name == "style")
-                    .and_then(|base| css::absolutize(value, base));
+                    .and_then(|base| css::absolutize(value, Some(base)));
                 element.and_then(|element| element.attr(name))
                     == Some(resolved.as_deref().unwrap_or(value))
             }

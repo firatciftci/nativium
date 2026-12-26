@@ -2079,7 +2079,7 @@ impl Core {
                     .base_url
                     .as_ref()
                     .filter(|_| name == "style")
-                    .and_then(|base| css::absolutize(value, base));
+                    .and_then(|base| css::absolutize(value, Some(base)));
                 let before = self.keys(args[0], name);
                 if let Some(element) = self.tree.element_mut(args[0]) {
                     element.set_attr(name, resolved.as_deref().unwrap_or(value));
@@ -2177,10 +2177,7 @@ impl Core {
             }
             op::ADD_SHEET => {
                 let sheet = text(args[1])?;
-                let resolved = self
-                    .base_url
-                    .as_ref()
-                    .and_then(|base| css::absolutize(sheet, base));
+                let resolved = css::absolutize(sheet, self.base_url.as_ref());
                 self.styler
                     .add_sheet(args[0], resolved.as_deref().unwrap_or(sheet));
                 self.full_restyle = true;
@@ -2188,10 +2185,7 @@ impl Core {
             }
             op::ADD_SCOPED_SHEET => {
                 let sheet = text(args[1])?;
-                let resolved = self
-                    .base_url
-                    .as_ref()
-                    .and_then(|base| css::absolutize(sheet, base));
+                let resolved = css::absolutize(sheet, self.base_url.as_ref());
                 self.styler.add_scoped_sheet(
                     args[0],
                     resolved.as_deref().unwrap_or(sheet),

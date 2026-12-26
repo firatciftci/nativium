@@ -43,6 +43,7 @@ type Scope = {
 
 type SheetState = {
   source: string;
+  base: string | null;
   isParsed: boolean;
   isDirty: boolean;
   isDisabled: boolean;
@@ -148,6 +149,7 @@ function stateOf(sheet: object): SheetState {
   if (known != null) return known;
   const state: SheetState = {
     source: "",
+    base: null,
     isParsed: true,
     isDirty: false,
     isDisabled: false,
@@ -322,7 +324,9 @@ function dropInvalidImports(
   }
 }
 
-const imported = new Map<string, string | null>();
+type Loaded = { readonly source: string; readonly base: string | null };
+
+const imported = new Map<string, Loaded | null>();
 const importing = new Map<string, Promise<void>>();
 const importSheets = new WeakMap<cssom.CSSImportRule, CSSStyleSheet>();
 
@@ -333,10 +337,18 @@ function topSheet(sheet: cssom.CSSStyleSheet): cssom.CSSStyleSheet {
   return current;
 }
 
+function based(sheet: CSSStyleSheet, source: string): string {
+  const base = stateOf(sheet).base ?? document.baseURI;
+  return source.trim() === ""
+    ? source
+    : `@-sn-base ${JSON.stringify(base)};\n${source}`;
+}
+
 function importURL(rule: cssom.CSSImportRule): string | null {
   const parent = rule.parentStyleSheet;
+  const base = parent == null ? null : stateOf(parent).base;
   try {
-    return new URL(rule.href, parent?.href ?? document.baseURI).href;
+    return new URL(rule.href, base ?? document.baseURI).href;
   } catch {
     return null;
   }
@@ -345,7 +357,7 @@ function importURL(rule: cssom.CSSImportRule): string | null {
 function startImport(url: string, owner: unknown): void {
   if (imported.has(url) || importing.has(url)) return;
   if (url.startsWith("data:") || bundled.has(url)) {
-    imported.set(url, bundled.get(url) ?? decodeData(url));
+    imported.set(url, atHand(url));
     return;
   }
   if (
@@ -360,7 +372,7 @@ function startImport(url: string, owner: unknown): void {
   const loading = (async () => {
     try {
       const response = await internalFetch(url);
-      imported.set(url, response.ok ? await response.text() : null);
+      imported.set(url, response.ok ? await received(response, url) : null);
     } catch {
       imported.set(url, null);
     }
@@ -381,15 +393,16 @@ function importSheet(rule: cssom.CSSImportRule): CSSStyleSheet | null {
     url,
     parent == null ? null : Reflect.get(topSheet(parent), "__ownerNode"),
   );
-  const source = imported.get(url);
-  if (source == null) return null;
+  const found = imported.get(url);
+  if (found == null) return null;
   const sheet = new CSSStyleSheet();
   Reflect.set(sheet, "__constructed", false);
   Reflect.set(sheet, "__href", url);
   Reflect.set(sheet, "__ownerRule", rule);
   Reflect.set(rule, "__styleSheet", sheet);
   const state = stateOf(sheet);
-  state.source = source;
+  state.source = found.source;
+  state.base = found.base;
   state.isParsed = false;
   state.isOriginClean =
     url.startsWith("data:") ||
@@ -419,7 +432,7 @@ function importedText(sheet: CSSStyleSheet, seen: Set<string>): string {
     const inner = importSheet(rule);
     const url = inner?.href;
     if (inner == null || url == null || seen.has(url)) continue;
-    let text = `${importedText(inner, new Set([...seen, url]))}\n${stateOf(inner).source}`;
+    let text = `${importedText(inner, new Set([...seen, url]))}\n${based(inner, stateOf(inner).source)}`;
     if (rule.layerName != null)
       text = `@layer${rule.layerName === "" ? "" : ` ${rule.layerName}`} {\n${text}\n}`;
     if (rule.supportsText != null)
@@ -1166,7 +1179,11 @@ function coreText(sheet: CSSStyleSheet): string {
     );
   }
   const imports = importedText(sheet, new Set());
-  const source = imports === "" ? state.source : `${imports}\n${state.source}`;
+  const own =
+    imports === "" && state.base == null
+      ? state.source
+      : based(sheet, state.source);
+  const source = imports === "" ? own : `${imports}\n${own}`;
   const { mediaText } = sheet.media;
   const text =
     mediaText === "" || source.trim() === ""
@@ -1253,7 +1270,7 @@ function describe(sheet: CSSStyleSheet, element: SNElement): void {
 function ownedSheet(
   element: SNElement,
   scope: Scope,
-  source: string,
+  { source, base }: Loaded,
   href: string | null,
 ): CSSStyleSheet {
   const sheet = new CSSStyleSheet();
@@ -1262,6 +1279,7 @@ function ownedSheet(
   Reflect.set(sheet, "__href", href);
   const state = stateOf(sheet);
   state.source = source;
+  state.base = base;
   state.isParsed = false;
   state.scopes.add(scope);
   if (href != null && !href.startsWith("data:"))
@@ -1303,8 +1321,21 @@ function decodeData(url: string): string | null {
   }
 }
 
-function loaded(element: SNElement, owner: Owner, source: string): void {
-  owner.sheet = ownedSheet(element, owner.scope, source, owner.key);
+function atHand(url: string): Loaded | null {
+  const isData = url.startsWith("data:");
+  const source = bundled.get(url) ?? (isData ? decodeData(url) : null);
+  return source == null ? null : { source, base: isData ? null : url };
+}
+
+async function received(response: Response, url: string): Promise<Loaded> {
+  return {
+    source: await response.text(),
+    base: response.url === "" ? url : response.url,
+  };
+}
+
+function loaded(element: SNElement, owner: Owner, found: Loaded): void {
+  owner.sheet = ownedSheet(element, owner.scope, found, owner.key);
   owner.scope.ordered = null;
   markStale(owner.scope);
 }
@@ -1322,26 +1353,26 @@ async function load(element: SNElement, owner: Owner): Promise<void> {
   )
     return refuse(element, owner);
   if (owner.key.startsWith("data:") || bundled.has(owner.key)) {
-    const source = bundled.get(owner.key) ?? decodeData(owner.key);
-    if (source != null) loaded(element, owner, source);
+    const found = atHand(owner.key);
+    if (found != null) loaded(element, owner, found);
     await Promise.resolve();
     if (owners.get(element) !== owner) return;
     if (owner.sheet == null) fire(element, "error");
     else afterImports(element, owner, owner.sheet);
     return;
   }
-  let source: string;
+  let found: Loaded;
   try {
     const response = await internalFetch(owner.key);
     if (!response.ok)
       throw new Error(`${owner.key} answered ${response.status}`);
-    source = await response.text();
+    found = await received(response, owner.key);
   } catch {
     if (owners.get(element) === owner) fire(element, "error");
     return;
   }
   if (owners.get(element) !== owner) return;
-  loaded(element, owner, source);
+  loaded(element, owner, found);
   if (owner.sheet != null) afterImports(element, owner, owner.sheet);
 }
 
@@ -1349,7 +1380,7 @@ export function provideSheet(url: string, source: string): void {
   bundled.set(url, source);
   for (const [element, owner] of owners)
     if (owner.key === url && slots(element).tag === "link")
-      loaded(element, owner, source);
+      loaded(element, owner, { source, base: url });
 }
 
 function ownerChanged(element: SNElement): void {
@@ -1371,7 +1402,12 @@ function ownerChanged(element: SNElement): void {
         nonce: nonceOf(element),
       })
     ) {
-      owner.sheet = ownedSheet(element, scope, key, null);
+      owner.sheet = ownedSheet(
+        element,
+        scope,
+        { source: key, base: null },
+        null,
+      );
       afterImports(element, owner, owner.sheet);
     }
   } else if (current.sheet != null) describe(current.sheet, element);

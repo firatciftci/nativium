@@ -1628,6 +1628,47 @@ fn urls_resolve_against_the_document_base_url_when_parsed() {
     );
 }
 
+#[test]
+fn each_part_of_a_sheet_resolves_its_urls_against_its_own_base() {
+    let css = r#"
+        @media all {
+            @-sn-base "https://cdn.example/theme/inner.css";
+            .imported { background-image: url(a.png); }
+        }
+        .page { background-image: url(a.png); }
+        @-sn-base "https://example.com/deep/a/style.css";
+        @font-face { font-family: Icons; src: url("../f/icons.woff2"); }
+        .own { background-image: url(a.png); }
+        .set { background-image: image-set("a.png" 1x, "b.png" type("image/png") 2x); }
+    "#;
+    for has_page in [true, false] {
+        let mut b = Builder::new();
+        if has_page {
+            let base = b.string("https://example.com/app/page");
+            b.words.extend([op::SET_BASE_URL, base]);
+        }
+        b.sheet(css);
+        let [imported, page, own, set] = ["imported", "page", "own", "set"]
+            .map(|class| b.element(BODY, "div", &[("class", class)]));
+        let mut core = b.core();
+        let mut image = |id| value(&mut core, id, "background-image");
+        assert_eq!(image(imported), "url(\"https://cdn.example/theme/a.png\")");
+        assert_eq!(
+            image(page),
+            if has_page {
+                "url(\"https://example.com/app/a.png\")"
+            } else {
+                "url(\"a.png\")"
+            }
+        );
+        assert_eq!(image(own), "url(\"https://example.com/deep/a/a.png\")");
+        assert!(image(set).contains("url(\"https://example.com/deep/a/a.png\")"));
+        let faces: Vec<String> = core.font_faces().map(|face| face.key()).collect();
+        assert_eq!(faces.len(), 1);
+        assert!(faces[0].contains("https://example.com/deep/f/icons.woff2"));
+    }
+}
+
 fn with_card(
     css: &str,
     check: impl FnOnce(
