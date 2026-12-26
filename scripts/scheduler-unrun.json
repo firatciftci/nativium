@@ -269,8 +269,8 @@
         "fixture": "dcf9b28f887929b3"
       },
       "scheduler-held-systemctl.test.ts": {
-        "test": "30563ee28ad61783",
-        "fixture": "5f2fe3084e65f4c0"
+        "test": "554745acaf15eb21",
+        "fixture": "f233069d00f60567"
       },
       "scheduler-held-systemd.test.ts": {
         "test": "a1638233eb13b5dc",

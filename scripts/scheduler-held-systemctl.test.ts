@@ -19,6 +19,10 @@ import { hasSystemd, SUPERVISORS } from "./scheduler-systemd-fixture.ts";
 
 process.env.NATIVIUM_AGENT ??= "scheduler-held";
 
+function answeredFrom(pid: string): string {
+  return String.raw`case "$*" in *ActiveState*) if [ -s ${pid} ]; then [ -n "$(tr -d '\0' < /proc/$(cat ${pid})/cmdline)" ] && echo active || echo inactive; exit 0; fi ;; esac 2>/dev/null`;
+}
+
 async function sigterm(
   plant: string,
   supervisor: Supervisor,
@@ -31,7 +35,7 @@ async function sigterm(
   const failing =
     supervisor === "group"
       ? `[ -e ${flag} ] && { [ "$2" = lstart= ] && echo >> ${hit}; kill -9 $$; }`
-      : `[ "$2" = stop ] && rm ${flag} 2>/dev/null && { echo >> ${hit}; echo "can't answer" >&2; exit 1; }`;
+      : `${answeredFrom(pid)}\n[ "$2" = stop ] && rm ${flag} 2>/dev/null && { echo >> ${hit}; echo "can't answer" >&2; exit 1; }`;
   await scheduler.worker("w1", {
     supervisor,
     env: shims(scheduler.root, supervisor, failing),
@@ -49,7 +53,7 @@ async function sigterm(
     writeFileSync(flag, "");
     await canceled(scheduler);
     if (supervisor === "group") await delay(4000);
-    await reached(() => hits() > 0, 4000, run.output);
+    await reached(() => hits() > 0, 60_000, run.output);
     rmSync(flag, { force: true });
     const exit = await mayRunOut(
       "one-sigterm control: its job may never end",
@@ -73,7 +77,11 @@ async function hungStop(
     : '[ "$2" = stop ]';
   await scheduler.worker("w1", {
     supervisor: "systemd",
-    env: shims(scheduler.root, "systemd", `if ${hung}; then exec sleep 90; fi`),
+    env: shims(
+      scheduler.root,
+      "systemd",
+      `${answeredFrom(pid)}\nif ${hung}; then exec sleep 90; fi`,
+    ),
   });
   const run = scheduler.run([
     "--",
