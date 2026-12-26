@@ -4,6 +4,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-25: Content is sorted by who wrote it, not by browser feature
+
+- **The app's own pages and code** run in the engine and work as in Chromium, within the published subset.
+- **Other people's pages** (banks, sign-ins, ads, embeds) run in a real web view or the system browser. They can't reach the app's data or native features.
+- **What we can't place, or don't support,** is refused, never silently: the build warns where it can, and otherwise the app reports an error that says what to do instead.
+- Three things have to hold on every route into the engine, and a gap in one of them is a bug whatever the feature: which scripts may run, which site a request comes from and which cookies go with it, and that another site's content never reaches the app's data or native features. HTML from users that an app shows inside its own page is the case where the script rules matter most.
+- What the engine doesn't run is handled in this order: that frame goes into a web view; the developer marks a whole page as a web page (not built yet); the platform's own tool does it, such as the system's sign-in window; or it's refused and documented.
+- A browser feature enters the engine only when several real apps use it and a web view can't do the job. The reason is upkeep: browsers keep changing, and each feature that touches policy has to hold on every route into the engine.
+
 ### 2026-12-25: On Linux, the scheduler's test clusters keep their files in memory
 
 - The scheduler's ledger is a SQLite file that syncs on every commit, and a test runs a real one. On muktedir, whose one disk also takes every other job's writes, a single commit took up to 5.4 s, and coordinators in separate processes stopped at the same moment. With the tests' waits cut to a twentieth, that is almost two minutes.
