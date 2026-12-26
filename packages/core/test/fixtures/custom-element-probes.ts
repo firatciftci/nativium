@@ -321,6 +321,59 @@ export const customElementProbes: Record<string, () => unknown> = {
     form.remove();
     return [out, log];
   },
+  formSelectors() {
+    class Associated extends HTMLElement {
+      static readonly formAssociated = true;
+    }
+    customElements.define("x-associated", Associated);
+    customElements.define("x-unassociated", class extends HTMLElement {});
+    const holder = document.createElement("div");
+    holder.innerHTML = `<style>
+      #sample :disabled { --disabled: yes }
+      #sample :enabled { --enabled: yes }
+      #sample :checked { --checked: yes }
+    </style>
+    <fieldset>
+      <legend><x-associated></x-associated></legend>
+      <x-associated checked></x-associated>
+      <x-unassociated checked></x-unassociated>
+      <div checked></div>
+      <button checked>Button</button>
+      <input checked>
+      <input type="CheckBox" checked>
+      <input type="radio" checked>
+    </fieldset>
+    <select><option checked>One</option><option selected>Two</option></select>`;
+    holder.id = "sample";
+    document.body.append(holder);
+    const fieldset = holder.querySelector("fieldset");
+    const elements = [
+      ...holder.querySelectorAll(
+        ":scope > :not(style), :scope > * :not(legend)",
+      ),
+    ];
+    const read = (): Array<string> =>
+      elements.map((element) => {
+        const style = getComputedStyle(element);
+        const states = ["checked", "disabled", "enabled"].map(
+          (name) =>
+            `${name} ${element.matches(`:${name}`)} ${style.getPropertyValue(`--${name}`)}`,
+        );
+        return `${element.localName} ${states.join(", ")}`;
+      });
+    const out = [read()];
+    fieldset?.setAttribute("disabled", "");
+    out.push(read());
+    fieldset?.removeAttribute("disabled");
+    for (const element of elements.slice(1))
+      element.setAttribute("disabled", "");
+    out.push(read());
+    for (const element of elements.slice(1))
+      element.removeAttribute("disabled");
+    out.push(read());
+    holder.remove();
+    return out;
+  },
   states() {
     class Toggle extends HTMLElement {
       declare internals: ElementInternals;

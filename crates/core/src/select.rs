@@ -1094,14 +1094,7 @@ impl<'a> El<'a> {
         }
         match &*data.tag {
             "option" => data.attr("selected").is_some(),
-            "input"
-                if matches!(
-                    data.attr("type").map(str::to_ascii_lowercase).as_deref(),
-                    Some("checkbox" | "radio")
-                ) =>
-            {
-                data.attr("checked").is_some()
-            }
+            "input" if data.is_checkable() => data.attr("checked").is_some(),
             _ => {
                 is_submit_button(self.tree, self.id)
                     && form_owner(self.tree, self.id)
@@ -1325,15 +1318,12 @@ impl selectors::Element for El<'_> {
             PseudoClass::FocusVisible => data.state.has(State::FOCUS_VISIBLE),
             PseudoClass::FocusWithin => self.has_focus_within(),
             PseudoClass::Disabled => self.tree.is_disabled(self.id),
-            PseudoClass::Enabled => {
-                matches!(
-                    &*data.tag,
-                    "button" | "input" | "select" | "textarea" | "fieldset" | "optgroup" | "option"
-                ) && !self.tree.is_disabled(self.id)
-            }
+            PseudoClass::Enabled => data.can_be_disabled() && !self.tree.is_disabled(self.id),
             PseudoClass::Checked if data.tag == "option" => self.tree.is_selected(self.id),
             PseudoClass::Checked => {
-                data.attr("checked").is_some() && !data.state.has(State::INDETERMINATE)
+                data.is_checkable()
+                    && data.attr("checked").is_some()
+                    && !data.state.has(State::INDETERMINATE)
             }
             PseudoClass::Placeholder => {
                 data.attr("placeholder").is_some() && data.attr("value").is_none_or(str::is_empty)

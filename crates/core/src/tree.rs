@@ -189,6 +189,7 @@ impl State {
     pub const TARGET: u32 = 67108864;
     pub const CLICK_LISTENER: u32 = 134217728;
     pub const AUTOFILL: u32 = 268435456;
+    pub const FORM_ASSOCIATED: u32 = 536870912;
 
     pub fn has(self, flag: u32) -> bool {
         self.0 & flag != 0
@@ -320,6 +321,22 @@ impl Element {
         } else {
             1
         })
+    }
+
+    pub fn is_checkable(&self) -> bool {
+        self.tag == "input"
+            && !self.svg
+            && self.attr("type").is_some_and(|kind| {
+                kind.eq_ignore_ascii_case("checkbox") || kind.eq_ignore_ascii_case("radio")
+            })
+    }
+
+    pub fn can_be_disabled(&self) -> bool {
+        self.state.has(State::FORM_ASSOCIATED)
+            || matches!(
+                &*self.tag,
+                "button" | "input" | "select" | "textarea" | "fieldset" | "optgroup" | "option"
+            )
     }
 
     pub fn is_menu_list(&self) -> bool {
@@ -719,20 +736,15 @@ impl Tree {
             return false;
         };
         let parent = self.node(id).parent.and_then(|parent| self.element(parent));
-        element.attr("disabled").is_some()
-            && matches!(
-                &*element.tag,
-                "button" | "input" | "select" | "textarea" | "fieldset" | "optgroup" | "option"
-            )
-            || match &*element.tag {
-                "option" => parent.is_some_and(|parent| {
-                    parent.tag == "optgroup" && parent.attr("disabled").is_some()
-                }),
-                "button" | "input" | "select" | "textarea" | "fieldset" => {
-                    self.in_disabled_fieldset(id)
-                }
-                _ => false,
-            }
+        element.can_be_disabled()
+            && (element.attr("disabled").is_some()
+                || match &*element.tag {
+                    "option" => parent.is_some_and(|parent| {
+                        parent.tag == "optgroup" && parent.attr("disabled").is_some()
+                    }),
+                    "optgroup" => false,
+                    _ => self.in_disabled_fieldset(id),
+                })
     }
 
     pub fn options(&self, select: NodeId) -> Vec<NodeId> {

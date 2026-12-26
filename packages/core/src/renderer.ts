@@ -290,6 +290,7 @@ const QUIRKS_STATE = 524_288;
 const LIMITED_QUIRKS_STATE = 1_048_576;
 const FULLSCREEN_STATE = 2_097_152;
 const CLICK_LISTENER_STATE = 134_217_728;
+const FORM_ASSOCIATED_STATE = 536_870_912;
 const HTML_ID = 0;
 const MOUSE_BUTTON_EVENTS = new Set([
   "click",
@@ -1130,7 +1131,8 @@ function emitState(element: SNElement): void {
       slots(element).expandedState |
       slots(element).rootState |
       slots(element).grantedState |
-      slots(element).autofillState,
+      slots(element).autofillState |
+      (slots(element).association == null ? 0 : FORM_ASSOCIATED_STATE),
   );
 }
 
@@ -1149,11 +1151,14 @@ export function setDefined(element: SNElement, isDefined: boolean): void {
 }
 
 export function associate(element: SNElement): void {
-  slots(element).association ??= {
-    value: null,
-    state: null,
-    validity: { flags: new Set(), message: "" },
-  };
+  if (slots(element).association == null) {
+    slots(element).association = {
+      value: null,
+      state: null,
+      validity: { flags: new Set(), message: "" },
+    };
+    emitState(element);
+  }
   validated.add(element);
   markValidity();
 }
