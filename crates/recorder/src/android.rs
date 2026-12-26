@@ -20,6 +20,8 @@ const FLAG_KEY: u32 = 1;
 const FLAG_CODEC_CONFIG: u32 = 2;
 const FLAG_END: u32 = 4;
 const TRY_AGAIN: isize = -1;
+const FORMAT_CHANGED: isize = -2;
+const BUFFERS_CHANGED: isize = -3;
 const NV12: i32 = 21;
 const VBR: i32 = 1;
 const CBR: i32 = 2;
@@ -84,11 +86,20 @@ impl Format {
         unsafe { AMediaFormat_setInt32(self.0, key(name).as_ptr(), value) };
         self
     }
+
+    fn size(&self, name: &str) -> Option<usize> {
+        let mut value = 0;
+        let is_set = !self.0.is_null()
+            && unsafe { AMediaFormat_getInt32(self.0, key(name).as_ptr(), &mut value) };
+        usize::try_from(value).ok().filter(|_| is_set)
+    }
 }
 
 impl Drop for Format {
     fn drop(&mut self) {
-        unsafe { AMediaFormat_delete(self.0) };
+        if !self.0.is_null() {
+            unsafe { AMediaFormat_delete(self.0) };
+        }
     }
 }
 
@@ -123,7 +134,7 @@ impl Codec {
         &self,
         timestamp_us: i64,
         flags: u32,
-        fill: impl FnOnce(&mut [u8]) -> usize,
+        fill: impl FnOnce(&Format, &mut [u8]) -> Option<usize>,
     ) -> Result<(), String> {
         let index = unsafe { AMediaCodec_dequeueInputBuffer(self.0, 100_000) };
         if index < 0 {
@@ -134,7 +145,11 @@ impl Codec {
         if buffer.is_null() {
             return Err("EncoderFailedEncode".into());
         }
-        let used = fill(unsafe { std::slice::from_raw_parts_mut(buffer, capacity) });
+        let format = Format(unsafe { AMediaCodec_getInputFormat(self.0) });
+        let used = fill(&format, unsafe {
+            std::slice::from_raw_parts_mut(buffer, capacity)
+        })
+        .ok_or("EncoderFailedEncode")?;
         let status = unsafe {
             AMediaCodec_queueInputBuffer(
                 self.0,
@@ -151,7 +166,11 @@ impl Codec {
         Ok(())
     }
 
-    fn drain(&self, wait_for_end: bool, mut each: impl FnMut(&[u8], &BufferInfo)) {
+    fn drain(
+        &self,
+        wait_for_end: bool,
+        mut each: impl FnMut(&[u8], &BufferInfo),
+    ) -> Result<(), String> {
         loop {
             let mut info = BufferInfo {
                 offset: 0,
@@ -170,10 +189,13 @@ impl Codec {
                 if wait_for_end {
                     continue;
                 }
-                return;
+                return Ok(());
+            }
+            if index == FORMAT_CHANGED || index == BUFFERS_CHANGED {
+                continue;
             }
             if index < 0 {
-                continue;
+                return Err("EncoderFailedEncode".into());
             }
             let mut capacity = 0;
             let buffer =
@@ -186,7 +208,7 @@ impl Codec {
             }
             unsafe { AMediaCodec_releaseOutputBuffer(self.0, index as usize, false) };
             if info.flags & FLAG_END != 0 {
-                return;
+                return Ok(());
             }
         }
     }
@@ -241,8 +263,6 @@ pub struct Video {
     kind: VideoCodec,
     width: u32,
     height: u32,
-    stride: usize,
-    slice_height: usize,
     in_band: bool,
     sps: Vec<u8>,
     pps: Vec<u8>,
@@ -274,23 +294,11 @@ pub fn video(kind: VideoCodec, settings: &Settings) -> Result<Box<dyn VideoEncod
         format.int("profile", profile);
     }
     let codec = Codec::new(mime, &format)?;
-    let input = unsafe { AMediaCodec_getInputFormat(codec.0) };
-    let mut stride = settings.width as i32;
-    let mut slice_height = settings.height as i32;
-    if !input.is_null() {
-        unsafe {
-            AMediaFormat_getInt32(input, key("stride").as_ptr(), &mut stride);
-            AMediaFormat_getInt32(input, key("slice-height").as_ptr(), &mut slice_height);
-            AMediaFormat_delete(input);
-        }
-    }
     Ok(Box::new(Video {
         codec,
         kind,
         width: settings.width,
         height: settings.height,
-        stride: (stride.max(settings.width as i32)) as usize,
-        slice_height: (slice_height.max(settings.height as i32)) as usize,
         in_band: settings.in_band,
         sps: Vec::new(),
         pps: Vec::new(),
@@ -298,7 +306,7 @@ pub fn video(kind: VideoCodec, settings: &Settings) -> Result<Box<dyn VideoEncod
 }
 
 impl Video {
-    fn collect(&mut self, wait_for_end: bool) -> Vec<Packet> {
+    fn collect(&mut self, wait_for_end: bool) -> Result<Vec<Packet>, String> {
         let mut packets = Vec::new();
         let mut configs = Vec::new();
         let kind = self.kind;
@@ -312,9 +320,9 @@ impl Video {
                 timestamp_us: info.presentation_us,
                 key: info.flags & FLAG_KEY != 0,
             });
-        });
+        })?;
         if kind != VideoCodec::H264 {
-            return packets;
+            return Ok(packets);
         }
         for config in &configs {
             for unit in nal_units(config) {
@@ -341,7 +349,7 @@ impl Video {
             }
             packet.data = length_prefixed(&kept);
         }
-        packets
+        Ok(packets)
     }
 }
 
@@ -357,13 +365,14 @@ impl VideoEncoder for Video {
             parameters.int("request-sync", 0);
             unsafe { AMediaCodec_setParameters(self.codec.0, parameters.0) };
         }
-        let (stride, slice_height) = (self.stride, self.slice_height);
         let (width, height) = (frame.width as usize, frame.height as usize);
         let (chroma_width, chroma_height) = (frame.chroma_width(), frame.chroma_height());
-        self.codec.queue(timestamp_us, 0, |buffer| {
-            let needed = stride * slice_height + stride * chroma_height;
+        self.codec.queue(timestamp_us, 0, |format, buffer| {
+            let stride = format.size("stride").unwrap_or(0).max(width);
+            let slice_height = format.size("slice-height").unwrap_or(0).max(height);
+            let needed = stride * (slice_height + chroma_height - 1) + chroma_width * 2;
             if buffer.len() < needed {
-                return 0;
+                return None;
             }
             for row in 0..height {
                 buffer[row * stride..row * stride + width]
@@ -377,14 +386,14 @@ impl VideoEncoder for Video {
                     line[column * 2 + 1] = frame.v[row * chroma_width + column];
                 }
             }
-            needed
+            Some(needed)
         })?;
-        Ok(self.collect(false))
+        self.collect(false)
     }
 
     fn flush(&mut self) -> Result<Vec<Packet>, String> {
-        self.codec.queue(0, FLAG_END, |_| 0)?;
-        Ok(self.collect(true))
+        self.codec.queue(0, FLAG_END, |_, _| Some(0))?;
+        self.collect(true)
     }
 
     fn format(&self) -> VideoFormat {
@@ -458,7 +467,7 @@ pub fn audio(_: AudioCodec, settings: &AudioSettings) -> Result<Box<dyn AudioEnc
 }
 
 impl Aac {
-    fn collect(&mut self, wait_for_end: bool) -> Vec<Packet> {
+    fn collect(&mut self, wait_for_end: bool) -> Result<Vec<Packet>, String> {
         let mut packets = Vec::new();
         let mut private = None;
         self.codec.drain(wait_for_end, |data, info| {
@@ -471,11 +480,11 @@ impl Aac {
                 timestamp_us: info.presentation_us,
                 key: true,
             });
-        });
+        })?;
         if let Some(private) = private {
             self.private = private;
         }
-        packets
+        Ok(packets)
     }
 }
 
@@ -485,20 +494,20 @@ impl AudioEncoder for Aac {
     }
 
     fn encode(&mut self, samples: &[f32], timestamp_us: i64) -> Result<Vec<Packet>, String> {
-        self.codec.queue(timestamp_us, 0, |buffer| {
-            let count = samples.len().min(buffer.len() / 2);
-            for (index, sample) in samples.iter().take(count).enumerate() {
+        self.codec.queue(timestamp_us, 0, |_, buffer| {
+            let needed = samples.len() * 2;
+            for (bytes, sample) in buffer.get_mut(..needed)?.chunks_exact_mut(2).zip(samples) {
                 let value = (sample.clamp(-1.0, 1.0) * 32767.0) as i16;
-                buffer[index * 2..index * 2 + 2].copy_from_slice(&value.to_le_bytes());
+                bytes.copy_from_slice(&value.to_le_bytes());
             }
-            count * 2
+            Some(needed)
         })?;
-        Ok(self.collect(false))
+        self.collect(false)
     }
 
     fn flush(&mut self) -> Result<Vec<Packet>, String> {
-        self.codec.queue(0, FLAG_END, |_| 0)?;
-        Ok(self.collect(true))
+        self.codec.queue(0, FLAG_END, |_, _| Some(0))?;
+        self.collect(true)
     }
 
     fn format(&self) -> AudioFormat {

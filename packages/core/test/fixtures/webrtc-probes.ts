@@ -1275,3 +1275,122 @@ export async function cropCamera(): Promise<unknown> {
   receiver.close();
   return { cropped, applied };
 }
+
+export async function recordCanvas(
+  width: string,
+  height: string,
+  mimeType: string,
+  corner: string,
+): Promise<unknown> {
+  const colors = ["#f00", "#0f0", "#00f", "#fff"];
+  const [across, down] = [Number(width) / 2, Number(height) / 2];
+  const canvas = document.createElement("canvas");
+  canvas.width = across * 2;
+  canvas.height = down * 2;
+  document.body.append(canvas);
+  const context = canvas.getContext("2d");
+  let gray = 0;
+  const draw = (): void => {
+    for (const [index, color] of colors.entries()) {
+      if (context == null) return;
+      context.fillStyle = color;
+      context.fillRect(
+        (index % 2) * across,
+        Math.floor(index / 2) * down,
+        across,
+        down,
+      );
+    }
+    if (context == null) return;
+    gray = (gray + 40) % 256;
+    context.fillStyle = `rgb(${gray} ${gray} ${gray})`;
+    context.fillRect(0, down * 0.9, across * 2, down * 0.2);
+  };
+  draw();
+  const timer = setInterval(draw, 33);
+  const stream = canvas.captureStream(30);
+  const recorder = new MediaRecorder(stream, { mimeType });
+  const blobs: Array<Blob> = [];
+  const failures: Array<string> = [];
+  recorder.addEventListener("dataavailable", ({ data }) => blobs.push(data));
+  recorder.addEventListener("error", (event) => {
+    failures.push(String(event.error));
+  });
+  const stopped = new Promise((resolve) => {
+    recorder.addEventListener("stop", resolve);
+  });
+  recorder.start();
+  await new Promise((resolve) => setTimeout(resolve, 2000));
+  if (recorder.state !== "inactive") recorder.stop();
+  await stopped;
+  clearInterval(timer);
+  for (const track of stream.getTracks()) track.stop();
+  canvas.remove();
+  const file = new Blob(blobs, { type: mimeType });
+  if (failures.length > 0 || file.size === 0)
+    return { bytes: file.size, failures };
+  const video = document.createElement("video");
+  video.muted = true;
+  video.playsInline = true;
+  video.style.cssText = "position: fixed; left: 0; top: 0; width: 160px";
+  document.body.append(video);
+  const ended = new Promise<string>((resolve) => {
+    video.addEventListener("ended", () => resolve("ended"));
+    video.addEventListener("error", () =>
+      resolve(video.error?.message ?? "error"),
+    );
+    setTimeout(resolve, 15_000, "never ended");
+  });
+  video.src = URL.createObjectURL(file);
+  void video.play();
+  const strip = document.createElement("canvas");
+  strip.width = 1;
+  strip.height = 1;
+  const pixel = strip.getContext("2d", { willReadFrequently: true });
+  let frames = 0;
+  let last = -1;
+  const sampling = setInterval(() => {
+    const [w, h] = [video.videoWidth, video.videoHeight];
+    pixel?.drawImage(video, w / 2, h / 2, 1, 1, 0, 0, 1, 1);
+    const [now = 0] = pixel?.getImageData(0, 0, 1, 1).data ?? [];
+    if (Math.abs(now - last) > 15) frames += 1;
+    last = now;
+  }, 16);
+  const end = await ended;
+  clearInterval(sampling);
+  const shown = document.createElement("canvas");
+  shown.width = video.videoWidth;
+  shown.height = video.videoHeight;
+  const picture = shown.getContext("2d");
+  picture?.drawImage(video, 0, 0);
+  const at = (x: number, y: number): Array<number> => [
+    ...(picture
+      ?.getImageData(
+        Math.floor(shown.width * x),
+        Math.floor(shown.height * y),
+        1,
+        1,
+      )
+      .data.slice(0, 3) ?? []),
+  ];
+  const far = Number(corner);
+  const seen = [at(0.25, 0.25), at(0.75, 0.25), at(0.25, 0.75), at(far, far)];
+  const wanted = [
+    [255, 0, 0],
+    [0, 255, 0],
+    [0, 0, 255],
+    [255, 255, 255],
+  ];
+  video.remove();
+  URL.revokeObjectURL(video.src);
+  return {
+    end,
+    size: [shown.width, shown.height],
+    frames,
+    wrong: seen.filter((color, index) =>
+      color.some(
+        (value, part) => Math.abs(value - (wanted[index]?.[part] ?? 0)) > 40,
+      ),
+    ),
+  };
+}

@@ -25,6 +25,7 @@ import {
   pairs,
   playVideo,
   receiveVideo,
+  recordCanvas,
   sendCanvas,
   sendVideo,
   stats,
@@ -82,6 +83,14 @@ function sdk(): number {
   return Number(shell("getprop", "ro.build.version.sdk").trim());
 }
 
+const RECORDED: Array<[number, number]> = [
+  [640, 480],
+  [480, 640],
+  [360, 640],
+  [720, 1280],
+  [300, 200],
+  [321, 241],
+];
 const CALL_LIMIT = 60_000;
 const PROBES: Array<[string, () => Promise<unknown>]> = [
   ["loopback", loopback],
@@ -597,6 +606,31 @@ try {
               applied: [200, 200, "crop-and-scale", 200, 200],
             });
           });
+        for (const type of [
+          "video/mp4;codecs=avc1",
+          ...(platform === "android" ? ["video/webm;codecs=vp8"] : []),
+        ])
+          for (const [width, height] of RECORDED)
+            await step(`${width}x${height} canvas in ${type}`, async () => {
+              const { frames, ...played } = (await call(
+                recordCanvas,
+                String(width),
+                String(height),
+                type,
+                isEmulator && type.includes("avc1") ? "0.75" : "0.97",
+              )) as { frames?: number };
+              process.stdout.write(
+                `${width}x${height} canvas in ${type}\n  ours ${JSON.stringify({ frames, ...played })}\n`,
+              );
+              return (
+                (frames ?? 0) >= 10 &&
+                isDeepStrictEqual(played, {
+                  end: "ended",
+                  size: [width, height].map((side) => side - (side % 2)),
+                  wrong: [],
+                })
+              );
+            });
         if (isEmulator) peer = await androidChrome();
         const browsers = new Set([reference, peer]);
         for (const { page } of browsers)

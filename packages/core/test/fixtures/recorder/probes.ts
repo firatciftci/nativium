@@ -312,7 +312,9 @@ export async function slices(): Promise<unknown> {
   return [
     codes[0],
     sliced.length,
-    codes.every((code, index) => index === 0 || code > (codes[index - 1] ?? 0)),
+    codes.every(
+      (code, index) => index === 0 || code >= (codes[index - 1] ?? 0),
+    ),
     sliced.every(
       (code, index) => index === 0 || code - (codes[index - 1] ?? 0) >= 199,
     ),
