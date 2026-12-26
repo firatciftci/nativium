@@ -183,11 +183,21 @@ export function testRedirects(
       for (const isRedirecting of [true, false]) {
         state.isRedirecting = isRedirecting;
         const again = await open();
-        const shown = await statesOf(
-          async (code) => again.evaluate(code),
-          4000,
-        );
-        again.close();
+        const shown: Array<string> = [];
+        try {
+          const evaluate = async (code: string): Promise<unknown> =>
+            again.evaluate(code);
+          await vi.waitFor(
+            async () => {
+              shown.push(String(await evaluate(STATE)));
+              expect(shown.at(-1)).toContain("Item 1");
+            },
+            { ...SETTLE, interval: 25 },
+          );
+          shown.push(...(await statesOf(evaluate, 4000)));
+        } finally {
+          again.close();
+        }
         expect(shown.at(-1)).toContain("Item 1");
         expect(shown.filter((text) => FOREIGN.test(text))).toEqual([]);
       }

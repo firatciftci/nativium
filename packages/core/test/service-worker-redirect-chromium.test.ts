@@ -154,12 +154,14 @@ async function probe(): Promise<unknown> {
 
 type WorkerKind = "dedicated" | "shared";
 
-async function probeWorkers([answering, kind, type]: [
+async function probeWorkers([answering, kind, type, tries]: [
   string,
   WorkerKind,
   WorkerType,
+  number,
 ]): Promise<Record<string, unknown>> {
   const out: Record<string, unknown> = {};
+  const quiet = "no answer within 10 s";
   const answerOf = async (
     target: MessagePort | Worker,
     failing: SharedWorker | Worker,
@@ -171,7 +173,7 @@ async function probeWorkers([answering, kind, type]: [
       failing.addEventListener("error", (event) => {
         resolve(event.type);
       });
-      setTimeout(resolve, 10_000, "no answer within 10 s");
+      setTimeout(resolve, 10_000, quiet);
     });
   const blob = URL.createObjectURL(
     new Blob([answering], { type: "text/javascript" }),
@@ -202,11 +204,17 @@ async function probeWorkers([answering, kind, type]: [
       worker.terminate();
       continue;
     }
-    const shared = new SharedWorker(script, { type, name: `${type} ${name}` });
-    const answer = answerOf(shared.port, shared);
-    shared.port.start();
-    out[name] = await answer;
-    shared.port.close();
+    out[name] = quiet;
+    for (let left = tries; left > 0 && out[name] === quiet; left--) {
+      const shared = new SharedWorker(script, {
+        type,
+        name: `${type} ${name}`,
+      });
+      const answer = answerOf(shared.port, shared);
+      shared.port.start();
+      out[name] = await answer;
+      shared.port.close();
+    }
   }
   return out;
 }
@@ -222,18 +230,23 @@ it.each(WORKERS)(
   "loads a worker's first script through redirects within the app's origin only, as Chromium does: %s %s",
   { timeout: 60_000 },
   async (kind, type) => {
-    const argument: [string, WorkerKind, WorkerType] = [ANSWERING, kind, type];
+    const triesInChromium = 3;
     const browser = await chromium.connect(inject("chromium"));
     const page = await browser.newPage();
     await page.goto(`${origins[0]}/`);
     requests.length = 0;
-    const expected = await page.evaluate(probeWorkers, argument);
+    const expected = await page.evaluate(probeWorkers, [
+      ANSWERING,
+      kind,
+      type,
+      triesInChromium,
+    ] as Parameters<typeof probeWorkers>[0]);
     await browser.close();
     const wanted = [...requests];
     requests.length = 0;
     const app = launch(Counter, { url: `${origins[0]}/` });
     try {
-      expect(await probeWorkers(argument)).toEqual(expected);
+      expect(await probeWorkers([ANSWERING, kind, type, 1])).toEqual(expected);
       expect(requests).toEqual(wanted);
       const ran = [origins[0], null];
       const imported = [origins[0], "lib"];
