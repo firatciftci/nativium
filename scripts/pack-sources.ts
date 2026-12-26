@@ -237,7 +237,12 @@ function vendor(directory: string, dist: string, manifest: Manifest): void {
     cpSync(realpathSync(path.join(directory, "node_modules", name)), vendored, {
       recursive: true,
     });
-    const needed = Object.entries(read(vendored).dependencies ?? {});
+    const { dependencies: moved = {}, ...rest } = read(vendored);
+    writeFileSync(
+      path.join(vendored, "package.json"),
+      `${JSON.stringify(rest, null, 2)}\n`,
+    );
+    const needed = Object.entries(moved);
     for (const [dependency, wanted] of needed) {
       const held = dependencies[dependency];
       if (held != null && held !== wanted)

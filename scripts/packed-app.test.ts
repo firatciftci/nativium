@@ -18,7 +18,7 @@ import { afterAll, expect, it } from "vitest";
 import { platform } from "#core/platform";
 import { bindingLicenses, notices } from "./licenses.ts";
 import { bindingLinked, listedIn, unlisted } from "./linked.ts";
-import { packPlan, root } from "./pack-sources.ts";
+import { packPlan, read, root } from "./pack-sources.ts";
 import { packedApp, packedCli, pinnedPnpm, run } from "./packed-app.ts";
 
 const directory = realpathSync(
@@ -143,6 +143,15 @@ it("lists everything this machine's binding links in its notices, and says what 
 
 it("runs an app created from the packed packages, with a module installed from its tarball and one in its own folder, to its first frame", async () => {
   const project = packedApp(directory);
+  const vite = path.join(directory, "dist", "vite");
+  const { dependencies, bundleDependencies } = read(vite);
+  const carried = bundleDependencies as Array<string>;
+  expect(dependencies).toHaveProperty(["@formatjs/intl-localematcher"]);
+  for (const name of carried)
+    expect(
+      read(path.join(vite, "node_modules", name)),
+      `npm fetches no dependency of ${name}, because @nativium/vite carries it`,
+    ).not.toHaveProperty("dependencies");
   const cli = packedCli(project);
   const { linked } = await devShell(project, "android");
   expect(
