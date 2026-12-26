@@ -3100,6 +3100,32 @@ fn the_top_layer_and_its_anchors_outlive_a_font_change() {
 }
 
 #[test]
+fn the_top_layer_paints_above_the_largest_z_index() {
+    let mut b = Builder::new();
+    let boxed = |b: &mut Builder, z: &str| {
+        let style = format!("position: fixed; inset: 0; z-index: {z}");
+        b.element(BODY, "div", &[("style", &style)])
+    };
+    let dialog = boxed(&mut b, "0");
+    let popover = boxed(&mut b, "auto");
+    let highest = boxed(&mut b, "2147483647");
+    let below = boxed(&mut b, "2147483646");
+    let clamped = boxed(&mut b, "99999999999");
+    let layer = b.string(&format!("{dialog} {popover}"));
+    b.words.extend([op::SET_TOP_LAYER, layer]);
+    let layers = b.core().paint_layers();
+    let mut order = [dialog, popover, highest, below, clamped];
+    order.sort_by_key(|&id| {
+        layers
+            .iter()
+            .find(|(node, _)| *node == id)
+            .expect("layer")
+            .1
+    });
+    assert_eq!(order, [below, highest, clamped, dialog, popover]);
+}
+
+#[test]
 fn svg_filters_cover_foreign_objects_and_html_elements() {
     let mut b = Builder::new();
     let svg = b.element(

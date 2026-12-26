@@ -276,10 +276,13 @@ enum Flow {
     Other,
 }
 
+const TOP_LAYER: i32 = 1 << 16;
+const SQUEEZED: i32 = 0x6000_0000;
+
 fn z_order(z: Option<i32>, layered: bool) -> i32 {
     match z {
         Some(z) if z < 0 => z,
-        Some(z) if z > 0 => z.saturating_add(1),
+        Some(z) if z > 0 => (z - TOP_LAYER).max(z.min(SQUEEZED)) + 1,
         _ if layered => 1,
         _ => 0,
     }

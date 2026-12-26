@@ -350,7 +350,7 @@ const SETUP = `(() => {
   document.body.style.margin = "0";
   const host = document.createElement("div");
   host.id = "sn-paint";
-  host.setAttribute("style", "position: absolute; left: 0; top: max(24px, env(safe-area-inset-top)); right: 0; min-height: 800px; background: white; z-index: 2147483000");
+  host.setAttribute("style", "position: absolute; left: 0; top: max(24px, env(safe-area-inset-top)); right: 0; min-height: 800px; background: white; z-index: 2147483647");
   host.innerHTML = '<div id="sn-marker" style="width: 12px; height: 12px; background: rgb(255 0 255)"></div>' + ${JSON.stringify(PROBES)};
   document.body.append(host);
   const find = (id) => document.getElementById(id).style;

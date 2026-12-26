@@ -978,6 +978,10 @@ pub fn longhand_value(name: &str, value: &str) -> Option<String> {
             }
         }
         "background-repeat" | "mask-repeat" => repeat(&nodes),
+        "z-index" | "order" => crate::values::literal_integer(value).map_or_else(
+            || generic(name, &nodes, style),
+            |integer| integer.to_string(),
+        ),
         "-webkit-border-image" if !is_wide(&normalized) => {
             crate::paint::webkit_border_image_css(&normalized)?
         }

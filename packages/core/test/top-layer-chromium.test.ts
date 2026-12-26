@@ -145,6 +145,60 @@ function settledLines(report: unknown): Array<Line> {
 const pause = async (): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, 50));
 
+async function both(source: string): Promise<[unknown, unknown]> {
+  await page.goto(URL_);
+  const expected: unknown = await page.evaluate(source);
+  const app = launch(() => {}, { url: URL_ });
+  try {
+    return [evaluate(source), expected];
+  } finally {
+    await app.destroy();
+  }
+}
+
+it("keeps a dialog and a popover above a z-index of 2147483647", async () => {
+  const [hits, expected] = await both(`(() => {
+    document.body.innerHTML = "<div id=under></div><div id=over></div><dialog id=dialog></dialog><div id=popover popover=manual></div>";
+    const place = (id, css) => {
+      const box = document.getElementById(id);
+      box.style.cssText = "position: fixed; margin: 0; padding: 0; border: 0; " + css;
+      return box;
+    };
+    place("over", "inset: 0").style.zIndex = "2147483646";
+    place("under", "inset: 0; right: 50%").style.zIndex = "2147483647";
+    const dialog = place("dialog", "left: 0; top: 0; width: 100px; height: 100px");
+    const popover = place("popover", "left: 0; top: 200px; width: 100px; height: 100px");
+    const hits = () => [[50, 50], [50, 250], [50, 400], [300, 400]].map(([x, y]) => document.elementFromPoint(x, y).id);
+    popover.showPopover();
+    const shown = hits();
+    dialog.showModal();
+    return JSON.stringify([shown, hits()]);
+  })()`);
+  expect(hits).toBe(expected);
+});
+
+it("keeps every digit of a large z-index", async () => {
+  const [values, expected] = await both(`(() => {
+    const box = document.createElement("div");
+    document.body.append(box);
+    const values = [];
+    for (const value of ["5", "+7", "-3", "16777217", "2147483645", "2147483647", "99999999999", "-99999999999", "1.5"]) {
+      for (const write of [
+        () => { box.style.zIndex = value; },
+        () => { box.style.cssText = "z-index: " + value; },
+        () => { box.setAttribute("style", "z-index: " + value); },
+        () => { box.style.order = value; },
+      ]) {
+        box.removeAttribute("style");
+        write();
+        values.push([box.style.zIndex, box.style.order, getComputedStyle(box).zIndex].join(" "));
+      }
+    }
+    return JSON.stringify(values);
+  })()`);
+  expect(values).toBe(expected);
+});
+
 for (const [name, open] of Object.entries(OPEN)) {
   const changes = Object.entries(
     name.startsWith("a dialog") ? CHANGES : { ...CHANGES, ...DETAILS },

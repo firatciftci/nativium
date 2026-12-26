@@ -1239,8 +1239,20 @@ pub fn number(value: &str, units: &Units) -> Option<f32> {
     })
 }
 
+pub fn literal_integer(value: &str) -> Option<i32> {
+    use std::num::IntErrorKind::{NegOverflow, PosOverflow};
+    value.parse::<i32>().map_or_else(
+        |error| match error.kind() {
+            PosOverflow => Some(i32::MAX),
+            NegOverflow => Some(i32::MIN),
+            _ => None,
+        },
+        Some,
+    )
+}
+
 pub fn integer(value: &str, units: &Units) -> Option<i32> {
-    value.parse::<i32>().ok().or_else(|| {
+    literal_integer(value).or_else(|| {
         number(value, units)
             .filter(|_| value.contains('('))
             .map(|n| n.round() as i32)
