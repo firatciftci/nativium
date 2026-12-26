@@ -6,6 +6,7 @@ import process from "node:process";
 import { buildCodecs } from "./build-codecs.ts";
 import { HERMES_COMMIT } from "./hermes.ts";
 import { hostFeatures } from "./host-features.ts";
+import { rustFlags } from "./local-paths.ts";
 
 const PACKAGE_FLAG = "--package=";
 const JSI_ONLY = "--jsi-only";
@@ -85,10 +86,11 @@ for (const [index, abi] of built) {
       env: {
         ...process.env,
         [`CARGO_TARGET_${variable}_LINKER`]: clang,
-        ...(!UNWINDING.has(crate) && {
-          [`CARGO_TARGET_${variable}_RUSTFLAGS`]:
-            "-C force-unwind-tables=no -C force-frame-pointers=yes",
-        }),
+        ...rustFlags(
+          UNWINDING.has(crate)
+            ? []
+            : ["-Cforce-unwind-tables=no", "-Cforce-frame-pointers=yes"],
+        ),
         [`CC_${triple.replaceAll("-", "_")}`]: clang,
         [`AR_${triple.replaceAll("-", "_")}`]: path.join(
           bin,

@@ -29,6 +29,7 @@ const bin = path.join(
   "bin",
 );
 const api = 28;
+const BUILD = 2;
 const jobs = String(Math.min(os.availableParallelism(), 8));
 
 const TARGETS: Record<
@@ -71,7 +72,7 @@ const cache = path.join(
   ".cache",
   "nativium",
   "decoders",
-  `vpx${LIBVPX}-dav1d${DAV1D}-ndk${path.basename(ndk)}`,
+  `vpx${LIBVPX}-dav1d${DAV1D}-ndk${path.basename(ndk)}-${BUILD}`,
 );
 const sources = path.join(
   os.homedir(),
@@ -195,7 +196,6 @@ for (const abi of abis) {
       path.join(await libvpx.unpack(), "configure"),
       [
         ...target.vpx,
-        `--prefix=${prefix}`,
         "--disable-examples",
         "--disable-tools",
         "--disable-docs",
@@ -212,7 +212,7 @@ for (const abi of abis) {
       ],
       { cwd: build, stdio: "inherit", env },
     );
-    execFileSync("make", [`-j${jobs}`, "install"], {
+    execFileSync("make", [`-j${jobs}`, `DIST_DIR=${prefix}`, "install"], {
       cwd: build,
       stdio: "inherit",
       env,

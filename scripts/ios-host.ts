@@ -58,7 +58,11 @@ function run(command: string, args: Array<string>): void {
 function overlay(directory: string, isDebug: boolean): string {
   mkdirSync(directory, { recursive: true });
   for (const entry of readdirSync(ios))
-    if (![".build", ".swiftpm", "Package.resolved"].includes(entry))
+    if (entry === "Sources")
+      cpSync(path.join(ios, entry), path.join(directory, entry), {
+        recursive: true,
+      });
+    else if (![".build", ".swiftpm", "Package.resolved"].includes(entry))
       symlinkSync(path.join(ios, entry), path.join(directory, entry));
   if (isDebug) writeFileSync(path.join(directory, "CDP"), "");
   return directory;

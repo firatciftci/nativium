@@ -1,4 +1,4 @@
-import { cpSync, existsSync, rmSync } from "node:fs";
+import { cpSync, existsSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { forgetMovedBuild } from "#cli/android";
@@ -11,6 +11,7 @@ import { prepareFrameworks } from "./ios-frameworks.ts";
 import { buildHost } from "./ios-host.ts";
 import { writeBinaryNotices, writeHostLicenses } from "./licenses.ts";
 import { checkBindingNotices, checkHostNotices } from "./linked.ts";
+import { filesNaming } from "./local-paths.ts";
 import {
   bindingPackage,
   BINDINGS,
@@ -149,3 +150,10 @@ for (const directory of [
   ...PACKED.map((name) => bindingPackage(name)),
 ])
   pack(directory);
+const named = readdirSync(out).flatMap((tarball) =>
+  filesNaming(path.join(out, tarball)).map((file) => `${tarball}: ${file}`),
+);
+if (named.length > 0)
+  throw new Error(
+    `these packed files hold this computer's home folder, which would end up in people's apps:\n${named.join("\n")}`,
+  );

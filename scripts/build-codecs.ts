@@ -13,10 +13,12 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { lockDirectory } from "#cli/hosts";
+import { cFlags, cmakeCFlags } from "./local-paths.ts";
 
 const LIBVPX = "1.17.0";
 const OPUS = "1.6.1";
 const AOM = "3.15.3";
+const BUILD = 3;
 const IOS_MIN = "26.0";
 const ANDROID_API = 28;
 const NDK = "30.0.16248370";
@@ -91,7 +93,7 @@ export const CODECS = path.join(
   ".cache",
   "nativium",
   "codecs",
-  `vpx${LIBVPX}-opus${OPUS}-aom${AOM}`,
+  `vpx${LIBVPX}-opus${OPUS}-aom${AOM}-${BUILD}`,
 );
 
 export function codecsDir(slice: string): string {
@@ -202,10 +204,10 @@ function buildVpx(source: string, name: string, slice: Slice): void {
   if (cflags.length > 0) env.LDFLAGS = cflags.join(" ");
   execFileSync(
     path.join(source, "configure"),
-    [...slice.vpx, `--prefix=${prefix}`, ...VPX_COMMON, ...extra],
+    [...slice.vpx, ...VPX_COMMON, ...extra],
     { cwd: build, stdio: "inherit", env },
   );
-  execFileSync("make", [`-j${jobs}`, "install"], {
+  execFileSync("make", [`-j${jobs}`, `DIST_DIR=${prefix}`, "install"], {
     cwd: build,
     stdio: "inherit",
     env,
@@ -219,6 +221,7 @@ function cmakeFlags(name: string, slice: Slice): Array<string> {
       `-DCMAKE_TOOLCHAIN_FILE=${path.join(ndkRoot(), "build/cmake/android.toolchain.cmake")}`,
       `-DANDROID_ABI=${slice.android.abi}`,
       `-DANDROID_PLATFORM=android-${ANDROID_API}`,
+      ...cmakeCFlags(),
     ];
   if (name.startsWith("ios"))
     return [
@@ -271,9 +274,10 @@ function cmake(
 }
 
 function cmakeEnvironment(): NodeJS.ProcessEnv {
+  const env = { ...process.env, ...cFlags() };
   const searchPath = process.env.PATH ?? "";
   for (const directory of searchPath.split(path.delimiter))
-    if (existsSync(path.join(directory, "cmake"))) return process.env;
+    if (existsSync(path.join(directory, "cmake"))) return env;
   const root = path.join(
     process.env.ANDROID_HOME ?? path.join(os.homedir(), "Library/Android/sdk"),
     "cmake",
@@ -284,9 +288,9 @@ function cmakeEnvironment(): NodeJS.ProcessEnv {
       )
     : [];
   const newest = versions.at(-1);
-  if (newest == null) return process.env;
+  if (newest == null) return env;
   return {
-    ...process.env,
+    ...env,
     PATH: [path.join(root, newest, "bin"), searchPath].join(path.delimiter),
   };
 }

@@ -212,7 +212,7 @@ function library(name: string, version: string, files: Array<string>): License {
 
 export function codecs(slice: string): Array<License> {
   const [, vpx = "", opus = "", aom = ""] =
-    /^vpx(.+)-opus(.+)-aom(.+)$/.exec(path.basename(CODECS)) ?? [];
+    /^vpx(.+)-opus(.+)-aom(.+)-\d+$/.exec(path.basename(CODECS)) ?? [];
   const directory = codecsDir(slice);
   return (
     [

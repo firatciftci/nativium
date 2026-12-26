@@ -89,6 +89,7 @@ const ENGINE_FILES = [
   "scripts/hermes-licenses.ts",
   "scripts/binding-targets.ts",
   "scripts/host-features.ts",
+  "scripts/local-paths.ts",
   "scripts/ios-frameworks.ts",
   "scripts/build-android-core.ts",
   "scripts/binding.ts",

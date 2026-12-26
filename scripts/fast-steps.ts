@@ -206,7 +206,7 @@ export const KIT_SYNC: Step = {
 export const HERMES_INSTALL: Step = {
   name: "hermes install",
   command: "node",
-  args: ["scripts/hermes.ts", "install"],
+  args: ["scripts/hermes.ts", "install", "--prune"],
   limit: 300,
 };
 

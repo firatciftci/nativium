@@ -17,6 +17,7 @@ import path from "node:path";
 import process from "node:process";
 import { checkoutAt } from "./depot-tools.ts";
 import { writeHermesLicenses } from "./hermes-licenses.ts";
+import { cFlags } from "./local-paths.ts";
 
 const VERSION = "260318099.0.9";
 export const HERMES_COMMIT = "68272abc6b3079246c1972be443f595be07dde08";
@@ -24,6 +25,7 @@ const REPOSITORY = "https://github.com/meta/hermes.git";
 const REMOTE = "karger";
 const REMOTE_ROOT = ".cache/nativium/hermes-android";
 const NDK = "30.0.16248370";
+const BUILD = 3;
 const CMAKE = "4.1.2";
 const JDK = "17.0.21.1+2";
 const JOBS = "8";
@@ -75,6 +77,9 @@ const CDP_INSTALL = {
   ] as Array<[string, string]>,
 };
 
+const SIMULATOR_FRAMEWORK =
+  "hermesvm.xcframework/ios-arm64_x86_64-simulator/hermesvm.framework";
+
 const COMPILERS = [
   {
     name: "linux",
@@ -122,6 +127,7 @@ source ~/.local/share/nativium/env.sh
 root=~/${REMOTE_ROOT}
 src=$root/src
 export HERMES_WS_DIR=$src CMAKE_VERSION=${CMAKE}
+export CFLAGS="-ffile-prefix-map=$HOME=/home" CXXFLAGS="-ffile-prefix-map=$HOME=/home"
 [ -d "$src" ] || git clone -q "$root/hermes.git" "$src"
 git -C "$src" fetch -q origin build
 git -C "$src" checkout -q -f FETCH_HEAD
@@ -147,7 +153,7 @@ function patches(checkout: string): Array<string> {
 
 export function hermesKey(checkout = root): string {
   const hash = createHash("sha256");
-  hash.update(`ndk ${NDK}\0cmake ${CMAKE}\0jdk ${JDK}\0`);
+  hash.update(`build ${BUILD}\0ndk ${NDK}\0cmake ${CMAKE}\0jdk ${JDK}\0`);
   for (const { target, flags, options } of COMPILERS)
     hash.update(`${target} ${flags} ${JSON.stringify(options)}\0`);
   for (const file of patches(checkout)) {
@@ -450,6 +456,7 @@ function iosFramework(out: string, device: string, simulator: string): void {
     path.join(out, "ios", "hermesvm.xcframework"),
   ]);
   rmSync(path.dirname(framework), { recursive: true, force: true });
+  run("strip", ["-S", path.join(out, "ios", SIMULATOR_FRAMEWORK, "hermesvm")]);
 }
 
 export function sharedHosts(home = os.homedir()): Array<string> {
@@ -534,6 +541,12 @@ function buildApple(out: string): void {
       path.join(builds, "macosx", "bin", tool),
       path.join(macos, "bin", tool),
     );
+  run("strip", [
+    "-S",
+    path.join(macos, "hermesvm.framework", "Versions", "1", "hermesvm"),
+    path.join(macos, "bin", "hermesc"),
+    path.join(macos, "bin", "hermes"),
+  ]);
 }
 
 function ssh(args: Array<string>, input?: string): void {
@@ -590,7 +603,12 @@ function buildAndroid(out: string): void {
     {
       cwd: path.join(source, "android"),
       stdio: "inherit",
-      env: { ...process.env, HERMES_WS_DIR: source, CMAKE_VERSION: CMAKE },
+      env: {
+        ...process.env,
+        ...cFlags(),
+        HERMES_WS_DIR: source,
+        CMAKE_VERSION: CMAKE,
+      },
     },
   );
   const maven = path.join(out, "android", "maven");
@@ -673,7 +691,8 @@ if (import.meta.main) {
       break;
     }
     case "install": {
-      installAndPrune();
+      if (process.argv[3] === "--prune") installAndPrune();
+      else installHermes();
       break;
     }
     default: {
@@ -683,7 +702,7 @@ if (import.meta.main) {
         process.stdout.write(`Hermes ${hermesKey()}: ${artifacts()}\n`);
       } else
         throw new Error(
-          `unknown command ${command}; run scripts/hermes.ts to build, or scripts/hermes.ts install, cdp, compilers, android, licenses, or check <hermesc>`,
+          `unknown command ${command}; run scripts/hermes.ts to build, or scripts/hermes.ts install [--prune], cdp, compilers, android, licenses, or check <hermesc>`,
         );
     }
   }

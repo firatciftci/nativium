@@ -5,12 +5,13 @@ import process from "node:process";
 import { platform } from "#core/platform";
 import { TARGETS } from "./binding-targets.ts";
 import { buildCodecs, hostSlice } from "./build-codecs.ts";
+import { rustFlags } from "./local-paths.ts";
 import { refreshHeadless } from "./webrtc/unit.ts";
 
 const root = path.resolve(import.meta.dirname, "..");
 const args = process.argv.slice(2);
-const isRelease = args.includes("--release");
 const requested = args.filter((arg) => !arg.startsWith("--"));
+const isRelease = args.includes("--release") || requested.length > 0;
 
 const ADDONS = [
   { crate: "nativium-node", file: "nativium.node", from: "nativium_node" },
@@ -42,10 +43,12 @@ function run(
   execFileSync(command, commandArgs, {
     cwd: root,
     stdio: "inherit",
-    env:
-      libc === "musl"
-        ? { ...process.env, RUSTFLAGS: "-C target-feature=-crt-static" }
-        : process.env,
+    env: {
+      ...process.env,
+      ...(isRelease
+        ? rustFlags(libc === "musl" ? ["-Ctarget-feature=-crt-static"] : [])
+        : libc === "musl" && { RUSTFLAGS: "-C target-feature=-crt-static" }),
+    },
   });
 }
 

@@ -10,13 +10,15 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { stripVTControlCharacters } from "node:util";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+import { installHermes } from "#cli/hosts";
 import { WPT_COMMIT, WPT_ROOT } from "#core-test/wasm-wpt";
 import { platform } from "#core/platform";
 import type { Step } from "./fast-steps.ts";
@@ -42,7 +44,7 @@ import {
   VITEST,
   WPT_CHECKOUTS,
 } from "./fast-steps.ts";
-import { hermesKey } from "./hermes.ts";
+import { DEVICE_SYMBOLS, hermesKey } from "./hermes.ts";
 import { isPlanted } from "./scheduler/plant.ts";
 import { uncontrolledSteps } from "./step-controls.ts";
 import { cache, project as fixture } from "./test-cache-fixture.ts";
@@ -821,6 +823,10 @@ function binding(lib: string, extra: Record<string, string> = {}): string {
       path.join(repo, "scripts/binding-targets.ts"),
       "utf8",
     ),
+    "scripts/local-paths.ts": readFileSync(
+      path.join(repo, "scripts/local-paths.ts"),
+      "utf8",
+    ),
     "scripts/build-codecs.ts":
       "export function hostSlice(): null {\n  return null;\n}\n\nexport async function buildCodecs(): Promise<void> {}\n",
     "scripts/webrtc/unit.ts": "export function refreshHeadless(): void {}\n",
@@ -1206,7 +1212,7 @@ control(
 
 control(
   ["HERMES_INSTALL"],
-  "hermes install replaces a stale install with the build its patches name, and fails when that build is missing",
+  "hermes install replaces a stale install with the build its patches name, removes stale builds, which an install by the CLI never does, and fails when the build is missing",
   () => {
     const root = scratch({
       "hermes/patches/0001-planted.patch": "planted\n",
@@ -1219,6 +1225,7 @@ control(
       "scripts/hermes.ts",
       "scripts/hermes-licenses.ts",
       "scripts/depot-tools.ts",
+      "scripts/local-paths.ts",
     ])
       copyFileSync(path.join(repo, script), path.join(root, script));
     const key = hermesKey(root);
@@ -1238,13 +1245,36 @@ control(
       mkdirSync(path.dirname(target), { recursive: true });
       writeFileSync(target, key);
     }
+    const builds = path.join(home, ".cache/nativium/hermes");
+    const old = path.join(builds, "1.0.0-000000000001");
+    const symbols = path.join(old, DEVICE_SYMBOLS);
+    mkdirSync(symbols, { recursive: true });
+    writeFileSync(path.join(old, "DONE"), "");
+    const unfinished = path.join(builds, "1.0.0-000000000002");
+    mkdirSync(unfinished);
+    utimesSync(unfinished, 0, 0);
+    const compiler = path.join(root, "packages/cli/hermesc");
+    const expectInstalled = (): void => {
+      for (const file of ["KEY", "osx-bin/hermesc", "linux64-bin/hermesc"])
+        expect(readFileSync(path.join(compiler, file), "utf8"), file).toBe(key);
+    };
+    vi.stubEnv("HOME", home);
+    try {
+      installHermes(root);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expectInstalled();
+    expect(existsSync(symbols)).toBe(true);
+    expect(existsSync(unfinished)).toBe(true);
+
+    writeFileSync(path.join(compiler, "KEY"), "stale");
+    writeFileSync(path.join(compiler, "osx-bin/hermesc"), "stale");
     const installed = step(root, steps.HERMES_INSTALL, { HOME: home });
     expect(installed.status, installed.output).toBe(0);
-    for (const file of ["KEY", "osx-bin/hermesc", "linux64-bin/hermesc"])
-      expect(
-        readFileSync(path.join(root, "packages/cli/hermesc", file), "utf8"),
-        file,
-      ).toBe(key);
+    expectInstalled();
+    expect(existsSync(symbols)).toBe(false);
+    expect(existsSync(unfinished)).toBe(false);
     writeFileSync(
       path.join(root, "hermes/patches/0002-unbuilt.patch"),
       "unbuilt\n",

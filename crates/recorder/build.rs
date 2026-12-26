@@ -21,7 +21,7 @@ fn main() {
         .map(PathBuf::from)
         .or_else(|| {
             std::env::var_os("HOME").map(|home| {
-                PathBuf::from(home).join(".cache/nativium/codecs/vpx1.17.0-opus1.6.1-aom3.15.3")
+                PathBuf::from(home).join(".cache/nativium/codecs/vpx1.17.0-opus1.6.1-aom3.15.3-3")
             })
         });
     let Some(directory) = root

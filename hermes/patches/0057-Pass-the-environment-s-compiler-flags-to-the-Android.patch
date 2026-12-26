@@ -1,0 +1,27 @@
+From 76f496e3b3dea49819a409afc65e378cc30d52d1 Mon Sep 17 00:00:00 2001
+From: Nativium <hermes@nativium.dev>
+Date: Fri, 25 Dec 2026 16:05:26 -0500
+Subject: [PATCH] Pass the environment's compiler flags to the Android build,
+ which the NDK's toolchain file drops
+
+---
+ android/build.gradle.kts | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/android/build.gradle.kts b/android/build.gradle.kts
+index 2c7b1321..802b9eb4 100644
+--- a/android/build.gradle.kts
++++ b/android/build.gradle.kts
+@@ -230,6 +230,9 @@ android {
+             // We intentionally build Hermes with Intl support only. This is to simplify
+             // the build setup and to avoid overcomplicating the build-type matrix.
+             "-DHERMES_ENABLE_INTL=True",
++            "-DCMAKE_C_FLAGS=${System.getenv("CFLAGS") ?: ""}",
++            "-DCMAKE_CXX_FLAGS=${System.getenv("CXXFLAGS") ?: ""}",
++            "-DCMAKE_ASM_FLAGS=${System.getenv("CFLAGS") ?: ""}",
+         )
+ 
+         targets("hermesvm")
+-- 
+2.56.0
+

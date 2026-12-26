@@ -16,6 +16,7 @@ import { buildCodecs } from "./build-codecs.ts";
 import { dawnCache, fetchDawn, iosDawn } from "./gpu/dawn.ts";
 import { installHermes } from "./hermes.ts";
 import { hostFeatures } from "./host-features.ts";
+import { rustFlags } from "./local-paths.ts";
 import { didPackage } from "./packaged.ts";
 import {
   archives,
@@ -63,7 +64,11 @@ function run(command: string, args: Array<string>): void {
   execFileSync(command, args, {
     cwd: root,
     stdio: "inherit",
-    env: { ...process.env, IPHONEOS_DEPLOYMENT_TARGET: "26.0" },
+    env: {
+      ...process.env,
+      IPHONEOS_DEPLOYMENT_TARGET: "26.0",
+      ...(command === "cargo" && rustFlags()),
+    },
   });
 }
 
