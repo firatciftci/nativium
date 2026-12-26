@@ -18,6 +18,9 @@ export const COORDINATOR = "NATIVIUM_TEST_COORDINATOR_PORT";
 
 export type Forbidden = { folders: Array<string>; port: number | null };
 
+const NO_APPS = "(deny lsopen)";
+const APPS_DENIED = `import ctypes, sys
+print(ctypes.CDLL("/usr/lib/libsandbox.dylib").sandbox_check(int(sys.argv[1]), b"lsopen", 0))`;
 const AUDIO = ["com.apple.audio.audiohald", "com.apple.audio.coreaudiod"];
 const UNSANDBOXED = ["/bin/ps"];
 const LANDLOCK = `
@@ -147,6 +150,27 @@ export function outermost(folders: Array<string>): Array<string> {
   );
 }
 
+export function isKeptFromApps(pid: number): boolean {
+  const answer = execFileSync(
+    "/usr/bin/python3",
+    ["-I", "-c", APPS_DENIED, String(pid)],
+    { encoding: "utf8" },
+  );
+  return answer.trim() === "1";
+}
+
+export function withoutApps(
+  command: string,
+  args: Array<string>,
+): { command: string; args: Array<string> } {
+  if (process.platform !== "darwin" || isKeptFromApps(process.pid))
+    return { command, args };
+  return {
+    command: "/usr/bin/sandbox-exec",
+    args: ["-p", `(version 1)(allow default)${NO_APPS}`, command, ...args],
+  };
+}
+
 export function sandboxed(
   outputs: Array<string>,
   forbidden: Forbidden,
@@ -173,7 +197,7 @@ export function sandboxed(
       command: "/usr/bin/sandbox-exec",
       args: [
         "-p",
-        `(version 1)(allow default)(deny file-write*)(allow file-write* ${subpaths([...outputs, "/dev"])})${seal}(deny file-read* file-write* ${subpaths(forbidden.folders)})${network}(deny mach-lookup ${services})(allow process-exec ${tools} (with no-sandbox))`,
+        `(version 1)(allow default)(deny file-write*)(allow file-write* ${subpaths([...outputs, "/dev"])})${seal}(deny file-read* file-write* ${subpaths(forbidden.folders)})${network}(deny mach-lookup ${services})${NO_APPS}(allow process-exec ${tools} (with no-sandbox))`,
         command,
         ...args,
       ],

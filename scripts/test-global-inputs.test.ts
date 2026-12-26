@@ -20,6 +20,7 @@ const SETUP_GRAPH = [
   "scripts/test-empty-run.ts",
   "scripts/test-environment.ts",
   "scripts/test-plant-seen.ts",
+  "scripts/test-sandbox.ts",
   "scripts/test-schedule.ts",
   "scripts/test-store.ts",
   "scripts/test-trace-setup.ts",

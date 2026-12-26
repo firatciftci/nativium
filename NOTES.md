@@ -564,6 +564,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - The media preflight in the mac part is deleted. Tests no longer depend on `coreaudiod`, and the preflight's own Chromium ran outside the sandbox, so it was one of the processes raising the prompt.
 - macOS won't start a setuid program inside a sandbox, so `ps` failed in every test that lists processes: `scripts/heavy.ts`, the CLI's server list, and the scheduler fixture. The profile lets `/bin/ps` start outside the sandbox. It only reads the process table. The cache key for every result now also includes `scripts/test-sandbox.ts` and the cache's other modules, so a change to the profile reruns the tests. Before this change, results recorded without the sandbox were reused when the tests ran under it.
 
+### 2026-12-25: A test's Chromium on macOS can't open another app
+
+- Full Chromium hands a `mailto:` link to the system without asking, in headless mode too (`ExternalProtocolHandler::GetBlockState` allows that scheme before it reads any preference). The external link test in `frame-sandbox-chromium.test.ts` followed one, so it opened the mail app on Karger's screen. Chromium asks before every other scheme, and the headless shell, which most tests use, never opens one.
+- `scripts/test-chromium.ts` now starts each shared Chromium under a `sandbox-exec` profile that denies `lsopen`, the right to open apps, and the test sandbox denies it too. Profiles can't nest, so the launcher first asks macOS whether it may open apps itself, and adds the profile only then. `NATIVIUM_SANDBOX` can't answer that: a private scheduler's job inside the test sandbox doesn't get the variable. A sandbox that lets it open apps would refuse the second profile, so Chromium wouldn't start at all. Chromium still follows the link and logs the same messages. The test uses a scheme no app handles.
+- `scripts/external-apps-chromium.test.ts` asks macOS whether each shared Chromium may open apps, so it opens nothing even when it fails.
+
 ### 2026-12-19: An audit failure keeps its output in the shared store
 
 - Prior art checked: Bazel writes every test run's log to `bazel-testlogs` whether or not it passed; flaky-test trackers such as Buildkite Test Engine keep each failure's message and stack beside the run that produced it.

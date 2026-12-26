@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { chromiumTmp } from "#core-test/fixtures/chromium-tmp";
 import { phone, PHONE_ARGS, PHONE_META } from "#oracle/phone";
+import { withoutApps } from "./test-sandbox.ts";
 
 if (import.meta.main) {
   const server = await chromium.launchServer(
@@ -26,11 +27,14 @@ type Served = { endpoint: Promise<string>; close: () => Promise<void> };
 
 function serve(options: LaunchOptions): Served {
   const tmp = chromiumTmp(process.env);
-  const server = spawn(
-    process.execPath,
-    [fileURLToPath(import.meta.url), JSON.stringify(options)],
-    { stdio: ["pipe", "pipe", "pipe"], env: tmp.env },
-  );
+  const { command, args } = withoutApps(process.execPath, [
+    fileURLToPath(import.meta.url),
+    JSON.stringify(options),
+  ]);
+  const server = spawn(command, args, {
+    stdio: ["pipe", "pipe", "pipe"],
+    env: tmp.env,
+  });
   const said: Array<string> = [];
   server.stderr.on("data", (chunk: Buffer) => {
     process.stderr.write(chunk);
