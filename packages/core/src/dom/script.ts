@@ -16,8 +16,16 @@ import {
   watchElements,
 } from "#renderer";
 import { runClassicScript } from "#web/classic-script";
-import { internalFetch, isAllowedInline, isAllowedURL } from "#web/csp";
-import { dispatch, Event, report, trust } from "#web/events";
+import { isAllowedInline, isAllowedURL } from "#web/csp";
+import {
+  dispatch,
+  Event,
+  MutedError,
+  muteScript,
+  report,
+  trust,
+} from "#web/events";
+import { loadSubresource } from "#web/load";
 import { logError } from "#web/messaging";
 import {
   evaluateModule,
@@ -80,7 +88,9 @@ function evaluate(
   source: string,
   url: string,
   realm: object | null,
+  isOpaque = false,
 ): void {
+  if (isOpaque) muteScript(url);
   const previous = state.current;
   state.current = element.getRootNode() instanceof SNDocument ? element : null;
   try {
@@ -91,7 +101,7 @@ function evaluate(
       });
     });
   } catch (error) {
-    report(error);
+    report(isOpaque ? new MutedError() : error);
   } finally {
     state.current = previous;
   }
@@ -102,16 +112,19 @@ async function fetchAndRun(
   url: string,
   realm: object | null,
 ): Promise<void> {
-  let source: string;
+  let loaded: Awaited<ReturnType<typeof loadSubresource>>;
   try {
-    const response = await internalFetch(url);
-    if (!response.ok) throw new Error(`${url} answered ${response.status}`);
-    source = await response.text();
+    loaded = await loadSubresource({
+      kind: "script",
+      url,
+      integrity: element.getAttribute("integrity") ?? "",
+      isCors: element.hasAttribute("crossorigin"),
+    });
   } catch {
     fire(element, "error");
     return;
   }
-  evaluate(element, source, url, realm);
+  evaluate(element, loaded.source, url, realm, loaded.isOpaque);
   fire(element, "load");
 }
 
@@ -120,11 +133,14 @@ async function moduleGraph(
   source: string,
   context: string,
   realm: object | null,
-  url: string,
+  element: SNElement,
 ): Promise<ModuleRecord> {
   const map = realm == null ? mainModules : modulesOf(realm);
-  if (src != null) return fetchModule(src, null, map);
+  const integrity = element.getAttribute("integrity");
+  if (src != null)
+    return fetchModule(src, null, map, integrity == null ? {} : { integrity });
   await Promise.resolve();
+  const url = documentBaseURI(ownerOf(element));
   return inlineModule(source, url, context, map);
 }
 
@@ -146,13 +162,7 @@ async function runModule(
 ): Promise<void> {
   let record: ModuleRecord;
   try {
-    record = await moduleGraph(
-      src,
-      source,
-      context,
-      realm,
-      documentBaseURI(ownerOf(element)),
-    );
+    record = await moduleGraph(src, source, context, realm, element);
     await linkModule(record);
   } catch (error) {
     if (error instanceof FetchFailure) fire(element, "error");

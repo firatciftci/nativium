@@ -1,4 +1,5 @@
 import type { EventInit } from "./events.ts";
+import type { Request as EngineRequest } from "./fetch.ts";
 import { Event, missingArguments, trust } from "./events.ts";
 import { idl } from "./idl.ts";
 import { cspViolationBody, queueReport, reportingHooks } from "./reporting.ts";
@@ -148,10 +149,10 @@ export function exempt<T>(run: () => T): T {
 }
 
 export async function internalFetch(
-  input: string | URL | Request,
+  input: string | URL | Request | EngineRequest,
   init?: RequestInit,
 ): Promise<Response> {
-  return exempt(async () => fetch(input, init));
+  return exempt(async () => fetch(input as string | URL | Request, init));
 }
 
 export function isConnectExempt(): boolean {
@@ -385,12 +386,15 @@ function hasAllowedNonce(directive: Directive, nonce: string): boolean {
   return false;
 }
 
-function normalizedBase64(value: string): string {
+export function normalizedBase64(value: string): string {
   const plain = value.replaceAll("-", "+").replaceAll("_", "/");
   return plain.replace(/=+$/u, "");
 }
 
-function digestOf(algorithm: string, source: string): string {
+export function digestOf(
+  algorithm: string,
+  source: string | ArrayBuffer,
+): string {
   const bytes = digest(`SHA-${algorithm.slice(3)}`, source) ?? [];
   let binary = "";
   for (const byte of bytes) binary += String.fromCodePoint(byte);

@@ -27,6 +27,7 @@ import {
 } from "./form-data.ts";
 import { idl, slotted } from "./idl.ts";
 import { explainLocalFailure, noteLocalURL } from "./local-network.ts";
+import { logError } from "./messaging.ts";
 import { isPartLoaded, part } from "./parts.ts";
 import {
   currentTime,
@@ -35,6 +36,7 @@ import {
   respondResource,
   startResource,
 } from "./performance.ts";
+import { embeddingRefusal, integrityRefusal } from "./response-checks.ts";
 import { ASCII_WHITESPACE, HTTP_WHITESPACE, trimmed } from "./trim.ts";
 import Uploads from "./uploads.native.ts";
 
@@ -602,6 +604,27 @@ export function setUserAgentHeader(
 
 const browserRequests = new WeakSet<object>();
 
+const embeds = new WeakSet<object>();
+
+export function setEmbed(request: object): void {
+  embeds.add(request);
+}
+
+const resourceKinds = new WeakMap<object, string>();
+
+export function setResourceKind(request: object, kind: string): void {
+  resourceKinds.set(request, kind);
+}
+
+const readable = new WeakMap<object, Response>();
+
+export function readableAnswer(
+  response: globalThis.Response,
+): globalThis.Response {
+  const answer = readable.get(response) as globalThis.Response | undefined;
+  return answer ?? response;
+}
+
 export const browserFetch: {
   current: ((input: Request) => Promise<Response>) | null;
 } = { current: null };
@@ -615,6 +638,9 @@ function inheritUserAgentHeaders(from: unknown, to: Request): void {
   const extra = userAgentHeaders.get(from);
   if (extra != null) userAgentHeaders.set(to, extra);
   if (browserRequests.has(from)) browserRequests.add(to);
+  if (embeds.has(from)) embeds.add(to);
+  const kind = resourceKinds.get(from);
+  if (kind != null) resourceKinds.set(to, kind);
 }
 
 function requestHeaders(init: RequestInit, from: RequestSlot | null): Headers {
@@ -1356,8 +1382,9 @@ function failed(message: string | null = null): TypeError {
 function blocked(flow: Flow, reason: string): TypeError {
   const [first, ...rest] = flow.urlList;
   const from = rest.length > 0 ? ` (redirected from '${first}')` : "";
+  const kind = resourceKinds.get(flow.request) ?? "fetch";
   return failed(
-    `Access to fetch at '${flow.urlList.at(-1)}'${from} from origin '${flow.client}' has been blocked by CORS policy: ${reason}`,
+    `Access to ${kind} at '${flow.urlList.at(-1)}'${from} from origin '${flow.client}' has been blocked by CORS policy: ${reason}`,
   );
 }
 
@@ -1712,6 +1739,18 @@ function hopOf(flow: Flow, current: URL): Hop {
 }
 
 function check(flow: Flow, wire: Wire): void {
+  const { request, client, urlList } = flow;
+  if (request.mode === "no-cors" || embeds.has(request)) {
+    const refusal = embeddingRefusal(
+      wire.headers,
+      urlList.at(-1) ?? request.url,
+      client,
+    );
+    if (refusal != null) {
+      wire.discard();
+      throw failed(refusal);
+    }
+  }
   if (flow.tainting !== "cors") return;
   const reason = corsFailure(
     wire.headers,
@@ -1821,6 +1860,18 @@ function responseOf(fetched: Fetched): Response {
   return setResponse(response, { url: url.href });
 }
 
+function isUnreadable(response: Response, request: Request): boolean {
+  return response.status === 0 && embeds.has(request);
+}
+
+function answerTo(request: Request, fetched: Fetched): Response {
+  const response = responseOf(fetched);
+  if (response.type === "opaque" && embeds.has(request))
+    readable.set(response, responseOf({ ...fetched, type: "cors" }));
+  else if (response.status === 0) fetched.wire.discard();
+  return response;
+}
+
 function userAgent(): string | null {
   return (globalThis.navigator as Navigator | undefined)?.userAgent ?? null;
 }
@@ -1912,6 +1963,26 @@ function answeredLocally(
   if (typeof input === "object" && input != null && bypassed.has(input))
     return null;
   return handle(request);
+}
+
+async function checkIntegrity(
+  { integrity, url }: Request,
+  response: Response,
+  isOwnLoad: boolean,
+): Promise<void> {
+  if (integrity === "") return;
+  const loadFailure = `Fetch API cannot load ${url}. SRI's integrity checks failed.`;
+  if (response.type === "opaque") {
+    logError(
+      `Subresource Integrity: The resource '${url}' has an integrity attribute, but the response is not eligible for integrity validation.`,
+    );
+    throw failed(loadFailure);
+  }
+  const bytes = await response.clone().arrayBuffer();
+  const refusal = integrityRefusal(bytes, integrity, response.url || url);
+  if (refusal == null) return;
+  logError(refusal);
+  throw failed(isOwnLoad ? null : loadFailure);
 }
 
 export function createFetch(
@@ -2076,15 +2147,18 @@ export function createFetch(
   ): Promise<Response> {
     const request = new Request(input, init);
     request.signal?.throwIfAborted();
+    const isOwnLoad = isConnectExempt();
     const size =
-      request.keepalive && !isConnectExempt()
+      !isOwnLoad && request.keepalive
         ? (payloads.get(request)?.byteLength ?? 0)
         : 0;
     if (size > 0 && keepalive.inflight + size > KEEPALIVE_QUOTA) throw failed();
     keepalive.inflight += size;
     const current = { id: 0 };
     try {
-      return await fetchRequest(input, request, hops, current);
+      const response = await fetchRequest(input, request, hops, current);
+      await checkIntegrity(request, response, isOwnLoad);
+      return response;
     } finally {
       if (pending.has(current.id)) reserved.set(current.id, size);
       else keepalive.inflight -= size;
@@ -2112,7 +2186,8 @@ export function createFetch(
     noteLocalURL(request.url, baseURL());
     const local = answeredLocally(input, request);
     const answered = local == null ? null : await local;
-    if (answered != null) return followServiceRedirect(request, answered, hops);
+    if (answered != null && !isUnreadable(answered, request))
+      return followServiceRedirect(request, answered, hops);
     const stream =
       Uploads.supported && !payloads.has(request) ? request.body : null;
     const body =
@@ -2164,8 +2239,7 @@ export function createFetch(
     const steps = fetching(request, clientURL(), body, stream, preflights);
     let step = steps.next();
     while (step.done !== true) step = steps.next(await send(step.value));
-    const response = responseOf(step.value);
-    if (response.status === 0) step.value.wire.discard();
+    const response = answerTo(request, step.value);
     if (policies != null)
       isAllowedURL(policies, "connect-src", request.url, {
         disposition: "report",

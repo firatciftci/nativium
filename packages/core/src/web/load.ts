@@ -6,6 +6,7 @@ import type { BodyInit as EngineBody } from "./fetch.ts";
 import type { Fetcher, ServedPage } from "./page.ts";
 import {
   framingRefusal,
+  internalFetch,
   isAllowedURL,
   sandboxFlags,
   startingPolicies,
@@ -14,13 +15,21 @@ import { saveAnswer } from "./download.ts";
 import { AbortSignal } from "./events.ts";
 import {
   browserFetch,
+  readableAnswer,
   receivedHeaders,
   Request,
   setBrowserInitiated,
+  setEmbed,
+  setResourceKind,
   setUserAgentHeader,
 } from "./fetch.ts";
 import { logError } from "./messaging.ts";
 import { essenceOf, follow, isLocalURL, loadPage, markupOf } from "./page.ts";
+import {
+  scriptRefusal,
+  sheetRefusal,
+  unverifiable,
+} from "./response-checks.ts";
 
 export type Source = {
   url: string;
@@ -545,6 +554,50 @@ export async function prerenderTarget(
   } catch {
     return null;
   }
+}
+
+export type Subresource = {
+  kind: "script" | "style";
+  url: string;
+  integrity: string;
+  isCors: boolean;
+};
+
+export async function loadSubresource({
+  kind,
+  url,
+  integrity,
+  isCors,
+}: Subresource): Promise<{ source: string; base: string; isOpaque: boolean }> {
+  const isElsewhere =
+    !isCors && !isLocalURL(url) && new URL(url).origin !== appOrigin();
+  const request = new Request(url, {
+    ...(!isCors && { mode: "no-cors" }),
+    ...(!isElsewhere && { integrity }),
+  });
+  setResourceKind(request, kind === "script" ? kind : "CSS stylesheet");
+  if (!isCors) setEmbed(request);
+  const answer = await internalFetch(request);
+  const isOpaque = answer.type === "opaque";
+  const response = readableAnswer(answer);
+  if (!response.ok) throw new Error(`${url} answered ${response.status}`);
+  if (isElsewhere && integrity.trim() !== "") {
+    logError(unverifiable(url));
+    throw new Error(`${url} can't be checked`);
+  }
+  const headers = new Headers(receivedHeaders(response) ?? response.headers);
+  const refusal =
+    kind === "script"
+      ? scriptRefusal(headers, url)
+      : sheetRefusal(headers, url);
+  const base = response.url === "" ? url : response.url;
+  if (refusal == null) return { source: await response.text(), base, isOpaque };
+  if (!refusal.isError) {
+    console.warn(refusal.reason);
+    return { source: "", base, isOpaque };
+  }
+  logError(refusal.reason);
+  throw new Error(`${url} has the wrong type`);
 }
 
 export async function loadAppPage(

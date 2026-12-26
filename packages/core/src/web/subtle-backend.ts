@@ -24,9 +24,12 @@ export function isArrayBuffer(value: unknown): value is ArrayBuffer {
 
 export function digest(
   name: string,
-  text: string,
+  source: string | ArrayBuffer,
 ): Uint8Array<ArrayBuffer> | null {
-  const { buffer } = new TextEncoder().encode(text);
-  const [result] = backends.current?.("digest", [name, buffer]) ?? [];
+  const data =
+    typeof source === "string"
+      ? new TextEncoder().encode(source).buffer
+      : source;
+  const [result] = backends.current?.("digest", [name, data]) ?? [];
   return isArrayBuffer(result) ? new Uint8Array(result) : null;
 }

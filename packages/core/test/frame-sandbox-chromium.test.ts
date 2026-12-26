@@ -1,5 +1,4 @@
 import type { AddressInfo } from "node:net";
-import type { Page } from "playwright-core";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { chromium } from "playwright-core";
@@ -188,21 +187,26 @@ function externalFrame(sandbox: string | null, isTapped: boolean): string {
 }
 
 async function isBlockedInChromium(
-  tab: Page,
   sandbox: string | null,
   isTapped: boolean,
 ): Promise<boolean> {
-  const logged: Array<string> = [];
-  const listen = (message: { text: () => string }): void => {
-    logged.push(message.text());
-  };
-  tab.on("console", listen);
+  const tab = await full.newPage();
+  const answers: Array<string> = [];
+  tab.on("console", (message) => {
+    answers.push(message.text());
+  });
+  tab.on("requestfailed", (request) => {
+    answers.push(request.url());
+  });
   const page = encodeURIComponent(externalFrame(sandbox, isTapped));
   await tab.goto(`${own.origin}${EXTERNAL}${page}`);
   if (isTapped) await tab.frameLocator("iframe").locator("a").click();
+  await vi.waitFor(() => {
+    expect(answers.join(" ")).toMatch(/blocked by sandbox|nativium-no-app:/u);
+  }, 10_000);
   await tab.waitForTimeout(500);
-  tab.off("console", listen);
-  return logged.some((text) =>
+  await tab.close();
+  return answers.some((text) =>
     text.includes("external protocol blocked by sandbox"),
   );
 }
@@ -245,7 +249,6 @@ it.each([false, true])(
   "blocks another app's link in a sandboxed frame as Chromium does, tapped: %s",
   { timeout: 60_000 },
   async (isTapped) => {
-    const tab = await full.newPage();
     const errors = vi.spyOn(console, "error").mockReturnValue();
     const expected: Record<string, boolean> = {};
     const found: Record<string, boolean> = {};
@@ -253,10 +256,9 @@ it.each([false, true])(
       const name = String(flags);
       const sandbox =
         flags == null ? null : `allow-same-origin allow-scripts ${flags}`;
-      expected[name] = await isBlockedInChromium(tab, sandbox, isTapped);
+      expected[name] = await isBlockedInChromium(sandbox, isTapped);
       found[name] = await isBlockedInApp(sandbox, isTapped);
     }
-    await tab.close();
     errors.mockRestore();
     expect(new Set(Object.values(expected))).toEqual(new Set([true, false]));
     expect(found).toEqual(expected);

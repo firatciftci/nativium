@@ -3,6 +3,8 @@ import { bundledModule } from "#hooks";
 import { evaluator, loadScriptTools, syntaxError } from "./classic-script.ts";
 import { internalFetch } from "./csp.ts";
 import { registerSource } from "./events.ts";
+import { Request, setResourceKind } from "./fetch.ts";
+import { isModuleType } from "./response-checks.ts";
 import { IMPORT_FUNCTION } from "./runtime-path.ts";
 import { sourceMap } from "./source-map.ts";
 
@@ -43,16 +45,13 @@ export type ModuleMap = {
   resolved: Set<string>;
   imports: SpecifierMap;
   scopes: Map<string, SpecifierMap>;
+  integrity: Map<string, string>;
 };
+
+type ModuleInit = Pick<RequestInit, "integrity" | "mode">;
 
 export class FetchFailure extends TypeError {}
 
-const MIME_TYPES: Record<string, RegExp> = {
-  javascript:
-    /^(?:(?:application|text)\/(?:x-)?(?:java|ecma)script|text\/(?:javascript1\.[0-5]|jscript|livescript))$/,
-  json: /^(?:(?:application|text)\/json|[^/]+\/[^/]+\+json)$/,
-  css: /^text\/css$/,
-};
 const inline = { count: 0 };
 const realmMaps = new WeakMap<object, ModuleMap>();
 
@@ -65,6 +64,7 @@ function newMap(global: object | null): ModuleMap {
     resolved: new Set(),
     imports: new Map(),
     scopes: new Map(),
+    integrity: new Map(),
   };
 }
 
@@ -137,6 +137,19 @@ function merge(
   return new Map(byLongest(into));
 }
 
+function registerIntegrity(
+  integrity: unknown,
+  base: string,
+  map: ModuleMap,
+): void {
+  if (integrity == null || typeof integrity !== "object") return;
+  for (const [key, hash] of Object.entries(integrity)) {
+    const href = (isPathLike(key) ? urlOf(key, base) : urlOf(key))?.href;
+    if (href != null && typeof hash === "string" && !map.integrity.has(href))
+      map.integrity.set(href, hash);
+  }
+}
+
 export function registerImportMap(
   text: string,
   base: string,
@@ -147,7 +160,12 @@ export function registerImportMap(
     throw new TypeError(
       "Failed to parse import map: the top-level value needs to be a JSON object.",
     );
-  const { imports, scopes } = parsed as { imports?: unknown; scopes?: unknown };
+  const { imports, scopes, integrity } = parsed as {
+    imports?: unknown;
+    scopes?: unknown;
+    integrity?: unknown;
+  };
+  registerIntegrity(integrity, base, map);
   map.imports = merge(map.imports, specifierMap(imports, base), map.resolved);
   if (scopes == null || typeof scopes !== "object") return;
   for (const [prefix, entries] of Object.entries(
@@ -295,20 +313,21 @@ async function fetchRecord(
   url: string,
   type: string,
   map: ModuleMap,
-  init: RequestInit,
+  init: ModuleInit,
 ): Promise<ModuleRecord> {
   let response: Response;
   try {
-    response = await internalFetch(url, { redirect: map.redirect, ...init });
+    const request = new Request(url, {
+      redirect: map.redirect,
+      integrity: map.integrity.get(url) ?? "",
+      ...init,
+    });
+    setResourceKind(request, "script");
+    response = await internalFetch(request);
   } catch {
     throw new FetchFailure(`Failed to fetch module script: ${url}`);
   }
-  const essence =
-    (response.headers.get("content-type") ?? "")
-      .split(";", 1)[0]
-      ?.trim()
-      .toLowerCase() ?? "";
-  if (!response.ok || MIME_TYPES[type]?.test(essence) !== true)
+  if (!response.ok || !isModuleType(response.headers, type))
     throw new FetchFailure(`Failed to load module script: ${url}`);
   const text = await response.text();
   if (type === "json") {
@@ -327,7 +346,7 @@ export async function fetchModule(
   url: string,
   type: string | null = null,
   map = mainModules,
-  init: RequestInit = {},
+  init: ModuleInit = {},
 ): Promise<ModuleRecord> {
   const key = `${type ?? "javascript"} ${url}`;
   const known = map.records.get(key);

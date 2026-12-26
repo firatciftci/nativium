@@ -16,9 +16,10 @@ import {
   SNShadowRoot,
   watchSheetOwners,
 } from "#renderer";
-import { internalFetch, isAllowedInline, isAllowedURL } from "#web/csp";
+import { isAllowedInline, isAllowedURL } from "#web/csp";
 import { dispatch, DOMException, Event, trust } from "#web/events";
 import { idl, illegal, unsupportedIndex } from "#web/idl";
+import { loadSubresource } from "#web/load";
 import { elementPolicies, nonceOf } from "./csp.ts";
 import { upgradeRules } from "./css-rules.ts";
 import {
@@ -371,8 +372,13 @@ function startImport(url: string, owner: unknown): void {
   }
   const loading = (async () => {
     try {
-      const response = await internalFetch(url);
-      imported.set(url, response.ok ? await received(response, url) : null);
+      const found = await loadSubresource({
+        kind: "style",
+        url,
+        integrity: "",
+        isCors: false,
+      });
+      imported.set(url, found);
     } catch {
       imported.set(url, null);
     }
@@ -1284,6 +1290,7 @@ function ownedSheet(
   state.scopes.add(scope);
   if (href != null && !href.startsWith("data:"))
     state.isOriginClean =
+      element.hasAttribute("crossorigin") ||
       new URL(href).origin === new URL(documentURL(document)).origin;
   describe(sheet, element);
   return sheet;
@@ -1327,13 +1334,6 @@ function atHand(url: string): Loaded | null {
   return source == null ? null : { source, base: isData ? null : url };
 }
 
-async function received(response: Response, url: string): Promise<Loaded> {
-  return {
-    source: await response.text(),
-    base: response.url === "" ? url : response.url,
-  };
-}
-
 function loaded(element: SNElement, owner: Owner, found: Loaded): void {
   owner.sheet = ownedSheet(element, owner.scope, found, owner.key);
   owner.scope.ordered = null;
@@ -1363,10 +1363,12 @@ async function load(element: SNElement, owner: Owner): Promise<void> {
   }
   let found: Loaded;
   try {
-    const response = await internalFetch(owner.key);
-    if (!response.ok)
-      throw new Error(`${owner.key} answered ${response.status}`);
-    found = await received(response, owner.key);
+    found = await loadSubresource({
+      kind: "style",
+      url: owner.key,
+      integrity: element.getAttribute("integrity") ?? "",
+      isCors: element.hasAttribute("crossorigin"),
+    });
   } catch {
     if (owners.get(element) === owner) fire(element, "error");
     return;

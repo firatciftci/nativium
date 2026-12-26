@@ -77,7 +77,7 @@ it("sends one sheet update per flush, however many edits it batches", () => {
 it("loads link stylesheets with fetch, applies them, and hides rules of other origins", async () => {
   const fetched: Array<string> = [];
   vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
-    fetched.push(String(input));
+    fetched.push(new Request(input).url);
     return new Response(".link-fetch { color: rgb(7, 8, 9); }", {
       headers: { "content-type": "text/css" },
     });
@@ -125,7 +125,7 @@ it("fetches @import rules relative to their sheet, applies them in order, and fi
   };
   const fetched: Array<string> = [];
   vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
-    const url = String(input);
+    const { url } = new Request(input);
     fetched.push(url);
     const source = sources[url];
     return source == null

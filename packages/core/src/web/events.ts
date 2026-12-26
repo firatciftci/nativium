@@ -2475,6 +2475,21 @@ function original(
   return [fromLine + 1, fromColumn + (name == null ? column - generated : 1)];
 }
 
+const mutedScripts = new Set<string>();
+
+export class MutedError extends Error {}
+
+export function muteScript(url: string): void {
+  mutedScripts.add(url);
+}
+
+function isMuted(error: unknown, filename: string | undefined): boolean {
+  return (
+    error instanceof MutedError ||
+    (filename != null && mutedScripts.has(filename))
+  );
+}
+
 export function uncaughtEvent(error: unknown, fallback: string): ErrorEvent {
   const stack = error instanceof Error ? (error.stack ?? "") : "";
   const found = /((?:blob:)?(?:https?|file):\/\/[^\s()]+?):(\d+):(\d+)/.exec(
@@ -2493,6 +2508,12 @@ export function uncaughtEvent(error: unknown, fallback: string): ErrorEvent {
     at = index;
     [filename, line, column] = [key, rest[1], rest[2]];
   }
+  if (isMuted(error, filename))
+    return new ErrorEvent("error", {
+      cancelable: true,
+      message: "Script error.",
+      error: null,
+    });
   const source = evaluatedSources.get(filename ?? "");
   const [lineno, colno] =
     source == null
