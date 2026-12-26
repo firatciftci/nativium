@@ -7,6 +7,7 @@ const name = ref("");
 <template>
   <main>
     <h1>Nuxt</h1>
+    <img src="/picture.svg" alt="" width="24" height="24" />
     <button class="count" @click="count++">Count: {{ count }}</button>
     <input v-model="name" class="name" />
     <p class="echo">Hello, {{ name === "" ? "nobody" : name }}</p>

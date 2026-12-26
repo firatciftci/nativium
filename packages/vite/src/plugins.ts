@@ -322,11 +322,14 @@ function servedModules(): Plugin {
     configureServer(dev) {
       server = dev;
     },
-    resolveId(id) {
-      if (server == null || !id.startsWith("/") || id.startsWith("//"))
-        return null;
-      const file = path.join(server.config.root, id.split("?", 1)[0] ?? id);
-      return existsSync(file) ? null : `${SERVED}${id}`;
+    resolveId: {
+      order: "post",
+      handler(id) {
+        if (server == null || !id.startsWith("/") || id.startsWith("//"))
+          return null;
+        const file = path.join(server.config.root, id.split("?", 1)[0] ?? id);
+        return existsSync(file) ? null : `${SERVED}${id}`;
+      },
     },
     async load(id) {
       if (!id.startsWith(SERVED)) return null;
