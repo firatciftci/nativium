@@ -66,6 +66,7 @@ function restrict(folder: string): void {
   try {
     const user = /S-1-[\d-]+/.exec(system("whoami.exe", ["/user"]))?.[0];
     if (user == null) throw new Error("whoami names no user");
+    system("icacls.exe", [folder, "/reset"]);
     system("icacls.exe", [
       folder,
       "/inheritance:r",

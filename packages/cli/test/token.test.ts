@@ -173,19 +173,23 @@ it("gives a project one private token that dev, drive, and hot reload use on the
   expect(await canConnect(second.url, `?token=${token}`)).toBe(true);
 }, 300_000);
 
+function system(tool: string, args: Array<string> = []): string {
+  return execFileSync(
+    path.join(env.SystemRoot ?? String.raw`C:\Windows`, "System32", tool),
+    args,
+    { encoding: "utf8" },
+  ).toLowerCase();
+}
+
 function readersOf(target: string): Array<string> {
-  const listed = execFileSync(
-    "powershell",
-    [
-      "-NoProfile",
-      "-Command",
-      "(Get-Acl -LiteralPath $env:TARGET).Access | ForEach-Object { $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value }",
-    ],
-    { encoding: "utf8", env: { ...env, TARGET: target } },
+  const listed = system("icacls.exe", [target]).replace(
+    target.toLowerCase(),
+    "",
   );
-  return [...new Set(listed.trim().split(/\s+/))].toSorted((a, b) =>
-    a.localeCompare(b),
+  const names = [...listed.matchAll(/^\s*(\S.*?):\(/gm)].map(
+    ([, name = ""]) => name,
   );
+  return [...new Set(names)].toSorted((a, b) => a.localeCompare(b));
 }
 
 describe.runIf(process.platform === "win32")("the token on Windows", () => {
@@ -195,7 +199,7 @@ describe.runIf(process.platform === "win32")("the token on Windows", () => {
   );
   const folder = path.join(project, ".nativium");
   const secret = path.join(folder, "token");
-  const USERS = "S-1-5-32-545";
+  const USERS = String.raw`builtin\users`;
 
   beforeEach(() => {
     mkdirSync(project, { recursive: true });
@@ -211,24 +215,16 @@ describe.runIf(process.platform === "win32")("the token on Windows", () => {
   it.each(["a new folder", "a folder that others could read"])(
     "is kept in %s that only the user, the administrators, and the system can open",
     (kind) => {
-      const user = /S-1-[\d-]+/.exec(
-        execFileSync(
-          path.join(
-            env.SystemRoot ?? String.raw`C:\Windows`,
-            "System32",
-            "whoami.exe",
-          ),
-          ["/user"],
-          { encoding: "utf8" },
-        ),
-      )?.[0];
-      const own = [user ?? "", "S-1-5-18", "S-1-5-32-544"].toSorted((a, b) =>
-        a.localeCompare(b),
-      );
+      const own = [
+        system("whoami.exe").trim(),
+        String.raw`builtin\administrators`,
+        String.raw`nt authority\system`,
+      ].toSorted((a, b) => a.localeCompare(b));
       const saved = "saved-by-an-older-server";
       const isOld = kind !== "a new folder";
       if (isOld) {
         mkdirSync(folder);
+        system("icacls.exe", [folder, "/grant", `${USERS}:(OI)(CI)R`]);
         writeFileSync(secret, saved);
         expect(readersOf(folder)).toContain(USERS);
         expect(readersOf(secret)).toContain(USERS);
