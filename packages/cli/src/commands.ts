@@ -29,7 +29,7 @@ export const FLAGS: Record<Flag, { value?: string; summary: string }> = {
   simulator: { summary: "Builds for the iOS simulator instead of a device." },
   driver: {
     summary:
-      "Includes the driver so that `nativium drive` can test the release app. While `nativium dev` runs, launch the app with `-nativiumServer <url>` on iOS or `--es nativiumServer <url>` on Android. The URL is the dev server's address followed by `?token=` and the contents of `.nativium/token`.",
+      "Includes the driver so that `nativium drive` can test the release app. While `nativium dev` runs, launch the app with `-nativiumServer <url>` on iOS or `--es nativiumServer <url>` on Android. The URL is the dev server's address followed by `?token=` and the contents of `.nativium/private/token`.",
   },
   team: {
     value: "<id>",

@@ -38,7 +38,7 @@ const root = mkdtempSync(
 cpSync(fileURLToPath(new URL("errors", fixtures)), root, { recursive: true });
 writeFileSync(`${root}/main.ts`, "document.body.innerHTML = `<p>one</p>`;\n");
 const { NATIVIUM_DEV_TOKEN: _, ...env } = shared;
-const file = path.join(root, ".nativium", "token");
+const file = path.join(root, ".nativium", "private", "token");
 const running: Array<ChildProcess> = [];
 
 afterAll(async () => {
@@ -100,14 +100,14 @@ const KELVIN = file.replace(/token$/, "to\u{212A}en");
 const WINDOWS_NAMES =
   process.platform === "win32"
     ? [
-        ".nativium/token.",
-        ".nativium/token%20",
-        ".nativium/token::$DATA",
-        ".nativium./token",
-        ".nativium%20/token",
-        ".nativium::$INDEX_ALLOCATION/token",
-        ".nativium%5Ctoken",
-        "NATIVI~1/token",
+        ".nativium/private/token.",
+        ".nativium/private/token%20",
+        ".nativium/private/token::$DATA",
+        ".nativium./private/token",
+        ".nativium%20/private/token",
+        ".nativium::$INDEX_ALLOCATION/private/token",
+        ".nativium%5Cprivate%5Ctoken",
+        "NATIVI~1/private/token",
       ]
     : [];
 
@@ -154,8 +154,8 @@ it("gives a project one private token that dev, drive, and hot reload use on the
   );
 
   const addresses = [
-    "/.nativium/token",
-    "/.NATIVIUM/token",
+    "/.nativium/private/token",
+    "/.NATIVIUM/private/token",
     filePath(file),
     ...WINDOWS_NAMES.flatMap((name) => [
       `/${name}`,
@@ -197,7 +197,7 @@ describe.runIf(process.platform === "win32")("the token on Windows", () => {
     path.parse(tmpdir()).root,
     `nativium-token-${process.pid}`,
   );
-  const folder = path.join(project, ".nativium");
+  const folder = path.join(project, ".nativium", "private");
   const secret = path.join(folder, "token");
   const USERS = String.raw`builtin\users`;
 
@@ -223,13 +223,17 @@ describe.runIf(process.platform === "win32")("the token on Windows", () => {
       const saved = "saved-by-an-older-server";
       const isOld = kind !== "a new folder";
       if (isOld) {
-        mkdirSync(folder);
+        mkdirSync(folder, { recursive: true });
         system("icacls.exe", [folder, "/grant", `${USERS}:(OI)(CI)R`]);
         writeFileSync(secret, saved);
         expect(readersOf(folder)).toContain(USERS);
         expect(readersOf(secret)).toContain(USERS);
       }
+      const output = path.join(project, ".nativium", "output");
+      mkdirSync(output, { recursive: true });
+      const listed = system("icacls.exe", [output]);
       const token = projectToken(project);
+      expect(system("icacls.exe", [output])).toBe(listed);
       if (isOld) expect(token).toBe(saved);
       const another = path.join(folder, "another");
       writeFileSync(another, "");
@@ -264,7 +268,7 @@ it.runIf(process.platform === "darwin")(
     const { child, url } = await dev();
     const token = readFileSync(file, "utf8");
     expect(readFileSync(KELVIN, "utf8")).toBe(token);
-    const forms = ["/.nativium/to\u{212A}en", filePath(KELVIN)].flatMap(
+    const forms = ["/.nativium/private/to\u{212A}en", filePath(KELVIN)].flatMap(
       (address) => QUERIES.map((query) => address + query),
     );
     expect(await leaks(url, forms, token)).toEqual([]);
@@ -280,7 +284,7 @@ it("never serves the token through Nuxt's folder for assets", async () => {
     app,
   );
   const { child, url } = await dev(app);
-  const secret = path.join(app, ".nativium", "token");
+  const secret = path.join(app, ".nativium", "private", "token");
   const token = readFileSync(secret, "utf8");
   const forms = [secret, secret.replace(/token$/, "to\u{212A}en")].flatMap(
     (name) => QUERIES.map((query) => `/_nuxt${filePath(name)}${query}`),

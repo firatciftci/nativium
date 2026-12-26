@@ -13,7 +13,7 @@ import { env, pid, platform, stderr } from "node:process";
 import { HUB_PATH, TOKEN_PARAMETER } from "./protocol.ts";
 
 const VARIABLE = "NATIVIUM_DEV_TOKEN";
-const FILE = path.join(".nativium", "token");
+const FILE = path.join(".nativium", "private", "token");
 const ADMINISTRATORS = "S-1-5-32-544";
 const SYSTEM = "S-1-5-18";
 const TOKEN = /^[\w-]{22,}$/;

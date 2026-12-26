@@ -117,7 +117,7 @@ Options:
 - `--team <id>`: Signs the iOS build with this Apple development team and exports an `.ipa` for App Store Connect. Without it, a device build is an unsigned `.app`. In `dev`, it signs the dev app for the iPhone you name with `--on`. Without it, `dev` takes `DEVELOPMENT_TEAM` from `native.ios.settings`, or else the only team with an Apple Development certificate in your keychain.
 - `--debug-key`: Signs the Android build with this computer's debug key, so you can try the release app before you have your own key. Google Play rejects such a build. Without the flag, the build needs the key that the `nativiumKeystore` Gradle property names.
 - `--build-number <number>`: Gives the app this build number (`versionCode` on Android, `CFBundleVersion` on iOS) instead of `app.buildNumber` or the number derived from the version. Use it in CI, where each upload needs a higher number than the last.
-- `--driver`: Includes the driver so that `nativium drive` can test the release app. While `nativium dev` runs, launch the app with `-nativiumServer <url>` on iOS or `--es nativiumServer <url>` on Android. The URL is the dev server's address followed by `?token=` and the contents of `.nativium/token`.
+- `--driver`: Includes the driver so that `nativium drive` can test the release app. While `nativium dev` runs, launch the app with `-nativiumServer <url>` on iOS or `--es nativiumServer <url>` on Android. The URL is the dev server's address followed by `?token=` and the contents of `.nativium/private/token`.
 - `--mode <mode>`: Builds the app in this Vite mode instead of `production`, which picks the `.env.[mode]` file and what a config function sees as `mode` (with Nuxt, it sets the environment name).
 
 ## nativium update
@@ -131,7 +131,7 @@ nativium update
 Options:
 
 - `--key <file>`: `update` signs the update with the ECDSA P-256 private key in this PEM file, whose public key must match `updates.publicKey`. `submit ios` takes the App Store Connect API key file (`AuthKey_<key ID>.p8`). For Google Play, `submit android` takes the JSON key of a Google Cloud service account, which needs access to the app in Play Console.
-- `--driver`: Includes the driver so that `nativium drive` can test the release app. While `nativium dev` runs, launch the app with `-nativiumServer <url>` on iOS or `--es nativiumServer <url>` on Android. The URL is the dev server's address followed by `?token=` and the contents of `.nativium/token`.
+- `--driver`: Includes the driver so that `nativium drive` can test the release app. While `nativium dev` runs, launch the app with `-nativiumServer <url>` on iOS or `--es nativiumServer <url>` on Android. The URL is the dev server's address followed by `?token=` and the contents of `.nativium/private/token`.
 - `--mode <mode>`: Builds the app in this Vite mode instead of `production`, which picks the `.env.[mode]` file and what a config function sees as `mode` (with Nuxt, it sets the environment name).
 
 ## nativium submit

@@ -177,19 +177,19 @@ Google Play rejects an app signed with a debug key. An app signed with another k
 
 Try the app on a phone before you upload it, because a release build removes code that it thinks is unused.
 
-To use [`nativium drive`](driving-a-device) and [`nativium verify`](verifying-an-app) on a release app, build it with `--driver` and start it with the address of your dev server. The address includes your project's token, which `nativium dev` saves in `.nativium/token`:
+To use [`nativium drive`](driving-a-device) and [`nativium verify`](verifying-an-app) on a release app, build it with `--driver` and start it with the address of your dev server. The address includes your project's token, which `nativium dev` saves in `.nativium/private/token`:
 
 ```sh
 pnpm nativium build ios --simulator --driver
 xcrun simctl install booted dist/ios/simulator/Todos.app
-xcrun simctl launch booted com.example.todos -nativiumServer "http://localhost:5173/?token=$(cat .nativium/token)"
+xcrun simctl launch booted com.example.todos -nativiumServer "http://localhost:5173/?token=$(cat .nativium/private/token)"
 ```
 
 ```sh
 pnpm nativium build android --debug-key --driver
 adb install dist/android/Todos.apk
 adb reverse tcp:5173 tcp:5173
-adb shell am start -n com.example.todos/dev.nativium.NativiumActivity --es nativiumServer "http://localhost:5173/?token=$(cat .nativium/token)"
+adb shell am start -n com.example.todos/dev.nativium.NativiumActivity --es nativiumServer "http://localhost:5173/?token=$(cat .nativium/private/token)"
 ```
 
 Don't upload a build made with `--driver`. The flag also allows unencrypted connections.

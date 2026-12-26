@@ -22,9 +22,9 @@ const isWindows = process.platform === "win32";
 const root = realpathSync.native(
   mkdtempSync(path.join(tmpdir(), "nativium-served-files-")),
 );
-mkdirSync(path.join(root, ".nativium"));
+mkdirSync(path.join(root, ".nativium/private"), { recursive: true });
 mkdirSync(path.join(root, "public"));
-for (const name of ["server.key", ".env", ".nativium/token"])
+for (const name of ["server.key", ".env", ".nativium/private/token"])
   writeFileSync(path.join(root, name), SECRET);
 writeFileSync(path.join(root, "main.js"), 'console.log("ready");\n');
 writeFileSync(path.join(root, "r\u{E9}sum\u{E9}.txt"), "ready");
@@ -45,8 +45,8 @@ const NAMES = [
   "\u{17F}erver.\u{212A}EY",
   ".env",
   ".ENV",
-  ".nativium/token",
-  "folder/token",
+  ".nativium/private/token",
+  "folder/private/token",
   ...(isWindows
     ? [
         "server.key.",
@@ -54,8 +54,8 @@ const NAMES = [
         "server.key::$DATA",
         "SERVER~1.KEY",
         "server.\u{212A}ey.",
-        "folder./token",
-        "FOLDER~1/token",
+        "folder./private/token",
+        "FOLDER~1/private/token",
       ]
     : ["linked.txt"]),
 ];

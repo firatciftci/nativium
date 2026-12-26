@@ -19,8 +19,8 @@ const fixtures = fileURLToPath(
 mkdirSync(path.join(fixtures, ".scratch"), { recursive: true });
 const root = mkdtempSync(path.join(fixtures, ".scratch", "worker-files-"));
 cpSync(path.join(fixtures, "errors"), root, { recursive: true });
-mkdirSync(path.join(root, ".nativium"), { recursive: true });
-writeFileSync(path.join(root, ".nativium", "token"), SECRET);
+mkdirSync(path.join(root, ".nativium", "private"), { recursive: true });
+writeFileSync(path.join(root, ".nativium", "private", "token"), SECRET);
 writeFileSync(path.join(root, ".env"), `API_KEY="${SECRET}"\n`);
 writeFileSync(path.join(root, "worker.js"), `postMessage("ready");\n`);
 symlinkSync(path.join(root, ".nativium"), path.join(root, "alias"), "junction");
@@ -53,10 +53,10 @@ async function bundled(file: string): Promise<string> {
 it("bundles a worker of the app, and no file that the dev server keeps to itself", async () => {
   expect(await bundled(path.join(root, "worker.js"))).toContain("ready");
   for (const name of [
-    ".nativium/token",
-    ".NATIVIUM/token",
-    ".nativium/to\u{212A}en",
-    "alias/token",
+    ".nativium/private/token",
+    ".NATIVIUM/private/token",
+    ".nativium/private/to\u{212A}en",
+    "alias/private/token",
     ".env",
   ])
     expect(await bundled(path.join(root, name)), name).not.toContain(SECRET);
@@ -65,7 +65,7 @@ it("bundles a worker of the app, and no file that the dev server keeps to itself
 it.each(["?web-view", "?import&web-view", "?worker", "?import&worker&url"])(
   "keeps private files from a request with %s",
   async (query) => {
-    for (const name of [".nativium/token", ".env"])
+    for (const name of [".nativium/private/token", ".env"])
       for (const address of [
         `/${name}`,
         path.posix.join("/@fs", root.replaceAll("\\", "/"), name),
