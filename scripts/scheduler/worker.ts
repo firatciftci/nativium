@@ -455,11 +455,14 @@ function checkoutLines(
   commit: string,
 ): Array<string> {
   const dir = path.join(values.checkouts, checkout);
+  const leftovers = isPlanted("checkout-leftovers")
+    ? ""
+    : " && git ls-files -oz --exclude-standard --directory | xargs -0 rm -rf --";
   return [
     `mkdir -p ${quote(values.checkouts)}`,
     `[ -d ${quote(path.join(dir, ".git"))} ] || git init -q ${quote(dir)} || infra "creating the checkout ${dir} on ${host} failed; check the disk there (df -h)"`,
     `cd ${quote(dir)} || infra "no checkout at ${dir} on ${host}"`,
-    `git fetch -q ${quote(values.mirror)} refs/snapshots/${commit} && git checkout -qf ${commit} && git clean -fdq || infra "checking out ${commit} in ${dir} on ${host} failed for job ${job.id}; check the disk there (df -h) and that the client pushed the snapshot"`,
+    `git fetch -q ${quote(values.mirror)} refs/snapshots/${commit} && git checkout -qf ${commit} && git clean -fdq${leftovers} || infra "checking out ${commit} in ${dir} on ${host} failed for job ${job.id}; check the disk there (df -h) and that the client pushed the snapshot"`,
     `[ ! -f package.json ] || pnpm install --frozen-lockfile > /dev/null || exit $?`,
     ...(values.hermes && !isPlanted("hermes")
       ? [

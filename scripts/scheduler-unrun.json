@@ -345,8 +345,8 @@
         "fixture": "96d964deb9c81660"
       },
       "scheduler-pinned.test.ts": {
-        "test": "09d70e3965c4d31a",
-        "fixture": "196ed2259ad79c3e"
+        "test": "c03b90be46fd9dbf",
+        "fixture": "9a903fb000ca9084"
       },
       "scheduler-preempted-wait.test.ts": {
         "test": "0b98a2f3a489d432",
