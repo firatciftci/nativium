@@ -170,11 +170,14 @@ export function nativeSheet(
   };
 }
 
-function builtSheet(meta: Record<string, unknown> | undefined): string | null {
+function ownMeta(
+  meta: Record<string, unknown> | undefined,
+  key: "checked" | "sheet",
+): string | null {
   const own: unknown = meta?.nativium;
   if (typeof own !== "object" || own == null) return null;
-  const sheet: unknown = Reflect.get(own, "sheet");
-  return typeof sheet === "string" ? sheet : null;
+  const value: unknown = Reflect.get(own, key);
+  return typeof value === "string" ? value : null;
 }
 
 type Applies = ReturnType<NonNullable<Plugin["applyToEnvironment"]>>;
@@ -664,7 +667,7 @@ function nativeModules(): Plugin {
         id.slice(SHEET_MODULE.length, id.lastIndexOf("/")),
       );
       const { code, meta } = await this.load({ id: file });
-      const css = builtSheet(meta);
+      const css = ownMeta(meta, "sheet");
       if (css == null) this.error(`${file} did not load as CSS`);
       const sheet = nativeSheet(css, file, true);
       return { ...sheet, code: `${sheet.code}\n${code ?? ""}` };
@@ -678,7 +681,7 @@ function nativeModules(): Plugin {
       );
       const sheets: Array<string> = [];
       for (const id of chunk.moduleIds) {
-        const sheet = builtSheet(this.getModuleInfo(id)?.meta);
+        const sheet = ownMeta(this.getModuleInfo(id)?.meta, "sheet");
         if (sheet != null) sheets.push(sheet);
       }
       this.emitFile({ type: "asset", fileName, source: sheets.join("\n") });
@@ -707,8 +710,18 @@ function compiledCss(): Plugin {
     name: "nativium:compiled-css",
     transform(css, id) {
       if (!isCSSRequest(id) || CSS_AS_FILE.test(id)) return null;
-      if (!id.includes("/node_modules/"))
-        warnUnsupported(this, unsupportedStylesheet(css));
+      if (!id.includes("/node_modules/")) {
+        const checked = ownMeta(this.getModuleInfo(id)?.meta, "checked") ?? "";
+        const reported = new Set(
+          unsupportedStylesheet(checked).map(({ feature }) => feature),
+        );
+        warnUnsupported(
+          this,
+          unsupportedStylesheet(css).filter(
+            ({ feature }) => !reported.has(feature),
+          ),
+        );
+      }
       const isBuilt = this.environment.config.command === "build";
       const sheet = isBuilt ? withoutComments(css) : css;
       return {
@@ -728,7 +741,7 @@ function testedCss(): Plugin {
       const { command, consumer } = this.environment.config;
       if (command === "build" || consumer === "client" || !isSheet(id))
         return null;
-      const css = builtSheet(this.getModuleInfo(id)?.meta);
+      const css = ownMeta(this.getModuleInfo(id)?.meta, "sheet");
       if (css == null) return null;
       return {
         code: `${nativeSheet(css, id, false).code}\n${code}`,

@@ -55,6 +55,7 @@ const LISTENED = `${DELEGATED}
 const CONFIG = "vite-plugin-svelte:config";
 const COMPILE = "vite-plugin-svelte:compile";
 const VIRTUAL_CSS = /import\s+"([^"]+\?svelte&type=style&lang\.css)";?/;
+const STYLE_BLOCK = "?svelte&type=style&lang.css";
 
 function inlineStyles(plugin: Plugin): void {
   const hook = plugin.transform;
@@ -67,11 +68,7 @@ function inlineStyles(plugin: Plugin): void {
       | null
       | undefined;
     const environment = this.environment;
-    if (
-      result == null ||
-      (environment?.name !== NATIVE && environment?.config.mode !== "test")
-    )
-      return result;
+    if (result == null || environment?.config.mode !== "test") return result;
     const id = VIRTUAL_CSS.exec(result.code)?.[1];
     if (id == null) return result;
     const css = result.meta?.svelte?.css?.code ?? "";
@@ -99,6 +96,8 @@ function runtime(): Plugin {
       return importer === RUNTIME || importer === TEST_RUNTIME ? null : target;
     },
     transform(code, id) {
+      if (id.endsWith(STYLE_BLOCK))
+        return { code, map: null, meta: { nativium: { checked: code } } };
       const file = id.split("?", 1)[0] ?? id;
       if (file.endsWith(".svelte") && !file.includes("/node_modules/"))
         warnUnsupported(this, unsupported(code, file));
