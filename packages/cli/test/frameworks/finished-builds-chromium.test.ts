@@ -51,7 +51,6 @@ const WALKS: Record<string, Array<string>> = {
   "tanstack-start": [...SERVED, "form"],
 };
 const KNOWN_DIFFERENCES: Record<string, Array<string>> = {
-  "frameworks/next-404-blank": ["next missing page"],
   "webapi/form-answer-not-shown": ["astro post", "react-router post"],
   "webapi/navigation-asks-the-server": [
     "nuxt sign-in",

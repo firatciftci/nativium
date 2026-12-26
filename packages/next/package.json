@@ -13,6 +13,7 @@
   },
   "exports": {
     "./package.json": "./package.json",
+    "./start": "./src/start.ts",
     "./vite": "./src/vite.ts"
   },
   "peerDependencies": {

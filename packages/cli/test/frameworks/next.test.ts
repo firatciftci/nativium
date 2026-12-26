@@ -32,14 +32,20 @@ async function walk(
   await vi.waitFor(async () => {
     expect(await run(text(".greeting"))).toBe("Hello from the server, Ada");
   }, SETTLE);
-  await act(".about");
-  await vi.waitFor(async () => {
-    expect(await run(text("h1"))).toBe("About");
-  }, SETTLE);
-  await act(".to-broken");
-  await vi.waitFor(async () => {
-    expect(await run(text("h1"))).toBe("Failed");
-  }, SETTLE);
+  for (const [selector, shown] of [
+    [".about", "/about About"],
+    [".to-missing", "/missing Not found"],
+    [".home", "/ Next.js"],
+    [".about", "/about About"],
+    [".to-broken", "/broken Failed"],
+  ] as const) {
+    await act(selector);
+    await vi.waitFor(async () => {
+      expect(
+        `${String(await run("location.pathname"))} ${String(await run(text("h1")))}`,
+      ).toBe(shown);
+    }, SETTLE);
+  }
 }
 
 it("runs Next.js through vinext in development, with Server Components on the dev server", async () => {

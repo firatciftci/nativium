@@ -38,6 +38,8 @@ function entryPlugin(): Plugin {
     load(id) {
       if (id === `\0${SETUP}`)
         return [
+          'import { showErrorPages } from "@nativium/next/start";',
+          "showErrorPages();",
           "globalThis.__webpack_chunk_load__ = async () => {};",
           'document.documentElement.id = "__next_error__";',
         ].join("\n");
