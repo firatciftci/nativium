@@ -2,7 +2,6 @@ use std::cell::Cell;
 
 thread_local! {
     static SCALE: Cell<f32> = const { Cell::new(1.0) };
-    static WHOLE_LINES: Cell<bool> = const { Cell::new(false) };
 }
 
 pub fn set_env(env: &crate::style::Env) {
@@ -13,7 +12,6 @@ pub fn set_env(env: &crate::style::Env) {
         1.0
     });
     taffy::util::set_layout_units(units());
-    WHOLE_LINES.set(env.profile == crate::style::Profile::Ios);
     crate::apple::set_env(env);
 }
 
@@ -22,10 +20,6 @@ pub fn with_scale<T>(scale: f32, body: impl FnOnce() -> T) -> T {
     let value = body();
     SCALE.set(before);
     value
-}
-
-pub fn whole_lines() -> bool {
-    WHOLE_LINES.get()
 }
 
 pub fn scale() -> f32 {

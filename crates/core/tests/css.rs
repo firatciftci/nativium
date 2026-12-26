@@ -2396,6 +2396,29 @@ fn the_platform_media_feature_follows_the_profile() {
 }
 
 #[test]
+fn line_boxes_keep_fractions_of_a_pixel_on_every_platform() {
+    use nativium_core::style::Profile;
+    for profile in [Profile::Ios, Profile::Android] {
+        for (font, height) in [("17px/1.4", 71.390_625), ("17px/23.8px", 71.390_625)] {
+            let mut b = Builder::new();
+            let text = b.element(BODY, "div", &[("style", &format!("font: {font} Ahem"))]);
+            for line in ["one", "two", "three"] {
+                b.text(text, line);
+                b.element(text, "br", &[]);
+            }
+            let mut core = b.core();
+            core.set_env(Env {
+                profile,
+                scale: 3.0,
+                ..Env::default()
+            });
+            core.update();
+            assert_eq!(core.absolute_frame(text).expect("frame").height, height);
+        }
+    }
+}
+
+#[test]
 fn ios_reports_a_p3_screen_as_safari_does() {
     use nativium_core::style::{Profile, media_matches};
     let ios = Env {
