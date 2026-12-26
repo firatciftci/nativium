@@ -38,6 +38,27 @@ function filesWith(folder: string, text: string): Array<string> {
     .map((file) => path.relative(folder, file));
 }
 
+const NEXT_PAGE = "planted-page";
+const NEXT_PROPS = "planted-in-get-server-side-props";
+const NEXT_FILES = {
+  "server-only.ts": `export const read = (from: string) => \`\${from} ${SECRET} \${process.env["PLANTED_IN_FILE"]}\`;`,
+  "pages/planted.tsx": `import { read } from "../server-only";
+export const getServerSideProps = async () => {
+  const own = "${NEXT_PROPS}" + process.env["PLANTED_IN_SHELL"];
+  return { props: { size: (own + read("props")).length } };
+};
+export default function Planted({ size }: { size: number }) {
+  return <main><h1>{String(size)} ${NEXT_PAGE}</h1></main>;
+}
+`,
+  "pages/api/planted.ts": `import type { NextApiRequest, NextApiResponse } from "next";
+import { read } from "../../server-only";
+export default function handler(_: NextApiRequest, response: NextApiResponse) {
+  response.json({ size: ("${SECRET}" + read("api")).length });
+}
+`,
+};
+
 function astroCopy(name: string, more: string): string {
   const copy = path.join(scratch, name);
   copyApp(path.join(root, "frameworks/astro"), copy);
@@ -136,6 +157,20 @@ it.each(SERVER_MODULES)(
   },
   900_000,
 );
+
+it("keeps what getServerSideProps and an API route read out of the app's bundle", async () => {
+  const copy = path.join(scratch, "next-pages");
+  copyApp(path.join(root, "frameworks/next-pages"), copy);
+  plant(copy, "next-pages");
+  for (const [file, code] of Object.entries(NEXT_FILES))
+    writeFileSync(path.join(copy, file), code);
+  const native = await bundled(copy);
+  expect(filesWith(native, NEXT_PAGE)).not.toEqual([]);
+  expect(filesWith(native, SECRET)).toEqual([]);
+  expect(
+    filesWith(native, NEXT_PROPS).filter((file) => !file.endsWith(".map")),
+  ).toEqual([]);
+}, 900_000);
 
 it("keeps the code of Astro's actions out of the app's bundle", async () => {
   const copy = astroCopy(

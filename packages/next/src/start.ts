@@ -1,4 +1,304 @@
+import { serverData } from "@nativium/core/integration";
+import { loadAppPage } from "@nativium/core/internal/navigation";
+
+type Props = Record<string, unknown>;
+type NextData = {
+  page: string;
+  props: Props & { pageProps?: Props };
+  query: Record<string, string | Array<string>>;
+  buildId: string;
+  gsp?: boolean;
+  appGip?: boolean;
+  isPreview?: boolean;
+  isFallback?: boolean;
+  __vinext?: { hasMiddleware?: boolean; hasRewrites?: boolean };
+  locale?: string;
+  locales?: Array<string>;
+  defaultLocale?: string;
+};
+type Pages = {
+  createElement: (type: unknown, props: Props) => object;
+  router: {
+    events: {
+      on: (
+        type: "routeChangeStart",
+        listener: (url: string, options: { shallow: boolean }) => void,
+      ) => void;
+    };
+  };
+  wrapWithRouterContext: (element: object) => object;
+};
+type Loader = () => Promise<{ default: unknown }>;
+type Globals = {
+  __NEXT_DATA__?: NextData;
+  __NEXT_HYDRATED_CB?: () => void;
+  __VINEXT_APP__?: unknown;
+  __VINEXT_PAGE_LOADERS__?: Record<string, Loader>;
+  __VINEXT_ROOT__?: { render: (element: object) => void };
+  __VINEXT_LOCALE__?: string | undefined;
+  __VINEXT_LOCALES__?: Array<string> | undefined;
+  __VINEXT_DEFAULT_LOCALE__?: string | undefined;
+};
+type Found =
+  | { kind: "page"; url: URL; document: Document; data: NextData }
+  | { kind: "app"; url: URL }
+  | { kind: "outside"; url: URL }
+  | { kind: "nothing" };
+
+const NEXT_DATA = "__NEXT_DATA__";
+const CONTAINER = "__next";
 const FLIGHT = "text/x-component";
+const NO_STORE = "no-store";
+const KEPT_HEADERS = [
+  "cache-control",
+  "content-security-policy",
+  "content-type",
+  "vary",
+];
+const GENERATED =
+  'script[type="module"], link[rel="modulepreload"], link[data-vite-dev-id], link[href*="/_next/static/"]';
+const SCRIPT_TYPES = new Set(["", "text/javascript", "application/javascript"]);
+const DATA_REQUEST = "x-nextjs-data";
+const DEPLOYMENT = "x-nextjs-deployment-id";
+const globals = globalThis as Globals;
+
+function isAppRouterPage({ headers }: Response, body: string): boolean {
+  return (
+    !body.includes(`id="${NEXT_DATA}"`) &&
+    (headers.get("vary") ?? "")
+      .split(",")
+      .some((name) => name.trim().toLowerCase() === "rsc")
+  );
+}
+
+function dataOf(page: Document): NextData | null {
+  try {
+    return JSON.parse(
+      page.querySelector(`#${NEXT_DATA}`)?.textContent ?? "null",
+    ) as NextData | null;
+  } catch {
+    return null;
+  }
+}
+
+function parsed(markup: string): Document {
+  return new DOMParser().parseFromString(markup, "text/html");
+}
+
+function isSameForEveryone(data: NextData | null): boolean {
+  return (
+    data?.gsp === true &&
+    data.appGip !== true &&
+    data.isPreview !== true &&
+    data.isFallback !== true &&
+    data.__vinext?.hasMiddleware !== true &&
+    data.__vinext?.hasRewrites !== true
+  );
+}
+
+async function checked(response: Response): Promise<Response> {
+  if (response.type === "opaqueredirect") return response;
+  const { url, status, statusText } = response;
+  const body = await response.text();
+  const data = dataOf(parsed(body));
+  const isApp = isAppRouterPage(response, body);
+  if (data == null && !isApp)
+    throw new TypeError(
+      `'${url}' answered ${status} with a page that isn't this app's`,
+    );
+  const headers = new Headers();
+  for (const name of KEPT_HEADERS) {
+    const value = response.headers.get(name);
+    if (value != null) headers.set(name, value);
+  }
+  if (!isSameForEveryone(data)) headers.set("cache-control", NO_STORE);
+  return new Response(isApp ? "" : body, { status, statusText, headers });
+}
+
+function pageRequests(refresh: () => Promise<void>): {
+  first: typeof fetch;
+  next: typeof fetch;
+} {
+  const network = fetch;
+  const next: typeof fetch = async (input, init) =>
+    checked(await network(input, init));
+  Object.assign(globalThis, { fetch: next });
+  serverData({ refresh });
+  const first = fetch;
+  Object.assign(globalThis, { fetch: network });
+  return { first, next };
+}
+
+async function find(
+  { first, next }: ReturnType<typeof pageRequests>,
+  hasApp: boolean,
+): Promise<Found> {
+  const shown = { isApp: false, isRedirected: false };
+  const request: typeof fetch = async (input, init) => {
+    if (shown.isRedirected)
+      try {
+        return await next(input, init);
+      } catch {}
+    return first(input, init);
+  };
+  const page = await loadAppPage(new URL(location.href), async (url, init) => {
+    const response = await request(url, init);
+    if (response.type === "opaqueredirect") {
+      shown.isRedirected = true;
+      return response;
+    }
+    const { status, statusText, headers } = response;
+    const body = await response.text();
+    shown.isApp = hasApp && isAppRouterPage(response, body);
+    return shown.isApp
+      ? new Response("", { headers })
+      : new Response(body, { status, statusText, headers });
+  });
+  if (page.kind === "outside") return { kind: "outside", url: page.url };
+  if (page.kind !== "engine") return { kind: "nothing" };
+  const { url } = page;
+  if (shown.isApp) return { kind: "app", url };
+  const document = parsed(page.markup);
+  const data = dataOf(document);
+  return data == null
+    ? { kind: "nothing" }
+    : { kind: "page", url, document, data };
+}
+
+function refuseOtherOrigins(): void {
+  const network = fetch;
+  const own: typeof fetch = async (input, init) => {
+    const response = await network(input, init);
+    if (!new Headers(init?.headers).has(DATA_REQUEST)) return response;
+    if (new URL(response.url).origin !== location.origin)
+      throw new TypeError(
+        `'${response.url}' answered a request for this app's page data`,
+      );
+    const { status, statusText } = response;
+    const headers = new Headers(response.headers);
+    headers.delete(DEPLOYMENT);
+    return new Response(response.body, { status, statusText, headers });
+  };
+  Object.assign(globalThis, { fetch: own });
+}
+
+function moveTo({ href }: URL): void {
+  if (href !== location.href) history.replaceState(null, "", href);
+}
+
+function copyAttributes(from: Element, to: Element): void {
+  for (const { name, value } of from.attributes) to.setAttribute(name, value);
+}
+
+function adopt(page: Document): void {
+  for (const element of page.querySelectorAll(GENERATED)) element.remove();
+  page.querySelector(`#${CONTAINER}`)?.replaceChildren();
+  copyAttributes(page.documentElement, document.documentElement);
+  copyAttributes(page.body, document.body);
+  document.head.append(
+    ...[...page.head.childNodes].map((node) => document.adoptNode(node)),
+  );
+  document.body.replaceChildren(
+    ...[...page.body.childNodes].map((node) => document.adoptNode(node)),
+  );
+  for (const script of document.querySelectorAll("script")) {
+    if (!SCRIPT_TYPES.has(script.type)) continue;
+    const fresh = document.createElement("script");
+    copyAttributes(script, fresh);
+    fresh.text = script.text;
+    script.replaceWith(fresh);
+  }
+}
+
+function failed(page: string): Document {
+  const shown = parsed(`<div id="${CONTAINER}"></div>`);
+  const data = shown.createElement("script");
+  data.id = NEXT_DATA;
+  data.type = "application/json";
+  data.textContent = JSON.stringify({
+    page,
+    props: { pageProps: { statusCode: 500 } },
+    query: {},
+    buildId: "",
+    isFallback: false,
+  } satisfies NextData);
+  shown.body.append(data);
+  return shown;
+}
+
+async function render(
+  { createElement, router, wrapWithRouterContext }: Pages,
+  { url, data }: { url: URL; data: NextData },
+  isCurrent: () => boolean,
+): Promise<void> {
+  const page = await globals.__VINEXT_PAGE_LOADERS__?.[data.page]?.();
+  const root = globals.__VINEXT_ROOT__;
+  if (page == null || root == null || !isCurrent()) return;
+  moveTo(url);
+  globals.__NEXT_DATA__ = data;
+  globals.__VINEXT_LOCALE__ = data.locale;
+  globals.__VINEXT_LOCALES__ = data.locales;
+  globals.__VINEXT_DEFAULT_LOCALE__ = data.defaultLocale;
+  const app = globals.__VINEXT_APP__;
+  root.render(
+    wrapWithRouterContext(
+      app == null
+        ? createElement(page.default, data.props.pageProps ?? {})
+        : createElement(app, {
+            ...data.props,
+            Component: page.default,
+            router,
+          }),
+    ),
+  );
+  dispatchEvent(new CustomEvent("vinext:navigate"));
+}
+
+export async function start({
+  pages,
+  app,
+  failure,
+}: {
+  pages: () => Promise<Pages>;
+  app: (() => Promise<unknown>) | null;
+  failure: string;
+}): Promise<void> {
+  const hydrated = new Promise<void>((resolve) => {
+    globals.__NEXT_HYDRATED_CB = resolve;
+  });
+  const launch: { data: NextData | null } = { data: null };
+  const requests = pageRequests(async () => {
+    await hydrated;
+    const { href } = location;
+    const isCurrent = (): boolean =>
+      launch.data != null &&
+      globals.__NEXT_DATA__ === launch.data &&
+      location.href === href;
+    if (!isCurrent()) return;
+    const found = await find(requests, app != null);
+    if (!isCurrent()) return;
+    if (found.kind === "outside") location.assign(found.url);
+    else if (found.kind === "page" && found.data.isFallback !== true)
+      await render(await pages(), found, isCurrent);
+  });
+  const found = await find(requests, app != null);
+  if (found.kind === "outside") {
+    location.assign(found.url);
+    return;
+  }
+  if (found.kind !== "nothing") moveTo(found.url);
+  if (found.kind === "app") {
+    await app?.();
+    return;
+  }
+  refuseOtherOrigins();
+  adopt(found.kind === "page" ? found.document : failed(failure));
+  const { router } = await pages();
+  launch.data = globals.__NEXT_DATA__ ?? null;
+  router.events.on("routeChangeStart", (_, { shallow }) => {
+    if (!shallow) launch.data = null;
+  });
+}
 
 export function showErrorPages(): void {
   const network = fetch;

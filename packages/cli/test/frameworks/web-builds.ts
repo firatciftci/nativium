@@ -34,6 +34,13 @@ export const APPS: Record<
       args: ["start", "--port", "0"],
     },
   },
+  "next-pages": {
+    title: "Next.js",
+    server: {
+      script: "node_modules/vinext/dist/cli.js",
+      args: ["start", "--port", "0"],
+    },
+  },
   nuxt: {
     title: "Nuxt",
     server: { script: ".output/server/index.mjs", args: [] },

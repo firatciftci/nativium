@@ -33,7 +33,7 @@ it.concurrent.for(Object.entries(APPS))(
           await page.evaluate(tap(".count"));
         check(await read(".count")).toMatch(/^Count: [1-9]/);
       }, SETTLE);
-      if (name === "next") {
+      if (name.startsWith("next")) {
         await page.evaluate(tap(".greet"));
         await shows(".greeting", "Hello from the server, Ada");
       }

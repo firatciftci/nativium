@@ -31,6 +31,7 @@
   "frameworks/astro-static": ["headless"],
   "frameworks/lit": ["headless"],
   "frameworks/next": ["headless"],
+  "frameworks/next-pages": ["headless"],
   "frameworks/nuxt": ["headless"],
   "frameworks/preact": ["headless"],
   "frameworks/react": ["headless"],

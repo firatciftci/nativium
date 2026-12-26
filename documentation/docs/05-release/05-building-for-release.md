@@ -280,6 +280,8 @@ Keep `dist/native` for every build you release. Only the source maps from that b
 
 To read stack traces in an error service, upload the maps with the service's own tool when you release. Match each map to the script name shown in the stack frames: upload `main.hbc.map` for `main.js` and each chunk's map for that chunk's URL. In every frame, the line is 1 and the column is the bytecode address.
 
+The maps aren't part of the app. Don't publish them, because they contain your source files, including server code that the build removed from a page, such as `getServerSideProps` in Next.js.
+
 ## Over-the-air updates
 
 An update replaces the app's code, styles, and files without a new store release. Set the URL that serves updates and the public key for verifying their signatures:

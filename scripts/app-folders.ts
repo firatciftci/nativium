@@ -8,6 +8,7 @@ export const APP_FOLDERS: Record<string, string> = {
   vue: "frameworks/vue",
   "react-router": "frameworks/react-router",
   next: "frameworks/next",
+  "next-pages": "frameworks/next-pages",
   "tanstack-start": "frameworks/tanstack-start",
   nuxt: "frameworks/nuxt",
   sveltekit: "frameworks/sveltekit",

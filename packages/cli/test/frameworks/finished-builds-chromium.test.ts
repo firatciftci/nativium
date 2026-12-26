@@ -45,6 +45,7 @@ const WALKS: Record<string, Array<string>> = {
   astro: [...SERVED, "post"],
   "astro-static": [...OWN, "link"],
   next: [...SERVED, "form"],
+  "next-pages": SERVED,
   nuxt: [...SERVED, "form", "post"],
   "react-router": [...SERVED, "form", "post"],
   sveltekit: [...SERVED, "form", "post"],

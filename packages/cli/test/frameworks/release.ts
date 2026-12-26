@@ -194,6 +194,7 @@ const READERS = {
   "astro-static": "src/components/Counter.tsx",
   lit: "src/main.ts",
   next: "app/counter.tsx",
+  "next-pages": "pages/index.tsx",
   nuxt: "app/pages/index.vue",
   preact: "src/main.tsx",
   react: "src/main.tsx",

@@ -1,0 +1,23 @@
+{
+  "name": "framework-next-pages",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "nativium dev",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@nativium/core": "workspace:*",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "vinext": "1.4.8"
+  },
+  "devDependencies": {
+    "@nativium/next": "workspace:*",
+    "@nativium/vite": "workspace:*",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "nativium": "workspace:*"
+  }
+}

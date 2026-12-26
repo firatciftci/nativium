@@ -1,5 +1,6 @@
 import type { Integration } from "@nativium/vite/integration";
 import type { Plugin, UserConfig } from "vite";
+import { RELEASE_DRIVER } from "@nativium/core/internal/build";
 import {
   NATIVE,
   nativeAsClient,
@@ -7,13 +8,19 @@ import {
   restrict,
   scoped,
 } from "@nativium/vite/integration";
+import { documentWarning, failurePage, withRoot } from "./pages.ts";
 
 const CLIENT = "client";
 const ENTRY = "virtual:nativium/next-entry";
+const APP = "virtual:nativium/next-app";
 const SETUP = "virtual:nativium/next-setup";
 const REFRESH = "virtual:nativium/next-refresh";
 const DATA = "virtual:nativium/next-data";
-const BROWSER_ENTRY = "virtual:vinext-app-browser-entry";
+const PAGES = "virtual:nativium/next-pages";
+const ROOT = "virtual:nativium/next-root";
+const APP_ENTRY = "virtual:vinext-app-browser-entry";
+const PAGES_ENTRY = "virtual:vinext-client-entry";
+const BUILD_LIFECYCLE = "__vinextBuildLifecycle";
 const WEB_ONLY = new Set([
   "rsc:virtual:vite-rsc/assets-manifest",
   "rsc:virtual:vite-rsc/track-bundles",
@@ -25,46 +32,107 @@ const WEB_ONLY = new Set([
 ]);
 const OWN_NAME = new Set(["vinext:rsc-client-reference-loaders"]);
 
+type Routers = { hasApp: boolean; hasPages: boolean };
+
+function routersOf(input: unknown): Routers {
+  const entries = new Set(
+    typeof input === "object" && input != null ? Object.values(input) : [input],
+  );
+  return { hasApp: entries.has(APP_ENTRY), hasPages: entries.has(PAGES_ENTRY) };
+}
+
+function modulesOf(
+  root: string,
+  isBuild: boolean,
+  { hasApp, hasPages }: Routers,
+): Record<string, Array<string>> {
+  const app = [
+    ...(isBuild
+      ? [`import "${DATA}";`]
+      : ['import "/@vite/client";', `import "${REFRESH}";`]),
+    `import "${SETUP}";`,
+    `import "${APP_ENTRY}";`,
+  ];
+  return {
+    [ENTRY]: hasPages
+      ? [
+          ...(isBuild ? [] : ['import "/@vite/client";']),
+          'import { start } from "@nativium/next/start";',
+          "void start({",
+          `  pages: () => import("${PAGES}"),`,
+          `  app: ${hasApp ? `() => import("${APP}")` : "null"},`,
+          `  failure: ${JSON.stringify(failurePage(root))},`,
+          "});",
+        ]
+      : app,
+    [APP]: app,
+    [SETUP]: [
+      'import { showErrorPages } from "@nativium/next/start";',
+      "showErrorPages();",
+      "globalThis.__webpack_chunk_load__ = async () => {};",
+      'document.documentElement.id = "__next_error__";',
+    ],
+    [REFRESH]: [
+      'import { injectIntoGlobalHook } from "/@react-refresh";',
+      "injectIntoGlobalHook(window);",
+      "window.$RefreshReg$ = () => {};",
+      "window.$RefreshSig$ = () => (type) => type;",
+      "window.__vite_plugin_react_preamble_installed__ = true;",
+    ],
+    [DATA]: [
+      'import { serverData } from "@nativium/core/integration";',
+      'import { appRouterInstance } from "vinext/shims/app-router-navigation";',
+      "serverData({ refresh: () => appRouterInstance.refresh() });",
+    ],
+    [PAGES]: [
+      `import "${PAGES_ENTRY}";`,
+      'export { createElement } from "react";',
+      'export { default as router, wrapWithRouterContext } from "next/router";',
+    ],
+    [ROOT]: [
+      'import { createRoot } from "react-dom/client";',
+      "export function hydrateRoot(container, children, options) {",
+      "  const root = createRoot(container, options);",
+      "  root.render(children);",
+      "  return root;",
+      "}",
+    ],
+  };
+}
+
 function entryPlugin(): Plugin {
-  let isBuild = false;
+  let root = "";
+  let routers: Routers = { hasApp: true, hasPages: false };
+  let modules: Record<string, Array<string>> = {};
   return {
     name: "nativium:next-entry",
     configResolved(config) {
-      isBuild = config.command === "build";
+      ({ root } = config);
+      routers = routersOf(
+        config.environments[CLIENT]?.build.rolldownOptions.input,
+      );
+      modules = modulesOf(root, config.command === "build", routers);
+    },
+    buildStart() {
+      const warning = routers.hasPages ? documentWarning(root) : null;
+      if (warning != null) this.warn(warning);
     },
     resolveId(id) {
-      return [ENTRY, SETUP, REFRESH, DATA].includes(id) ? `\0${id}` : null;
+      return modules[id] == null ? null : `\0${id}`;
     },
     load(id) {
-      if (id === `\0${SETUP}`)
-        return [
-          'import { showErrorPages } from "@nativium/next/start";',
-          "showErrorPages();",
-          "globalThis.__webpack_chunk_load__ = async () => {};",
-          'document.documentElement.id = "__next_error__";',
-        ].join("\n");
-      if (id === `\0${REFRESH}`)
-        return [
-          'import { injectIntoGlobalHook } from "/@react-refresh";',
-          "injectIntoGlobalHook(window);",
-          "window.$RefreshReg$ = () => {};",
-          "window.$RefreshSig$ = () => (type) => type;",
-          "window.__vite_plugin_react_preamble_installed__ = true;",
-        ].join("\n");
-      if (id === `\0${DATA}`)
-        return [
-          'import { serverData } from "@nativium/core/integration";',
-          'import { appRouterInstance } from "vinext/shims/app-router-navigation";',
-          "serverData({ refresh: () => appRouterInstance.refresh() });",
-        ].join("\n");
-      if (id !== `\0${ENTRY}`) return null;
-      return [
-        ...(isBuild
-          ? [`import "${DATA}";`]
-          : ['import "/@vite/client";', `import "${REFRESH}";`]),
-        `import "${SETUP}";`,
-        `import "${BROWSER_ENTRY}";`,
-      ].join("\n");
+      return id.startsWith("\0")
+        ? (modules[id.slice(1)]?.join("\n") ?? null)
+        : null;
+    },
+    transform(code, id) {
+      if (id !== `\0${PAGES_ENTRY}`) return null;
+      const changed = withRoot(code, ROOT);
+      if (changed == null)
+        this.error(
+          "vinext's Pages Router entry no longer calls hydrateRoot(), so the app would open on an empty page. Use the vinext version that @nativium/next lists in its peer dependencies.",
+        );
+      return { code: changed, map: null };
     },
   };
 }
@@ -73,13 +141,41 @@ function settings(): Plugin {
   return {
     name: "nativium:next",
     enforce: "pre",
-    config(_, { mode }) {
+    config(config, { mode }) {
       if (mode === "test") return null;
+      const { hasApp, hasPages } = routersOf(
+        config.environments?.[CLIENT]?.build?.rolldownOptions?.input,
+      );
       return {
+        ...(hasPages && !hasApp && { builder: { buildApp: async () => {} } }),
         environments: {
           [NATIVE]: { build: { rolldownOptions: { input: ENTRY } } },
         },
       };
+    },
+  };
+}
+
+function lifecycle(): Plugin {
+  return {
+    name: "nativium:next-lifecycle",
+    apply: "build",
+    config: {
+      order: "pre",
+      handler: () =>
+        Reflect.has(globalThis, RELEASE_DRIVER)
+          ? Object.fromEntries([[BUILD_LIFECYCLE, {}]])
+          : null,
+    },
+  };
+}
+
+function ownChunks(): Plugin {
+  return {
+    name: "nativium:next-chunks",
+    configEnvironment(_, { build }) {
+      const output = build?.rolldownOptions?.output;
+      if (output != null && !Array.isArray(output)) delete output.codeSplitting;
     },
   };
 }
@@ -105,7 +201,12 @@ export function integration(): Array<Integration> {
       framework: "Next.js",
       plugin: 'vinext() from "vinext"',
       pairs: "vinext:config",
-      plugins: [settings(), excludes(), ...scoped([entryPlugin()], NATIVE)],
+      plugins: [
+        lifecycle(),
+        settings(),
+        excludes(),
+        ...scoped([ownChunks(), entryPlugin()], NATIVE),
+      ],
       prerender: previewOrigin,
       pair(group) {
         restrict(

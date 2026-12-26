@@ -1730,6 +1730,7 @@ const APPS: Record<string, App> = {
   vue: counter("Vue"),
   "react-router": metaframework("react-router", "React Router", "serve"),
   next: metaframework("next", "Next.js", "vinext"),
+  "next-pages": metaframework("next-pages", "Next.js", "vinext"),
   "tanstack-start": metaframework(
     "tanstack-start",
     "TanStack Start",

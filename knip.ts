@@ -66,6 +66,10 @@ export default {
       entry: ["app/**/*.{ts,tsx}"],
       ignoreDependencies: ["next"],
     },
+    "frameworks/next-pages": {
+      entry: ["pages/**/*.{ts,tsx}", "middleware.ts", "next.config.mjs"],
+      ignoreDependencies: ["next"],
+    },
     "frameworks/tanstack-start": {
       entry: ["src/routes/**/*.tsx"],
       ignoreUnresolved: ["./routeTree.gen"],

@@ -786,6 +786,40 @@ importers:
         specifier: workspace:*
         version: link:../../packages/cli
 
+  frameworks/next-pages:
+    dependencies:
+      '@nativium/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.3.1
+        version: 19.3.1(react@19.3.1)
+      vinext:
+        specifier: 1.4.8
+        version: 1.4.8(74990f2f1bb0ebe202cc87cd392f591a)
+    devDependencies:
+      '@nativium/next':
+        specifier: workspace:*
+        version: link:../../packages/next
+      '@nativium/vite':
+        specifier: workspace:*
+        version: link:../../packages/vite
+      '@types/react':
+        specifier: ^19.2.0
+        version: 19.3.3
+      '@types/react-dom':
+        specifier: ^19.2.0
+        version: 19.3.0(@types/react@19.3.3)
+      '@vitejs/plugin-react':
+        specifier: ^6.3.1
+        version: 6.3.1(vite@8.4.4(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(sass-embedded@1.108.2)(sass@1.108.2)(terser@5.51.4)(yaml@2.9.1))
+      nativium:
+        specifier: workspace:*
+        version: link:../../packages/cli
+
   frameworks/nuxt:
     dependencies:
       '@nativium/core':

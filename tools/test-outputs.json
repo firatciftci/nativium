@@ -8,6 +8,8 @@
     "frameworks/*/.nativium": "each framework app's dev server lock and build output",
     "frameworks/astro-static/.astro": "Astro's generated types",
     "frameworks/astro/.astro": "Astro's generated types",
+    "frameworks/next-pages/.next": "vinext's generated route types",
+    "frameworks/next-pages/.vinext": "vinext's dev server cache",
     "frameworks/next/.next": "vinext's generated route types",
     "frameworks/next/.vinext": "vinext's dev server cache",
     "frameworks/nuxt/.nuxt": "Nuxt's generated types",
@@ -32,6 +34,7 @@
     "tools/oracle/.nativium": "the oracle's built probe apps"
   },
   "checkoutFiles": {
+    "frameworks/next-pages/next-env.d.ts": "vinext writes Next.js's type references when the Next.js app builds",
     "frameworks/next/next-env.d.ts": "vinext writes Next.js's type references when the Next.js app builds",
     "hosts/android/licenses.json": "the host build regenerates it from the dependency licenses",
     "hosts/ios/licenses.json": "the host build regenerates it from the dependency licenses"
