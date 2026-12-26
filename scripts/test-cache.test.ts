@@ -1256,18 +1256,21 @@ it("leaves a rejection", async () => {
 );
 
 it(
-  "reuses a scheduler test the tracer can't see into until the scheduler or a script it uses changes, never picks it to fill idle workers, and still reruns any other such test every time",
+  "reuses a scheduler test the tracer can't see into until the scheduler or a script it uses changes, also when a plugin of the vitest config changes and every other test runs again, never picks it to fill idle workers, and still reruns any other such test every time",
   { timeout: 240_000 },
   () => {
     const root = project();
     const store = mkdtempSync(path.join(os.tmpdir(), "nativium-cache-store-"));
     const config = path.join(root, "vitest.config.ts");
+    const plugins = path.join(root, "packages/vite/src/plugins.ts");
+    mkdirSync(path.dirname(plugins), { recursive: true });
+    writeFileSync(plugins, "export const plugins = [];\n");
     writeFileSync(
       config,
-      readFileSync(config, "utf8").replace(
-        '"test/*.test.ts"',
-        '"test/*.test.ts", "scripts/*.test.ts"',
-      ),
+      `import { plugins } from "./packages/vite/src/plugins.ts";
+${readFileSync(config, "utf8")
+  .replace('"test/*.test.ts"', '"test/*.test.ts", "scripts/*.test.ts"')
+  .replace("  test: {", "  plugins,\n  test: {")}`,
     );
     const opaque = `import { spawnSync } from "node:child_process";
 import { expect, it } from "vitest";
@@ -1296,6 +1299,12 @@ it("runs a tool the tracer can't see into", () => { expect(spawnSync("sleep", ["
       writeFileSync(path.join(root, name), "");
       expect(run(root, store), name).toEqual(always);
     }
+    writeFileSync(plugins, 'export const plugins = [{ name: "none" }];\n');
+    const others = run(root, store);
+    expect(others).toEqual(
+      expect.arrayContaining(["test/module.test.ts", "test/plain.test.ts"]),
+    );
+    expect(others).not.toContain("scripts/scheduler-opaque.test.ts");
     for (const name of ["scripts/scheduler/worker.sh", "scripts/probe.ts"]) {
       writeFileSync(path.join(root, name), "");
       expect(run(root, store), name).toEqual([

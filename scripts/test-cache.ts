@@ -556,7 +556,8 @@ const isOutput = (name: string) =>
 const kept: Array<Kept> = [];
 let recordable = 0;
 if (recorded.global.length > 0) {
-  const global = [...GLOBAL, ...configFiles(), ...recorded.global];
+  const toolchain = [...GLOBAL, ...configFiles()];
+  const global = [...toolchain, ...recorded.global];
   for (const [file, ms] of passed) {
     const modules = recorded.files.get(file);
     const keys =
@@ -564,12 +565,17 @@ if (recorded.global.length > 0) {
         ? undefined
         : inputsOf(file, modules, traced.get(file) ?? [], isOutput);
     if (keys == null) continue;
-    if (!keys.includes(TOOLING)) reads.set(file, readsOf([...global, ...keys]));
+    const isTooling = keys.includes(TOOLING);
+    if (!isTooling) reads.set(file, readsOf([...global, ...keys]));
     if (result.unhandledErrors.length > 0) continue;
     recordable++;
     const entry =
       refusal == null && poolRefusal == null
-        ? store.entryOf(file, [...global, ...keys], ms)
+        ? store.entryOf(
+            file,
+            [...(isTooling ? toolchain : global), ...keys],
+            ms,
+          )
         : null;
     if (entry != null) kept.push(entry);
   }
