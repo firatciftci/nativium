@@ -119,6 +119,25 @@ function withFlags(page: string, flags: string): string {
     .replace(/,"__vinext":\{[^}]*\}/, "")
     .replace('"gsp":true', () => flags);
 }
+const MODULE = '{ "type": "module", "exports": "./index.js" }';
+const PACKAGES = {
+  "pages/packaged.tsx": `
+import { usePath } from "site-nav";
+import { address } from "site-tools";
+export const getServerSideProps = async () => ({ props: { isOutside: address.endsWith("/site-tools/index.js") } });
+export default function Packaged({ isOutside }: { isOutside: boolean }) {
+  return <main><h1>{usePath()} {String(isOutside)}</h1></main>;
+}`,
+  "node_modules/site-nav/package.json": MODULE,
+  "node_modules/site-nav/index.js": 'export { usePath } from "site-router";',
+  "node_modules/site-router/package.json": MODULE,
+  "node_modules/site-router/index.js": `
+import { useRouter } from "next/router";
+export const usePath = () => useRouter().asPath;`,
+  "node_modules/site-tools/package.json": MODULE,
+  "node_modules/site-tools/index.js":
+    "export const address = import.meta.url;",
+};
 const INTERNAL_IMPORTS = {
   "pages/inside.tsx": `
 import Link from "next/dist/client/link";
@@ -789,7 +808,8 @@ function addPagesRouter(app: string): void {
     path.join(app, "pages/_app.tsx"),
     'App.getInitialProps = async () => ({ user: "Ada" });',
   );
-  for (const [file, code] of Object.entries(INTERNAL_IMPORTS)) {
+  const files = Object.entries({ ...INTERNAL_IMPORTS, ...PACKAGES });
+  for (const [file, code] of files) {
     mkdirSync(path.dirname(path.join(app, file)), { recursive: true });
     writeFileSync(path.join(app, file), code.trimStart());
   }
@@ -820,13 +840,19 @@ it("goes between the pages of both routers in one app, and runs code that import
     await opens("pages", "/inside");
     host.evaluate(tap(".home"));
     await opens("pages", "Next.js");
+    host.evaluate('location.href = "/packaged"');
+    await opens("pages", "/packaged true");
     host.evaluate('location.href = "/within"');
     await opens("app", "/within 0");
   });
 }, 300_000);
 
 it("runs code that imports Next.js's own files in development", async () => {
-  const pages = { "/inside": "/inside", "/within": "/within 0" };
+  const pages = {
+    "/inside": "/inside",
+    "/packaged": "/packaged true",
+    "/within": "/within 0",
+  };
   await withCopy("next", addPagesRouter, async (app) =>
     inDevelopment(app, async (run) => {
       for (const [address, title] of Object.entries(pages)) {

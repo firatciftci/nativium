@@ -8,6 +8,7 @@ import {
   restrict,
   scoped,
 } from "@nativium/vite/integration";
+import { hasNextImport } from "./externals.ts";
 import { hasNextErrors, withNextErrors } from "./navigation-errors.ts";
 import { documentWarning, failurePage, withRoot } from "./pages.ts";
 
@@ -51,6 +52,7 @@ const PUBLIC_MODULES: Record<string, string> = {
   "shared/lib/image-external": "next/image",
 };
 const INTERNAL_PATH = /^next\/dist\/(.+?)(?:\.js)?$/;
+const PACKAGE = /^(?!next(?:\/|$))[\w@]/;
 const OWN_NAME = new Set(["vinext:rsc-client-reference-loaders"]);
 
 type Routers = { hasApp: boolean; hasPages: boolean };
@@ -243,6 +245,39 @@ function publicModules(): Plugin {
   };
 }
 
+function bundledPackages(): Plugin {
+  const known = new Map<string, Promise<boolean>>();
+  return {
+    name: "nativium:next-bundled-packages",
+    apply: "build",
+    applyToEnvironment: ({ config }) => config.consumer === "server",
+    resolveId: {
+      order: "pre",
+      filter: { id: PACKAGE },
+      async handler(id, importer) {
+        if (importer == null || importer.includes("/node_modules/"))
+          return null;
+        const fileOf = async (
+          name: string,
+          from?: string,
+        ): Promise<string | null> => {
+          const target = await this.resolve(name, from, { skipSelf: true });
+          return target?.external === false
+            ? target.id.replace(/[?#].*$/, "")
+            : null;
+        };
+        const chosen = await this.resolve(id, importer, { skipSelf: true });
+        if (chosen == null || chosen.external === false) return chosen;
+        const entry = await fileOf(id);
+        if (entry == null) return chosen;
+        const answer = known.get(entry) ?? hasNextImport(entry, fileOf);
+        known.set(entry, answer);
+        return (await answer) ? entry : chosen;
+      },
+    },
+  };
+}
+
 function excludes(): Plugin {
   return {
     name: "nativium:next-excludes",
@@ -269,6 +304,7 @@ export function integration(): Array<Integration> {
         settings(),
         nextErrors(),
         publicModules(),
+        bundledPackages(),
         excludes(),
         ...scoped([ownChunks(), entryPlugin()], NATIVE),
       ],

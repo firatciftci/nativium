@@ -138,15 +138,15 @@ export async function showServedPages(
     vi.waitFor(async () => {
       expect(await run(code)).toBe(expected);
     }, SETTLE);
-  const open = async (address: string): Promise<unknown> =>
-    run(`void setTimeout(() => { location.href = "${address}"; })`);
-  await open("/hello.html");
+  const act = async (code: string): Promise<unknown> =>
+    vi.waitFor(async () => run(`void setTimeout(() => { ${code}; })`), SETTLE);
+  await act('location.href = "/hello.html"');
   await shows(text(".message"), "Hello 0px");
-  await run(`void setTimeout(() => { ${tap(".home")} })`);
+  await act(tap(".home"));
   await shows(text("h1"), "Next.js");
-  await open("/private");
+  await act('location.href = "/private"');
   await shows(BODY, "Sign in first");
-  expect(await run("location.pathname")).toBe("/private");
-  await run("void setTimeout(() => { history.back(); })");
+  await shows("location.pathname", "/private");
+  await act("history.back()");
   await shows(text("h1"), "Next.js");
 }
