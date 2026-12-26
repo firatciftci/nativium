@@ -858,6 +858,28 @@ const leavesNothing: Step = {
   },
 };
 
+const playsAgain: Step = {
+  name: "an animation goes on when its element scrolls back into view",
+  check: async (target) => {
+    await target.read(
+      `setTimeout(() => { const stage = document.createElement("div"); stage.id = "stage"; stage.style.cssText = "position: absolute; left: 0; top: 0; width: 100%; height: 9000px; background: white"; stage.innerHTML = '<div style="position: absolute; left: 0; top: 75vh; width: 20%; height: 15vh; background: rgb(255, 0, 255)"></div>'; document.body.append(stage); scrollTo(0, 0); stage.lastChild.animate([{ transform: "translateX(0)" }, { transform: "translateX(60vw)" }], { duration: 1000, iterations: Infinity }); }, 0), 0`,
+    );
+    await delay(1000);
+    await target.read("scrollTo(0, 8000), 0");
+    await delay(1000);
+    await target.read("scrollTo(0, 0), 0");
+    const seen = new Set<string>();
+    for (let look = 0; look < 6; look += 1) {
+      await delay(370);
+      seen.add(colorsAt(0.1, 0.3, 0.5, 0.7));
+    }
+    await target.read(`document.querySelector("#stage").remove(), 0`);
+    if (seen.size > 1) return true;
+    say(`  it stood still once it was back: ${[...seen].join(", ")}`);
+    return false;
+  },
+};
+
 const closesMidFrame: Step = {
   name: "a page that closes while its frames wait leaves the next page alone",
   check: async (target) => {
@@ -1986,6 +2008,7 @@ const APPS: Record<string, App> = {
               : closesMidFrame,
             ...(platform === "android" ? [recreatesWithWorkPosted] : []),
             leavesNothing,
+            playsAgain,
             holdsSocket,
             keepsResultsApart,
           ]

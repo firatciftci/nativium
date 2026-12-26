@@ -844,6 +844,7 @@ public class NativiumView @JvmOverloads public constructor(
         } ?: continue
       val text = strings[record * NodeView.SLOTS]
       val image = strings[record * NodeView.SLOTS + 3]
+      val isNew = id !in views
       val view =
         views[id] ?: obtain(NodeView.kindOf(id, frame[at + 31], frame[at + 35], text, image, frame[at + 51] or frame[at + 52] != 0), id).also {
           views[id] = it
@@ -872,6 +873,7 @@ public class NativiumView @JvmOverloads public constructor(
       } else if (index != view.index || order != view.paintOrder) {
         unordered.add(container)
       }
+      if (isNew) tracks.resume(id)
     }
     for (container in unordered) container.reorder()
     unordered.clear()

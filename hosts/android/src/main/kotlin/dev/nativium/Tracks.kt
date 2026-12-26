@@ -19,6 +19,7 @@ internal class Tracks(private val root: NativiumView) : Choreographer.FrameCallb
   ) {
     val stride = if (isTransform) 9 else 1
     val out = FloatArray(stride)
+    var position = 0.0
     val end = if (repeat.isInfinite()) Double.POSITIVE_INFINITY else begin + period * repeat
     val translates = isTransform && sequenceOf(before, after ?: before, values).all(::isTranslation)
     val spread: FloatArray by lazy {
@@ -50,7 +51,7 @@ internal class Tracks(private val root: NativiumView) : Choreographer.FrameCallb
 
   val nodes: Set<Int> get() = tracks.keys.mapTo(HashSet()) { (it ushr 1).toInt() }
 
-  fun track(node: Int, isTransform: Boolean): Track? = tracks[(node.toLong() and 0xffffffffL) shl 1 or if (isTransform) 0L else 1L]
+  fun track(node: Int, isTransform: Boolean): Track? = tracks[key(node, isTransform)]
   private var isPosted = false
 
   fun update(data: DoubleArray) {
@@ -68,7 +69,7 @@ internal class Tracks(private val root: NativiumView) : Choreographer.FrameCallb
       val position = data[at + 9]
       at += 10
       val stride = if (isTransform) 9 else 1
-      val key = (node.toLong() and 0xffffffffL) shl 1 or if (isTransform) 0L else 1L
+      val key = key(node, isTransform)
       if (count == 0) {
         tracks.remove(key)
         scrolled.remove(key)
@@ -89,6 +90,7 @@ internal class Tracks(private val root: NativiumView) : Choreographer.FrameCallb
       } else {
         tracks.remove(key)
         scrolled[key] = track
+        track.position = position
         play(track, position)
       }
     }
@@ -98,9 +100,22 @@ internal class Tracks(private val root: NativiumView) : Choreographer.FrameCallb
 
   fun scrolled(id: Int, x: Float, y: Float) {
     for (track in scrolled.values) {
-      if (track.scroller == id) play(track, abs(if (track.isVertical) y else x).toDouble())
+      if (track.scroller != id) continue
+      track.position = abs(if (track.isVertical) y else x).toDouble()
+      play(track, track.position)
     }
   }
+
+  fun resume(node: Int) {
+    if (tracks.isEmpty() && scrolled.isEmpty()) return
+    for (isTransform in PLAYED) {
+      track(node, isTransform)?.let { play(it, System.nanoTime() / 1_000_000.0) }
+      scrolled[key(node, isTransform)]?.let { play(it, it.position) }
+    }
+    post()
+  }
+
+  private fun key(node: Int, isTransform: Boolean) = (node.toLong() and 0xffffffffL) shl 1 or if (isTransform) 0L else 1L
 
   fun transforms(): Pair<IntArray, FloatArray> {
     val now = System.nanoTime() / 1_000_000.0
