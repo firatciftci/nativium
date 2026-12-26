@@ -60,3 +60,27 @@ it("says which module it starts when index.html starts more than one", async () 
     warnings: [],
   });
 });
+
+it.each([
+  ["width=device-width, initial-scale=1", null],
+  ["WIDTH=Device-Width; initial-scale=1.0, viewport-fit=cover", null],
+  ["width=1024", "width=1024"],
+  [
+    "width = 320 initial-scale=0.5, maximum-scale=1",
+    "width=320 and initial-scale=0.5",
+  ],
+])(
+  "warns about the viewport settings that a native app ignores: %s",
+  async (content, ignored) => {
+    const { warnings } = await started(
+      `<meta name="viewport" content="${content}"><script type="module" src="/src/main.ts"></script>`,
+    );
+    expect(warnings).toEqual(
+      ignored == null
+        ? []
+        : [
+            `The native app ignores ${ignored} in index.html's viewport meta tag and lays the page out at the width of its view, while a browser follows the tag. Set width=device-width and initial-scale=1 to get the same layout in both.`,
+          ],
+    );
+  },
+);

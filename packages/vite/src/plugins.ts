@@ -39,6 +39,7 @@ import {
   documentSource,
   headScripts,
   headStyles,
+  ignoredViewport,
   startedModules,
   withEnv,
 } from "./document-markup.ts";
@@ -986,6 +987,14 @@ function native(source: Source, api: NativeApi, workers: WorkerFiles): Plugin {
       if (unused.length > 0)
         config.logger.warn(
           `index.html starts more than one module, and a native app starts only the first, ${source.entry}. Import ${unused.join(", ")} from it, or set entry in the nativium() options.`,
+        );
+      const page = path.join(config.root, "index.html");
+      const ignored = existsSync(page)
+        ? ignoredViewport(readFileSync(page, "utf8"))
+        : [];
+      if (ignored.length > 0)
+        config.logger.warn(
+          `The native app ignores ${ignored.join(" and ")} in index.html's viewport meta tag and lays the page out at the width of its view, while a browser follows the tag. Set width=device-width and initial-scale=1 to get the same layout in both.`,
         );
     },
     buildApp: {

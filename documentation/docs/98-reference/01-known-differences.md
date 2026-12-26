@@ -20,6 +20,7 @@ On Android 13 and later, `opacity` animations and `transform` animations that on
 
 - `:visited` never matches, so links always get their unvisited styles. Chrome matches it only for links to pages in the browser's history. Even for those links, `getComputedStyle` reports unvisited styles
 - on iOS, form controls look like Safari's on iOS 27, on every version of iOS. Safari on iOS 26 shows a gray submit button with bold text and paler switches. A control can also sit up to 0.6px away from its place in Safari, a colored button in dark mode has a faint ring around it, and under `zoom` its padding rounds to whole pixels
+- an app always lays a page out at the width of its view, at a scale of 1, and ignores `width`, `initial-scale`, and the other scale keys in the viewport meta tag. A mobile browser follows them, and lays a page without the tag out about 980px wide. Keep `width=device-width, initial-scale=1` in the tag, as the templates do, so the page looks the same in both
 
 ## MathML and SVG animation
 

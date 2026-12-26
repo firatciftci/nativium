@@ -13,6 +13,7 @@ export type DocumentModules = {
 };
 
 const ENV_KEY = /%(\S+?)%/g;
+const VIEWPORT_SETTING = /([^\s,;=]+)\s*=\s*([^\s,;=]+)/g;
 
 function childOf(
   parent: DefaultTreeAdapterTypes.ParentNode | undefined,
@@ -190,6 +191,25 @@ export function documentSource(
         .join(" ")} });`,
     );
   return lines.join("\n");
+}
+
+export function ignoredViewport(markup: string): Array<string> {
+  const viewport = (headOf(markup)?.childNodes ?? [])
+    .filter((node) => isElement(node))
+    .findLast(
+      (element) =>
+        element.tagName === "meta" &&
+        attribute(element, "name")?.toLowerCase() === "viewport",
+    );
+  const content =
+    viewport == null ? "" : (attribute(viewport, "content") ?? "");
+  return [...content.matchAll(VIEWPORT_SETTING)]
+    .filter(([, key = "", value = ""]) => {
+      const name = key.toLowerCase();
+      if (name === "width") return value.toLowerCase() !== "device-width";
+      return name === "initial-scale" && Number(value) !== 1;
+    })
+    .map(([, key, value]) => `${key}=${value}`);
 }
 
 export function startedModules(markup: string): Array<string> {

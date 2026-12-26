@@ -61,3 +61,11 @@ These attribute values warn:
 <!-- end generated -->
 
 For SVG animation elements (`<animate>`, `<animateTransform>`, and `<set>`), the plugin also warns when a static `begin` or `end` value depends on an event or another animation, as in `begin="click"` or `end="spin.end"`. The native app ignores those values and uses only time offsets.
+
+### Ignored viewport settings
+
+The plugin warns when the viewport meta tag in `index.html` sets a `width` other than `device-width` or an `initial-scale` other than `1`:
+
+```
+The native app ignores {settings} in index.html's viewport meta tag and lays the page out at the width of its view, while a browser follows the tag. Set width=device-width and initial-scale=1 to get the same layout in both.
+```
