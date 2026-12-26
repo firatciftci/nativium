@@ -16,7 +16,7 @@ Returns the Vite plugins that build your app for iOS and Android alongside the w
 
 It finds the Nativium integration packages listed in your `package.json` (such as [`@nativium/svelte`](nativium-svelte) and [`@nativium/sveltekit`](nativium-sveltekit)) and pairs each one with its framework's own Vite plugin.
 
-- `entry` is the module the native build starts from (`/src/main.ts` by default)
+- `entry` is the module the native build starts from (by default, the one that `index.html` starts, or `/src/main.ts` if it starts none)
 - `intl` sets up the [`Intl` polyfills](internationalization)
 - `app` describes the release app
 

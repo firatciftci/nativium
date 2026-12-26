@@ -2,7 +2,7 @@
 title: Other frameworks
 ---
 
-Any framework that renders to the DOM runs on Nativium without a framework-specific integration. Add [`nativium`](nativium-vite) after the framework's own plugin. Set `entry` to the file that starts your app if it isn't `/src/main.ts`.
+Any framework that renders to the DOM runs on Nativium without a framework-specific integration. Add [`nativium`](nativium-vite) after the framework's own plugin. The native app starts the same module as `index.html`.
 
 The examples on this page render into the element in `index.html`:
 
@@ -30,9 +30,7 @@ import { nativium } from "@nativium/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
-export default defineConfig({
-  plugins: [react(), nativium({ entry: "/src/main.tsx" })],
-});
+export default defineConfig({ plugins: [react(), nativium()] });
 ```
 
 ## Vue
@@ -70,9 +68,7 @@ import { nativium } from "@nativium/vite";
 import solid from "@solidjs/vite-plugin";
 import { defineConfig } from "vite";
 
-export default defineConfig({
-  plugins: [solid(), nativium({ entry: "/src/main.tsx" })],
-});
+export default defineConfig({ plugins: [solid(), nativium()] });
 ```
 
 ## Lit
@@ -124,12 +120,7 @@ import { nativium } from "@nativium/vite";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  plugins: [
-    nativium({
-      entry: "/src/main.tsx",
-      app: { name: "My App", id: "com.example.myapp" },
-    }),
-  ],
+  plugins: [nativium({ app: { name: "My App", id: "com.example.myapp" } })],
 });
 ```
 

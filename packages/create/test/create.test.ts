@@ -128,10 +128,7 @@ import { defineConfig } from "vite";
 
 export default defineConfig({
   plugins: [
-    nativium({
-      entry: "/src/main.tsx",
-      app: { name: "notes", id: "com.example.notes" },
-    }),
+    nativium({ app: { name: "notes", id: "com.example.notes" } }),
   ],
 });
 `,

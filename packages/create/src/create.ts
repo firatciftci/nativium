@@ -284,10 +284,7 @@ function viteConfig(name: string, { template, tailwind }: Options): string {
   const app: Record<Template, string> = {
     svelte: `{ app: { ${title}, ${id} } }`,
     sveltekit: withOrigin,
-    preact: `{
-      entry: "/src/main.tsx",
-      app: { ${title}, ${id} },
-    }`,
+    preact: `{ app: { ${title}, ${id} } }`,
     "react-router": withOrigin,
     "tanstack-start": withOrigin,
     next: withOrigin,

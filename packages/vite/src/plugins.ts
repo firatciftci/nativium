@@ -39,6 +39,7 @@ import {
   documentSource,
   headScripts,
   headStyles,
+  startedModules,
   withEnv,
 } from "./document-markup.ts";
 import { integrate, own } from "./integrations.ts";
@@ -807,7 +808,19 @@ export const ENGINE_MODULES = [
   INTL_MODULE,
 ];
 
+const DEFAULT_ENTRY = "/src/main.ts";
+
+function pageEntries(root: string): Array<string> {
+  const page = path.join(root, "index.html");
+  if (!existsSync(page)) return [];
+  return startedModules(readFileSync(page, "utf8"))
+    .filter((started) => !URL.canParse(started) && !started.startsWith("//"))
+    .map((started) => path.posix.join("/", started.split(/[?#]/, 1)[0] ?? ""))
+    .filter((file) => existsSync(path.join(root, file)));
+}
+
 function native(source: Source, api: NativeApi, workers: WorkerFiles): Plugin {
+  let unused: Array<string> = [];
   return {
     name: "nativium:native",
     api,
@@ -825,6 +838,13 @@ function native(source: Source, api: NativeApi, workers: WorkerFiles): Plugin {
       const framework = userConfig.environments?.[NATIVE];
       const input = framework?.build?.rolldownOptions?.input;
       if (typeof input === "string") source.entry = input;
+      else if (source.entry === "") {
+        const [entry = DEFAULT_ENTRY, ...others] = pageEntries(
+          path.resolve(userConfig.root ?? process.cwd()),
+        );
+        source.entry = entry;
+        unused = others;
+      }
       const isBuildsWeb = userConfig.builder?.buildApp == null;
       const browser = userConfig.optimizeDeps;
       shareBuilds(browser?.rolldownOptions?.plugins);
@@ -956,6 +976,12 @@ function native(source: Source, api: NativeApi, workers: WorkerFiles): Plugin {
         },
       };
     },
+    configResolved(config) {
+      if (unused.length > 0)
+        config.logger.warn(
+          `index.html starts more than one module, and a native app starts only the first, ${source.entry}. Import ${unused.join(", ")} from it, or set entry in the nativium() options.`,
+        );
+    },
     buildApp: {
       order: "post",
       async handler(builder) {
@@ -1063,12 +1089,7 @@ export type NativiumOptions = AppConfig & {
 };
 
 export async function transformPlugins(
-  {
-    entry = "/src/main.ts",
-    intl = {},
-    app = {},
-    ...config
-  }: NativiumOptions = {},
+  { entry = "", intl = {}, app = {}, ...config }: NativiumOptions = {},
   server:
     | ((source: Source, detected: () => ReadonlySet<string>) => Plugin)
     | null = null,

@@ -192,6 +192,20 @@ export function documentSource(
   return lines.join("\n");
 }
 
+export function startedModules(markup: string): Array<string> {
+  const started: Array<string> = [];
+  const visit = (parent: DefaultTreeAdapterTypes.ParentNode): void => {
+    for (const node of parent.childNodes) {
+      if (!isElement(node)) continue;
+      const source = isModuleScript(node) ? attribute(node, "src") : null;
+      if (source == null) visit(node);
+      else started.push(source);
+    }
+  };
+  visit(parse(markup));
+  return started;
+}
+
 export function headScripts(markup: string): Array<string> {
   const scripts: Array<string> = [];
   const visit = (parent: DefaultTreeAdapterTypes.ParentNode): void => {
