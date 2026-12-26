@@ -41,6 +41,7 @@ const NEXT_SLASH = write({
 });
 const PICTURE =
   '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"></svg>';
+const NESTED = PICTURE.replace("24", "48");
 const OWN = 'import own from "./own.svg?url&no-inline";\n';
 const IMAGES = '<img src={own} alt="" /><img src="/shop/picture.svg" alt="" />';
 const ROUTER = `${OWN}import { createRoot } from "react-dom/client";
@@ -203,9 +204,10 @@ async function withCopy(
   copyApp(path.join(root, "frameworks", name), app);
   prepare?.(app);
   const shared = name === "sveltekit" ? "static" : "public";
-  mkdirSync(path.join(app, shared), { recursive: true });
+  mkdirSync(path.join(app, shared, "shop"), { recursive: true });
   write({
     [path.join(shared, "picture.svg")]: PICTURE,
+    [path.join(shared, "shop/picture.svg")]: NESTED,
     [path.join(pictures, "own.svg")]: PICTURE,
   })(app);
   for (const [file, changes] of Object.entries(edits)) {
@@ -264,6 +266,12 @@ async function showsPictures(run: Run, native: string): Promise<void> {
     expect(shown).toHaveLength(2);
     expect(bundled).toHaveLength(2);
     expect(new Set(bundled)).toEqual(new Set(shown));
+    const folder = path.dirname(
+      shown.find((file) => path.basename(file) === "picture.svg") ?? "",
+    );
+    expect(
+      readFileSync(path.join(native, folder, "shop/picture.svg"), "utf8"),
+    ).toBe(NESTED);
   }, SETTLE);
 }
 

@@ -7,9 +7,11 @@ import {
 import {
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -30,6 +32,12 @@ function filesIn(folder: string): Array<string> {
   return readdirSync(folder, { recursive: true, encoding: "utf8" })
     .filter((file) => statSync(path.join(folder, file)).isFile())
     .map((file) => normalizePath(file));
+}
+
+function move(from: string, to: string, file: string): void {
+  const target = path.join(to, file);
+  mkdirSync(path.dirname(target), { recursive: true });
+  renameSync(path.join(from, file), target);
 }
 
 export function baseFiles(): Plugin {
@@ -54,13 +62,13 @@ export function baseFiles(): Plugin {
             OWN_FOLDERS.every((own) => !fileName.startsWith(own))
           )
             files.add(fileName);
-        for (const file of files) {
-          const from = path.join(dir, file);
-          if (!existsSync(from)) continue;
-          const to = path.join(dir, folder, file);
-          mkdirSync(path.dirname(to), { recursive: true });
-          renameSync(from, to);
-        }
+        const aside = mkdtempSync(path.join(dir, "base-"));
+        const moved = [...files].filter((file) =>
+          existsSync(path.join(dir, file)),
+        );
+        for (const file of moved) move(dir, aside, file);
+        for (const file of moved) move(aside, path.join(dir, folder), file);
+        rmSync(aside, { recursive: true });
         const manifest = path.join(dir, WORKERS_FILE);
         const workers = JSON.parse(
           readFileSync(manifest, "utf8"),
