@@ -1004,7 +1004,6 @@ impl Core {
                 style.map_or(style::TOUCH_AUTO, |style| style.touch_action),
             ));
             if node != HTML
-                && !self.tree.is_body(node)
                 && style.is_some_and(|style| {
                     style.overflow_x == Overflow::Scroll || style.overflow_y == Overflow::Scroll
                 })

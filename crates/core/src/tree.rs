@@ -1286,7 +1286,11 @@ impl Tree {
     }
 
     pub fn body(&self) -> Option<NodeId> {
-        self.element_children(HTML).find(|&child| {
+        self.body_of(HTML)
+    }
+
+    pub fn body_of(&self, html: NodeId) -> Option<NodeId> {
+        self.element_children(html).find(|&child| {
             self.element(child).is_some_and(|element| {
                 element.namespace == Namespace::Html && element.tag == "body"
             })

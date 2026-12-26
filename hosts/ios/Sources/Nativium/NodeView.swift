@@ -293,9 +293,10 @@ final class Scroller: UIScrollView {
   ) {
     let horizontal = axes & 1 != 0
     let vertical = axes & 2 != 0
+    let isLocked = !horizontal && !vertical
     let next = CGSize(
-      width: horizontal ? max(size.width, bounds.width) : bounds.width,
-      height: vertical ? max(size.height, bounds.height) : bounds.height)
+      width: horizontal || isLocked ? max(size.width, bounds.width) : bounds.width,
+      height: vertical || isLocked ? max(size.height, bounds.height) : bounds.height)
     if contentSize != next { contentSize = next }
     content.frame = CGRect(origin: .zero, size: next)
     content.bounds.origin = CGPoint(x: -start.x, y: -start.y)

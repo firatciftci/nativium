@@ -912,8 +912,9 @@ public class NativiumView @JvmOverloads public constructor(
     val overscroll = html?.overscroll ?: 0
     viewport.overscroll(overscroll and 0xff, overscroll shr 8)
     viewport.scrollbars(axes)
+    viewport.isLocked = axes and (NodeView.HORIZONTAL or NodeView.VERTICAL) == 0
     fun extent(viewport: Int, frameEnd: Int, origin: Float, content: Float, axis: Int) =
-      if (html == null || axes and axis == 0) viewport else max(viewport, max(frameEnd, ceil((origin + content) * density).toInt()))
+      if (html == null || (axes and axis == 0 && !this.viewport.isLocked)) viewport else max(viewport, max(frameEnd, ceil((origin + content) * density).toInt()))
     viewport.place(
       0,
       0,

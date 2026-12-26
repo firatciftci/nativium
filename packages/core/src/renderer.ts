@@ -3604,7 +3604,7 @@ export class SNElement extends SNNode {
   }
 
   set scrollTop(y: number) {
-    const scroller = scrollerOf(this);
+    const scroller = scrolledBy(this);
     if (scroller == null) return;
     scrollWith(
       scroller,
@@ -3618,7 +3618,7 @@ export class SNElement extends SNNode {
   }
 
   set scrollLeft(x: number) {
-    const scroller = scrollerOf(this);
+    const scroller = scrolledBy(this);
     if (scroller == null) return;
     scrollWith(
       scroller,
@@ -3631,7 +3631,7 @@ export class SNElement extends SNNode {
     x: number | { left?: number; top?: number; behavior?: string } = {},
     y = 0,
   ): void {
-    const scroller = scrollerOf(this);
+    const scroller = scrolledBy(this);
     if (scroller == null) return;
     const zoom = cssZoom(this);
     if (typeof x === "number") {
@@ -3665,7 +3665,7 @@ export class SNElement extends SNNode {
     y = 0,
   ): void {
     const delta = typeof x === "number" ? { left: x, top: y } : x;
-    const scroller = scrollerOf(this);
+    const scroller = scrolledBy(this);
     if (scroller == null) return;
     const zoom = cssZoom(this);
     const dx = (delta.left ?? 0) * zoom;
@@ -6410,11 +6410,17 @@ function roots(): {
 }
 
 function scrollerOf(element: SNElement): SNElement | null {
-  if (element === bodyOf(document)) return html;
   if (hostedFrames.has(element)) return null;
   const owner = ownerOf(element);
   const host = frameHosts.get(owner);
   return host != null && element === viewportElement(owner) ? host : element;
+}
+
+function scrolledBy(element: SNElement): SNElement | null {
+  const scroller = scrollerOf(element);
+  if (scroller == null || isTextControl(scroller)) return scroller;
+  const id = slots(scroller).nodeId;
+  return textQuery({ op: "scrolls", id }) === false ? null : scroller;
 }
 
 function scrollPositionOf(element: SNElement): { x: number; y: number } {
@@ -7118,12 +7124,19 @@ function scrollport(element: SNElement): DOMRectLike {
   );
 }
 
+function pageBody(): SNElement | null {
+  const isGiven = ["overflow-x", "overflow-y"].every(
+    (name) => computedOf(html, name) === "visible",
+  );
+  return isGiven ? bodyOf(document) : null;
+}
+
 export function scrollports(
   element: SNElement,
 ): Array<[SNElement, DOMRectLike]> {
   bridge.flush();
   const out: Array<[SNElement, DOMRectLike]> = [];
-  const page = bodyOf(document);
+  const page = pageBody();
   let current = flatParentElement(element);
   while (current != null && current !== page && current !== html) {
     if (slots(current).attributes.has("data-nativium-surface")) return out;
@@ -12006,7 +12019,7 @@ function didScrollPage(
   dy: number,
   share: string,
 ): boolean {
-  const scroller = element === bodyOf(document) ? html : element;
+  const scroller = element === pageBody() ? html : element;
   const [width = 0, height = 0] =
     scroller === html
       ? (nativeHost()?.viewport?.() ?? [0, 0])

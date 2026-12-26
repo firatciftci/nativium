@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.PointF
 import android.graphics.Rect
 import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.accessibility.AccessibilityEvent
@@ -41,6 +42,11 @@ private fun View.flingDistance(start: Int, velocity: Int): Int {
 private class Horizontal(context: Context) : HorizontalScrollView(context) {
   var barsUntil = 0L
   var stretchedUntil = 0L
+  private val isLocked get() = (parent as? ScrollBox)?.isLocked == true
+
+  override fun onGenericMotionEvent(event: MotionEvent): Boolean = !isLocked && super.onGenericMotionEvent(event)
+
+  override fun executeKeyEvent(event: KeyEvent): Boolean = !isLocked && super.executeKeyEvent(event)
 
   override fun sendAccessibilityEventUnchecked(event: AccessibilityEvent) = Unit
 
@@ -53,10 +59,10 @@ private class Horizontal(context: Context) : HorizontalScrollView(context) {
     super.awakenScrollBars(startDelay, invalidate).also { if (it) barsUntil = SystemClock.uptimeMillis() + startDelay + scrollBarFadeDuration }
 
   override fun onInterceptTouchEvent(event: MotionEvent): Boolean =
-    allowsPan(event, true) && (canScrollHorizontally(1) || canScrollHorizontally(-1)) && super.onInterceptTouchEvent(event)
+    !isLocked && allowsPan(event, true) && (canScrollHorizontally(1) || canScrollHorizontally(-1)) && super.onInterceptTouchEvent(event)
 
   @SuppressLint("ClickableViewAccessibility")
-  override fun onTouchEvent(event: MotionEvent): Boolean = !allowsPan(event, true) || super.onTouchEvent(event)
+  override fun onTouchEvent(event: MotionEvent): Boolean = isLocked || !allowsPan(event, true) || super.onTouchEvent(event)
 
   override fun computeScrollDeltaToGetChildRectOnScreen(rect: Rect): Int =
     if (isRevealing) super.computeScrollDeltaToGetChildRectOnScreen(rect) else 0
@@ -120,6 +126,7 @@ internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll
   private var exactX = Float.NaN
   private var exactY = Float.NaN
   var isTouchable = true
+  var isLocked = false
   private var silent = false
 
   init {
@@ -296,10 +303,16 @@ internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll
     return true
   }
 
-  override fun onInterceptTouchEvent(event: MotionEvent): Boolean = allowsPan(event, false) && super.onInterceptTouchEvent(event)
+  override fun onInterceptTouchEvent(event: MotionEvent): Boolean = !isLocked && allowsPan(event, false) && super.onInterceptTouchEvent(event)
 
   @SuppressLint("ClickableViewAccessibility")
-  override fun onTouchEvent(event: MotionEvent): Boolean = !allowsPan(event, false) || super.onTouchEvent(event)
+  override fun onTouchEvent(event: MotionEvent): Boolean = isLocked || !allowsPan(event, false) || super.onTouchEvent(event)
+
+  override fun onStartNestedScroll(child: View, target: View, axes: Int): Boolean = !isLocked && super.onStartNestedScroll(child, target, axes)
+
+  override fun onGenericMotionEvent(event: MotionEvent): Boolean = !isLocked && super.onGenericMotionEvent(event)
+
+  override fun executeKeyEvent(event: KeyEvent): Boolean = !isLocked && super.executeKeyEvent(event)
 
   override fun dispatchDraw(canvas: Canvas) {
     canvas.save()

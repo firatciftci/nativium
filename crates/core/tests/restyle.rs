@@ -692,6 +692,23 @@ fn a_custom_property_change_reports_no_style_change_for_markers_that_do_not_read
 }
 
 #[test]
+fn a_change_of_the_bodys_overflow_reports_the_page_that_scrolls_by_it() {
+    let (mut core, ..) = list("html, body { height: 100%; margin: 0 } ul { height: 3000px }");
+    let axes = |core: &Core| {
+        let html = nativium_core::tree::HTML;
+        core.scroll_axes(core.render_node(html).expect("html"))
+    };
+    assert_eq!(axes(&core), 2);
+    core.take_changes();
+    for (value, expected) in [("overflow: hidden", 0), ("overflow: auto", 2)] {
+        set_attribute(&mut core, BODY, "style", value);
+        let changes = core.take_changes();
+        assert!(changes.styles.contains(&nativium_core::tree::HTML));
+        assert_eq!(axes(&core), expected);
+    }
+}
+
+#[test]
 fn a_root_custom_property_reaches_generated_content() {
     let (mut core, [first, _, child, grandchild, ..]) = family(
         "div::before { content: 'a'; display: block; width: 1px } \

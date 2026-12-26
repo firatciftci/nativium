@@ -947,6 +947,11 @@ impl Core {
                 let zoom = self.effective_zoom(id);
                 size.map_or(Value::Null, |size| json!(size.map(|side| side / zoom)))
             }
+            Some("scrolls") => {
+                let id = number("id") as NodeId;
+                self.update();
+                json!(id == crate::tree::HTML || self.is_scroll_container(id))
+            }
             Some("offset") => {
                 let id = number("id") as NodeId;
                 let offset = self.offset(id);

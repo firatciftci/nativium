@@ -1867,8 +1867,7 @@ impl Accessibility {
         let focusable = !blocked && enabled && visible && self.focusable(names, id, element, ctx);
         let scroller = core
             .render_node(id)
-            .is_some_and(|node| node.id == id && core.scroll_axes(node) != 0)
-            && !tree.is_body(id);
+            .is_some_and(|node| node.id == id && core.scroll_axes(node) != 0);
         let scope = role::Scope {
             sectioning: ctx.sectioning,
             in_select: ctx.in_select,
@@ -2828,7 +2827,6 @@ impl Accessibility {
                     found.push((index.unwrap_or(0), id));
                 } else if index.is_none()
                     && id != HTML
-                    && !tree.is_body(id)
                     && core.render_node(id).is_some_and(|node| {
                         let axes = core.scroll_axes(node);
                         node.id == id

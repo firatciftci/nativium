@@ -13,6 +13,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - `minified.test.ts` runs every oracle fixture through the minifier and compares the result with the unminified fixture. Where they differ, Chromium with the same minified CSS decides.
 - The web build still uses Vite's minifier, so on the web an app that sets `scale` beside `transform` in one rule looks wrong in a release until Vite ships the fixed Lightning CSS.
 
+### 2026-12-25: The page takes the body's overflow, and the body keeps none of it
+
+- When the root's overflow is visible and neither the root nor the body has containment, the body's overflow goes to the viewport and the body is laid out, painted, and hit-tested as `overflow: visible`, as CSS Overflow says. The core used to give it to both, so a body with `height: 100%` kept its content to itself and the page couldn't scroll. `getComputedStyle` still shows the body's own value (`given_overflow` in the core's style).
+- With overflow on the root too, the body is a scroller of its own.
+- `document.body.scrollTop` is the body's own position, so it's 0 while the page scrolls, as in Chromium outside quirks mode. A script can scroll only a scroll container.
+- A change of the body's overflow alone doesn't lay anything out, so the core names the page (or the frame's element) among the changed styles, and the host gets its new scroll axes. A page that no axis scrolls keeps its content's size in both hosts and only ignores the finger, so opening a dialog that sets `overflow: hidden` leaves the page where it was, and a script can still scroll it.
+
 ### 2026-12-25: The body and the head are looked up when they're read
 
 - `document.body` is the first `body` or `frameset` child of the root element, and `document.head` its first `head`. Both can be missing, as in Chromium. Astro's `ClientRouter` and Turbo replace the body on each navigation; the engine used to keep the first one, so the second navigation changed a body that nobody saw.

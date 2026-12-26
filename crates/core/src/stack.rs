@@ -342,7 +342,6 @@ impl Core {
             || (&*paint.will_change != "auto"
                 && paint.will_change.split(", ").any(creates_stacking));
         let clips = node.id != HTML
-            && !self.tree().is_body(node.id)
             && (container::clips(style)
                 || style.overflow_y != Overflow::Visible
                 || style.clip_rect().is_some());

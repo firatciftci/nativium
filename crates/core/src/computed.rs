@@ -209,7 +209,7 @@ fn item_alignment(alignment: Option<AlignItems>) -> String {
 }
 
 fn overflow(style: &ComputedStyle, axis: usize) -> String {
-    let values = [style.overflow_x, style.overflow_y];
+    let values = style.computed_overflow();
     let other = values[1 - axis];
     match values[axis] {
         Overflow::Visible if matches!(other, Overflow::Hidden | Overflow::Scroll) => "auto",

@@ -664,6 +664,7 @@ pub struct ComputedStyle {
     pub column_gap: Option<Len>,
     pub overflow_x: Overflow,
     pub overflow_y: Overflow,
+    pub given_overflow: Option<[Overflow; 2]>,
     pub overflow_auto: [bool; 2],
     pub aspect_ratio: Option<[f32; 2]>,
     pub aspect_auto: bool,
@@ -1162,6 +1163,7 @@ impl ComputedStyle {
             column_gap: None,
             overflow_x: Overflow::Visible,
             overflow_y: Overflow::Visible,
+            given_overflow: None,
             overflow_auto: [false; 2],
             aspect_ratio: None,
             aspect_auto: false,
@@ -3344,11 +3346,11 @@ impl ComputedStyle {
             "row-gap" => self.row_gap = from.row_gap,
             "column-gap" => self.column_gap = from.column_gap,
             "overflow-x" => {
-                self.overflow_x = from.overflow_x;
+                self.overflow_x = from.computed_overflow()[0];
                 self.overflow_auto[0] = from.overflow_auto[0];
             }
             "overflow-y" => {
-                self.overflow_y = from.overflow_y;
+                self.overflow_y = from.computed_overflow()[1];
                 self.overflow_auto[1] = from.overflow_auto[1];
             }
             "aspect-ratio" => {
@@ -5174,6 +5176,21 @@ impl ComputedStyle {
 
     pub fn settle_flow(&mut self) {
         self.flow = Flow(crate::layout::writing::logical(self));
+    }
+
+    pub fn computed_overflow(&self) -> [Overflow; 2] {
+        self.given_overflow
+            .unwrap_or([self.overflow_x, self.overflow_y])
+    }
+
+    pub fn give_overflow(&mut self, is_given: bool) {
+        let computed = self.computed_overflow();
+        self.given_overflow = is_given.then_some(computed);
+        [self.overflow_x, self.overflow_y] = if is_given {
+            [Overflow::Visible; 2]
+        } else {
+            computed
+        };
     }
 
     pub fn ratio(&self) -> Option<f32> {

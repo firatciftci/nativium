@@ -1576,7 +1576,42 @@ impl Core {
     fn children_changed(&mut self, parent: NodeId) {
         self.numbering = true;
         self.invalidate(parent, RESTYLE_SELF);
+        self.bodies_changed(parent);
         self.content_changed(parent);
+    }
+
+    fn bodies_changed(&mut self, html: NodeId) {
+        if html != HTML && !self.tree.is_document_root(html) {
+            return;
+        }
+        let bodies: Vec<NodeId> = self
+            .tree
+            .element_children(html)
+            .filter(|&child| self.tag(child) == Some("body"))
+            .collect();
+        for body in bodies {
+            self.invalidate(body, RESTYLE_SELF);
+        }
+    }
+
+    fn viewport_of(&self, id: NodeId) -> Option<NodeId> {
+        let html = std::iter::once(id)
+            .chain(self.tree.node(id).parent)
+            .find(|&node| node == HTML || self.tree.is_document_root(node))?;
+        if html == HTML {
+            return Some(HTML);
+        }
+        let root = self.tree.node(html).parent?;
+        Some(self.tree.host_of(root).unwrap_or(root))
+    }
+
+    fn gives_overflow(&self, id: NodeId, style: &ComputedStyle) -> bool {
+        self.tree.node(id).parent.is_some_and(|parent| {
+            (parent == HTML || self.tree.is_document_root(parent))
+                && self.tree.body_of(parent) == Some(id)
+                && container::used_contain(style, false) == 0
+                && self.style(parent).is_some_and(takes_overflow)
+        })
     }
 
     fn content_changed(&mut self, parent: NodeId) {
@@ -2856,6 +2891,15 @@ impl Core {
                         false
                     }
                 };
+                let is_given = self.gives_overflow(id, &style);
+                style.give_overflow(is_given);
+                if is_root
+                    && self
+                        .style(id)
+                        .is_some_and(|previous| takes_overflow(previous) != takes_overflow(&style))
+                {
+                    force_children = true;
+                }
                 if is_root && style.font_size != rem {
                     if id == HTML {
                         main_rem = style.font_size;
@@ -2907,6 +2951,9 @@ impl Core {
                             }
                         }
                         self.changes.styles.push(id);
+                        if previous.computed_overflow() != style.computed_overflow() {
+                            self.changes.styles.extend(self.viewport_of(id));
+                        }
                         if !self.paint_changed && !style::repaints_only(previous, &style) {
                             self.paint_changed = true;
                         }
@@ -4969,12 +5016,7 @@ impl Core {
                     break;
                 };
                 current = self.render[at].parent;
-                let viewport = parent == HTML
-                    || self
-                        .tree
-                        .element(parent)
-                        .is_some_and(|element| element.tag == "body");
-                let Some(style) = self.style(parent).filter(|_| !viewport) else {
+                let Some(style) = self.style(parent).filter(|_| parent != HTML) else {
                     continue;
                 };
                 let axes = [
@@ -6087,22 +6129,7 @@ impl Core {
             .element_children(root)
             .chain(self.tree.element_children(host))
             .find(|&child| self.tag(child) == Some("html"))?;
-        let of = |id: NodeId| {
-            self.style(id)
-                .map_or((Overflow::Visible, Overflow::Visible), |style| {
-                    (style.overflow_x, style.overflow_y)
-                })
-        };
-        let overflow = of(html);
-        if overflow != (Overflow::Visible, Overflow::Visible) {
-            return Some(overflow);
-        }
-        Some(
-            self.tree
-                .element_children(html)
-                .find(|&child| self.tag(child) == Some("body"))
-                .map_or(overflow, of),
-        )
+        Some(self.viewport_overflow(html))
     }
 
     pub(crate) fn viewport_origin(&self, id: NodeId) -> [f32; 4] {
@@ -6122,11 +6149,8 @@ impl Core {
             return true;
         }
         let scrolls = |overflow: Overflow| matches!(overflow, Overflow::Hidden | Overflow::Scroll);
-        self.style(node).is_some_and(|style| {
-            (scrolls(style.overflow_x) || scrolls(style.overflow_y))
-                && !((style.overflow_x, style.overflow_y) == self.viewport_overflow()
-                    && self.tree.is_body(node))
-        })
+        self.style(node)
+            .is_some_and(|style| scrolls(style.overflow_x) || scrolls(style.overflow_y))
     }
 
     pub(crate) fn port(&self, scroller: NodeId, vertical: bool) -> Option<timeline::Port> {
@@ -6727,26 +6751,23 @@ impl Core {
         }
     }
 
-    fn viewport_overflow(&self) -> (Overflow, Overflow) {
-        let of = |id: NodeId| {
-            self.style(id)
-                .map_or((Overflow::Visible, Overflow::Visible), |style| {
-                    (style.overflow_x, style.overflow_y)
-                })
-        };
-        let root = of(HTML);
-        if root == (Overflow::Visible, Overflow::Visible) {
-            self.tree.body().map_or(root, of)
-        } else {
-            root
-        }
+    fn viewport_overflow(&self, html: NodeId) -> (Overflow, Overflow) {
+        let given = self
+            .tree
+            .body_of(html)
+            .and_then(|body| self.style(body)?.given_overflow);
+        let [x, y] = given.unwrap_or_else(|| {
+            self.style(html)
+                .map_or([Overflow::Visible; 2], |style| style.computed_overflow())
+        });
+        (x, y)
     }
 
     pub fn scroll_axes(&self, node: &RenderNode) -> u8 {
         let id = node.id;
         let scrolls = |overflow: Overflow| overflow == Overflow::Scroll;
         if id == HTML {
-            let (x, y) = self.viewport_overflow();
+            let (x, y) = self.viewport_overflow(HTML);
             let open =
                 |overflow: Overflow| matches!(overflow, Overflow::Visible | Overflow::Scroll);
             let horizontal = open(x) && node.content[0] > self.env.width + 0.5;
@@ -6769,13 +6790,6 @@ impl Core {
             let horizontal = !fixed && open(x) && node.content[0] > width + 0.5;
             let vertical = !fixed && open(y) && node.content[1] > height + 0.5;
             return u8::from(horizontal) | (u8::from(vertical) << 1);
-        }
-        if self.tree.is_body(id)
-            && self.style(HTML).is_some_and(|html| {
-                (html.overflow_x, html.overflow_y) == (Overflow::Visible, Overflow::Visible)
-            })
-        {
-            return 0;
         }
         u8::from(scrolls(style.overflow_x)) | (u8::from(scrolls(style.overflow_y)) << 1)
     }
@@ -7131,12 +7145,7 @@ impl Core {
     }
 
     pub fn resizer(&self, id: NodeId) -> u8 {
-        if id == HTML
-            || self.tree.is_body(id)
-                && self.style(HTML).is_some_and(|html| {
-                    (html.overflow_x, html.overflow_y) == (Overflow::Visible, Overflow::Visible)
-                })
-        {
+        if id == HTML {
             return 0;
         }
         self.style(id).map_or(0, |style| {
@@ -7469,11 +7478,8 @@ impl Core {
                 .style(node.node)
                 .filter(|_| !is_text && !is_inline)
                 .map(|style| {
-                    let propagated = node.node == HTML
-                        || self.tree.is_body(node.node)
-                            && (style.overflow_x, style.overflow_y) == self.viewport_overflow();
                     let clips = |overflow: taffy::Overflow| {
-                        overflow != taffy::Overflow::Visible && !propagated
+                        overflow != taffy::Overflow::Visible && node.node != HTML
                     };
                     let paint =
                         container::used_contain(style, false) & container::CONTAIN_PAINT != 0;
@@ -8089,6 +8095,10 @@ fn first_strong(tree: &Tree, id: NodeId) -> Option<bool> {
         }
     }
     None
+}
+
+fn takes_overflow(html: &ComputedStyle) -> bool {
+    html.computed_overflow() == [Overflow::Visible; 2] && container::used_contain(html, false) == 0
 }
 
 fn custom_highlights(

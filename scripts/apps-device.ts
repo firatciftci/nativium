@@ -1687,6 +1687,70 @@ const locksOrientation: Step = {
   },
 };
 
+const FULL_BODY = `(() => {
+  const style = document.createElement("style");
+  style.id = "full-body";
+  style.textContent = "html, body { height: 100% !important; margin: 0 !important } html { overflow: visible !important } body { overflow: hidden auto !important }";
+  document.head.append(style);
+  document.body.insertAdjacentHTML("beforeend", '<div id="tall" style="height: 9000px"></div>');
+  scrollTo(0, 0);
+  return [innerWidth / 2, innerHeight * 0.75, innerHeight * 0.25].map(Math.round).join(" ");
+})()`;
+
+const scrollsFullBody: Step = {
+  name: "a page whose body fills the screen scrolls, stays put while the body hides its overflow, and is where it was afterward",
+  check: async (target) => {
+    const at = await target.read(FULL_BODY);
+    const [x = "", from = "", to = ""] = at.split(" ", 3);
+    const place = async (): Promise<number> => {
+      await delay(isPhone ? 3000 : 300);
+      return Number(await target.read("Math.round(scrollY)"));
+    };
+    const scroll = async (top: number): Promise<number> => {
+      await target.read(`scrollTo(0, ${top}), 1`);
+      return place();
+    };
+    const drag = async (): Promise<number> => {
+      await delay(1000);
+      await target.run?.(["drag", x, from, x, to, "300"]);
+      return place();
+    };
+    const lock = async (isLocked: boolean): Promise<number> => {
+      await target.read(
+        isLocked
+          ? 'document.body.style.setProperty("overflow", "hidden", "important"), 1'
+          : 'document.body.style.overflow = "", 1',
+      );
+      return place();
+    };
+    const scripted = [
+      await scroll(300),
+      await lock(true),
+      await scroll(500),
+      await lock(false),
+      await scroll(0),
+    ].join(", ");
+    say(`  a script puts the page at ${scripted}`);
+    let isPassing = scripted === "300, 300, 500, 500, 0";
+    if (isPhone) {
+      const moved = await drag();
+      await lock(true);
+      const locked = await drag();
+      const freed = await lock(false);
+      const again = await drag();
+      say(
+        `  the page is at ${moved} after a drag, ${locked} after a drag while locked, ${freed} once unlocked, and ${again} after another drag`,
+      );
+      isPassing &&=
+        moved > 50 && locked === moved && freed === moved && again > moved;
+    } else say("  skipped the drags: this host scrolls only by script");
+    await target.read(
+      'document.querySelector("#full-body").remove(), document.querySelector("#tall").remove(), scrollTo(0, 0), 1',
+    );
+    return isPassing;
+  },
+};
+
 function counter(title: string): App {
   return {
     folder: `frameworks/${title.toLowerCase()}`,
@@ -1743,6 +1807,7 @@ const APPS: Record<string, App> = {
   counter: ladder("counter", "Counter", [
     shows(text(".count"), "0"),
     acts(["tap", ".actions button:last-child"], text(".count"), "1"),
+    scrollsFullBody,
     ...(platform === "ios" ? [locksOrientation] : []),
     ...(isPhone ? [{ ...hearsSettings, recover: async () => true }] : []),
     ...(platform === "android"

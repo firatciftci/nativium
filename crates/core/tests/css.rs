@@ -2303,6 +2303,37 @@ fn a_scroller_on_one_axis_clips_hit_testing_on_both() {
 }
 
 #[test]
+fn the_page_or_the_body_scrolls_but_never_both_for_one_overflow() {
+    let axes = |css: &str| {
+        let mut b = Builder::new();
+        b.sheet(&format!(
+            "html, body {{ height: 100%; margin: 0 }} div {{ height: 3000px }} {css}"
+        ));
+        b.element(BODY, "div", &[]);
+        let mut core = b.core();
+        core.update();
+        let of = |id: u32| {
+            let node = core.rendered().iter().find(|node| node.id == id).unwrap();
+            core.scroll_axes(node)
+        };
+        [of(nativium_core::tree::HTML), of(BODY)]
+    };
+    assert_eq!(axes(""), [2, 0]);
+    assert_eq!(axes("body { overflow: auto }"), [2, 0]);
+    assert_eq!(axes("body { overflow-x: hidden }"), [2, 0]);
+    assert_eq!(axes("body { overflow: hidden }"), [0, 0]);
+    assert_eq!(axes("html { overflow: hidden }"), [0, 0]);
+    assert_eq!(
+        axes("html { overflow: hidden } body { overflow: hidden scroll }"),
+        [0, 2]
+    );
+    assert_eq!(
+        axes("html { overflow: auto } body { overflow: hidden }"),
+        [0, 0]
+    );
+}
+
+#[test]
 fn crossing_planes_draw_as_interleaved_fragments() {
     let mut b = Builder::new();
     b.sheet(
