@@ -267,7 +267,7 @@ export class HeadlessWeb {
   );
 
   readonly data: HeadlessData;
-  readonly cookies = new CookieJar();
+  readonly cookies: CookieJar;
   readonly selections = new Map<
     number,
     { start: number; end: number; direction: string }
@@ -304,9 +304,11 @@ export class HeadlessWeb {
   constructor(
     session = new Map<string, Map<string, string>>(),
     data = new HeadlessData(),
+    cookies = new CookieJar(),
   ) {
     this.session = session;
     this.data = data;
+    this.cookies = cookies;
   }
 
   private store(origin: string): Map<string, string> {

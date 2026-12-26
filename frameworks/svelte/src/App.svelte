@@ -1,6 +1,7 @@
 <script lang="ts">
   let count = $state(0);
   let name = $state("");
+  let sent = $state("nobody");
 </script>
 
 <main>
@@ -13,4 +14,14 @@
       <li>Item {index + 1}</li>
     {/each}
   </ul>
+  <form
+    onsubmit={(event) => {
+      event.preventDefault();
+      sent = String(new FormData(event.currentTarget).get("who"));
+    }}
+  >
+    <input name="who" value="Ada" />
+    <button class="send">Send</button>
+  </form>
+  <p class="sent">Sent by {sent}</p>
 </main>

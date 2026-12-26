@@ -4,15 +4,18 @@ class CounterApp extends LitElement {
   static override properties = {
     count: { state: true },
     name: { state: true },
+    sent: { state: true },
   };
 
   declare count: number;
   declare name: string;
+  declare sent: string;
 
   constructor() {
     super();
     this.count = 0;
     this.name = "";
+    this.sent = "nobody";
   }
 
   override render() {
@@ -36,6 +39,17 @@ class CounterApp extends LitElement {
             (_, index) => html`<li>Item ${index + 1}</li>`,
           )}
         </ul>
+        <form
+          @submit=${(event: SubmitEvent) => {
+            event.preventDefault();
+            const form = new FormData(event.target as HTMLFormElement);
+            this.sent = String(form.get("who"));
+          }}
+        >
+          <input name="who" value="Ada" />
+          <button class="send">Send</button>
+        </form>
+        <p class="sent">Sent by ${this.sent}</p>
       </main>
     `;
   }

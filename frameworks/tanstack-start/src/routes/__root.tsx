@@ -16,6 +16,7 @@ export const Route = createRootRoute({
   }),
   shellComponent: Shell,
   component: Outlet,
+  notFoundComponent: () => <h1>Not found</h1>,
 });
 
 function Shell({ children }: { children: ReactNode }) {

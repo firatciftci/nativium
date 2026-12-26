@@ -1689,3 +1689,23 @@
   kind: environment guard
   reason: Windows has no file modes, so there the test reads the file's access list.
   track: release
+- file: packages/cli/test/frameworks/finished-builds-chromium.test.ts
+  match: frameworks/next-web-build-error-page
+  kind: known difference
+  reason: The web build of a Next.js app with a client component shows Next.js's error page. The test fails when a step works, and then the mark goes.
+  track: frameworks
+- file: packages/cli/test/frameworks/finished-builds-chromium.test.ts
+  match: webapi/release-form-data
+  kind: known difference
+  reason: No form is read or sent in a release build. The test fails when a step works, and then the mark goes.
+  track: webapi
+- file: packages/cli/test/frameworks/finished-builds-chromium.test.ts
+  match: webapi/form-answer-not-shown
+  kind: known difference
+  reason: A plain POST form doesn't show the page the server answers with. The test fails when a step works, and then the mark goes.
+  track: webapi
+- file: packages/cli/test/frameworks/finished-builds-chromium.test.ts
+  match: webapi/navigation-asks-the-server
+  kind: known difference
+  reason: A link to an address that only the app's server answers never reaches the server. The test fails when a step works, and then the mark goes.
+  track: webapi

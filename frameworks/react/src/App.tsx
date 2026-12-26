@@ -3,6 +3,7 @@ import { useState } from "react";
 export function App() {
   const [count, setCount] = useState(0);
   const [name, setName] = useState("");
+  const [sent, setSent] = useState("nobody");
   return (
     <main>
       <h1>React</h1>
@@ -20,6 +21,16 @@ export function App() {
           <li key={index}>Item {index + 1}</li>
         ))}
       </ul>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          setSent(String(new FormData(event.currentTarget).get("who")));
+        }}
+      >
+        <input name="who" defaultValue="Ada" />
+        <button className="send">Send</button>
+      </form>
+      <p className="sent">Sent by {sent}</p>
     </main>
   );
 }

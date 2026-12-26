@@ -3,6 +3,7 @@ import { useState } from "preact/hooks";
 export function App() {
   const [count, setCount] = useState(0);
   const [name, setName] = useState("");
+  const [sent, setSent] = useState("nobody");
   return (
     <main>
       <h1>Preact</h1>
@@ -20,6 +21,16 @@ export function App() {
           <li key={index}>Item {index + 1}</li>
         ))}
       </ul>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          setSent(String(new FormData(event.currentTarget).get("who")));
+        }}
+      >
+        <input name="who" defaultValue="Ada" />
+        <button class="send">Send</button>
+      </form>
+      <p class="sent">Sent by {sent}</p>
     </main>
   );
 }

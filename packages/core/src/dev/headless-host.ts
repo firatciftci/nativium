@@ -3,6 +3,7 @@ import path from "node:path";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import vm from "node:vm";
+import { CookieJar } from "tough-cookie";
 import type { NativeCore } from "#headless-internals";
 import type { Host, HostEnv, HostStorage } from "#host";
 import { binding } from "#binding";
@@ -125,6 +126,7 @@ type Stores = {
   storage: ReturnType<typeof sqliteStorage>;
   cache: ReturnType<typeof sqliteStorage>;
   data: HeadlessData;
+  cookies: CookieJar;
   modules: Map<string, string>;
   windows: Set<HeadlessHost>;
 };
@@ -174,6 +176,7 @@ export class HeadlessHost {
       storage: sqliteStorage(storage),
       cache: sqliteStorage(cache),
       data: new HeadlessData(data),
+      cookies: new CookieJar(),
       modules: new Map(),
       windows: new Set(),
     };
@@ -347,7 +350,11 @@ export class HeadlessHost {
         })();
       }
     };
-    const web = new HeadlessWeb(this.session, this.stores.data);
+    const web = new HeadlessWeb(
+      this.session,
+      this.stores.data,
+      this.stores.cookies,
+    );
     const natives = new HeadlessNatives(core, () => this.env, {
       modules: web.stubs(),
     });
