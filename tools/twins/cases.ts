@@ -49,12 +49,29 @@ const CONTROLS = `<div><button>Edit</button> <button disabled>Locked</button> <b
 <div><input type="checkbox" switch checked disabled aria-label="Stuck on"> <input type="checkbox" switch disabled aria-label="Stuck off"></div>
 <input type="checkbox" switch checked aria-label="Red" style="accent-color: rgb(255, 0, 0); width: 100px; height: 50px">
 <progress value="0.4" aria-label="Upload"></progress><progress value="0.7" aria-label="Styled bar" style="accent-color: rgb(255, 0, 0); height: 30px"></progress>
-<div><meter value="0.6" aria-label="Good"></meter> <meter value="0.6" low="0.7" high="0.8" optimum="0.9" aria-label="Poor"></meter></div>`;
+<div><meter value="0.6" aria-label="Good"></meter> <meter value="0.6" low="0.7" high="0.8" optimum="0.9" aria-label="Poor"></meter> <meter value="0.75" low="0.7" high="0.8" optimum="0.9" aria-label="Fair"></meter> <meter value="0.85" low="0.7" high="0.8" optimum="0.9" aria-label="Best"></meter></div>`;
+
+const FIELDS = `<div><input aria-label="Empty"> <input placeholder="Name" aria-label="Hint"></div>
+<div><input value="Words" aria-label="Filled"> <input value="Words" disabled aria-label="Locked"></div>
+<div><input type="search" value="Words" aria-label="Find"> <input type="search" placeholder="Find" aria-label="Find hint"></div>
+<div><textarea aria-label="Notes">Words</textarea> <textarea disabled aria-label="Locked notes">Words</textarea></div>
+<div><input value="Words" aria-label="Styled" size="8" style="background: rgb(255, 236, 179); color: black"> <input value="Words" aria-label="Rounded" size="8" style="border: 2px solid red; border-radius: 8px; padding: 8px"> <input value="Words" aria-label="Large" size="4" style="font-size: 17px"></div>
+<div><input type="checkbox" aria-label="Clear"> <input type="checkbox" checked aria-label="Checked"> <input type="checkbox" disabled aria-label="Clear off"> <input type="checkbox" checked disabled aria-label="Checked off"> <input type="checkbox" checked aria-label="Red" style="accent-color: rgb(255, 0, 0)"> <input type="checkbox" checked aria-label="Big" style="width: 32px; height: 32px"></div>
+<div><input type="radio" aria-label="Open"> <input type="radio" checked aria-label="Chosen"> <input type="radio" disabled aria-label="Open off"> <input type="radio" checked disabled aria-label="Chosen off"> <input type="radio" checked aria-label="Red dot" style="accent-color: rgb(255, 0, 0)"></div>
+<div><select aria-label="Size"><option>Small</option><option>Larger one</option></select> <select disabled aria-label="Fixed size"><option>Small</option><option>Larger one</option></select> <select aria-label="Tinted size" style="background: rgb(255, 236, 179); color: black"><option>Small</option></select> <select aria-label="Tall size" style="height: 40px; font-size: 17px"><option>Small</option></select></div>
+<div><input type="range" aria-label="Volume"> <input type="range" value="30" disabled aria-label="Fixed volume"></div>
+<div><input type="range" value="80" aria-label="Red volume" style="accent-color: rgb(255, 0, 0)"> <input type="color" value="#3366ff" aria-label="Tint"> <input type="color" value="#3366ff" disabled aria-label="Fixed tint"> <input type="color" value="#3366ff" aria-label="Square tint" style="border-radius: 4px"></div>
+<input type="file" aria-label="Photo">`;
 
 export const auditCases: Record<string, TwinCase> = {
   controls: audit(CONTROLS, { only: "ios" }),
   "controls-dark": audit(
     `<style>:root { color-scheme: dark; background: black; }</style>${CONTROLS}`,
+    { only: "ios" },
+  ),
+  fields: audit(FIELDS, { only: "ios" }),
+  "fields-dark": audit(
+    `<style>:root { color-scheme: dark; background: black; }</style>${FIELDS}`,
     { only: "ios" },
   ),
   switch: audit(

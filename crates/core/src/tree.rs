@@ -1,3 +1,5 @@
+use crate::style::Profile;
+
 pub type NodeId = u32;
 
 pub const HTML: NodeId = 0;
@@ -227,6 +229,8 @@ pub struct AriaElements {
 }
 
 pub const NO_FILE: &str = "No file chosen";
+pub const APPLE_NO_FILE: &str = "no file selected";
+pub const APPLE_NO_FILES: &str = "no files selected";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum LabeledInput {
@@ -353,8 +357,18 @@ impl Element {
         label.split(CHOOSER_SAMPLE).next().unwrap_or_default()
     }
 
-    pub fn file_status(&self) -> &str {
-        self.label.as_deref().unwrap_or(NO_FILE)
+    pub fn no_file(&self, profile: Profile) -> &'static str {
+        match profile {
+            Profile::Ios if self.attr("multiple").is_some() => APPLE_NO_FILES,
+            Profile::Ios => APPLE_NO_FILE,
+            Profile::Android => NO_FILE,
+        }
+    }
+
+    pub fn file_status(&self, profile: Profile) -> &str {
+        self.label
+            .as_deref()
+            .unwrap_or_else(|| self.no_file(profile))
     }
 
     pub fn file_button(&self) -> &'static str {

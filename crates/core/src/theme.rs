@@ -17,6 +17,13 @@ pub enum Native {
     Button,
     Submit,
     Switch,
+    Field,
+    Area,
+    Search,
+    Select,
+    Toggle,
+    Range,
+    Color,
 }
 
 impl Native {
@@ -37,11 +44,30 @@ impl Native {
             });
         }
         match element.labeled_input() {
-            Some(LabeledInput::Temporal) => Some(Self::Temporal),
-            Some(LabeledInput::Submit) => Some(Self::Submit),
-            Some(LabeledInput::Button | LabeledInput::Reset) => Some(Self::Button),
-            Some(LabeledInput::File) => None,
-            None => element.is_switch().then_some(Self::Switch),
+            Some(LabeledInput::Temporal) => return Some(Self::Temporal),
+            Some(LabeledInput::Submit) => return Some(Self::Submit),
+            Some(LabeledInput::Button | LabeledInput::Reset) => return Some(Self::Button),
+            Some(LabeledInput::File) => return None,
+            None if element.is_switch() => return Some(Self::Switch),
+            None => {}
+        }
+        match element.tag.as_str() {
+            "textarea" => Some(Self::Area),
+            "select" => element.is_menu_list().then_some(Self::Select),
+            "input" => match element
+                .attr("type")
+                .unwrap_or("text")
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                "checkbox" | "radio" => Some(Self::Toggle),
+                "color" => Some(Self::Color),
+                "hidden" | "image" => None,
+                "range" => Some(Self::Range),
+                "search" => Some(Self::Search),
+                _ => Some(Self::Field),
+            },
+            _ => None,
         }
     }
 }
@@ -66,6 +92,7 @@ pub struct Look {
     pub part: Part,
     pub fill: Rgba,
     pub border: Option<Rgba>,
+    pub ring: f32,
     pub radius: f32,
 }
 
@@ -236,11 +263,51 @@ fn apple_button(native: Native, phase: Phase, style: &ComputedStyle, [w, h]: [f3
             },
         ),
         border: Some(apple("-apple-system-background", style.dark)),
+        ring: style.effective_zoom,
         radius: w.min(h) * if is_large || is_square { 0.175 } else { 0.5 },
     }
 }
 
+fn apple_field(phase: Phase, style: &ComputedStyle) -> Look {
+    let alpha = if phase == Phase::Disabled { 0.5 } else { 1.0 };
+    let color = |name| faded(apple(name, style.dark), alpha);
+    Look {
+        part: Part::Field,
+        fill: color("-apple-system-background"),
+        border: Some(color("-apple-system-container-border")),
+        ring: 0.5 * style.effective_zoom,
+        radius: 5.0 * style.effective_zoom,
+    }
+}
+
+fn apple_search(phase: Phase, style: &ComputedStyle, [w, h]: [f32; 2]) -> Look {
+    let alpha = if phase == Phase::Disabled { 0.5 } else { 1.0 };
+    let (length, breadth) = if crate::layout::writing::Mode::of(style).vertical() {
+        (h, w)
+    } else {
+        (w, h)
+    };
+    let end = breadth / 2.0;
+    let is_capsule = length >= end * 3.0 && (SEARCH_ICON + 0.55) * style.font_size >= end;
+    Look {
+        part: Part::Field,
+        fill: faded(style.background_color.resolve(style.color), alpha),
+        border: Some(faded(apple("-apple-system-background", style.dark), alpha)),
+        ring: style.effective_zoom,
+        radius: if is_capsule { end } else { w.min(h) * 0.15 },
+    }
+}
+
+pub(crate) const SEARCH_ICON: f32 = 1.36;
+
 impl Core {
+    pub(crate) fn apple_native(&self, id: NodeId, style: &ComputedStyle) -> Option<Native> {
+        if self.env.profile != crate::style::Profile::Ios || !style.appearance {
+            return None;
+        }
+        self.tree.element(id).and_then(Native::of)
+    }
+
     pub(crate) fn theme_changed(&mut self, id: NodeId) {
         let file = self.tree.pseudo(id, Pseudo::Before);
         for node in std::iter::once(id).chain(file) {
@@ -251,9 +318,17 @@ impl Core {
     }
 
     pub fn theme(&self, id: NodeId, style: &ComputedStyle, size: [f32; 2]) -> Option<Look> {
-        let is_switch = self.env.profile == crate::style::Profile::Ios
-            && self.tree.element(id).and_then(Native::of) == Some(Native::Switch);
-        let part = part(&self.tree, id).or(is_switch.then_some(Part::Bare))?;
+        let native = self.apple_native(id, style);
+        let is_radio = self
+            .tree
+            .element(id)
+            .and_then(|element| element.attr("type"))
+            .is_some_and(|kind| kind.eq_ignore_ascii_case("radio"));
+        let part = match native {
+            Some(Native::Range | Native::Switch | Native::Toggle) => Part::Bare,
+            Some(Native::Color) => return None,
+            _ => part(&self.tree, id)?,
+        };
         if !style.appearance || part != Part::Bare && is_styled(part, style) {
             return None;
         }
@@ -274,31 +349,42 @@ impl Core {
         } else {
             Phase::Normal
         };
-        let native = if self.env.profile != crate::style::Profile::Ios || own {
-            None
-        } else if host == id {
-            Native::of(self.tree.element(host)?)
-        } else {
+        let native = if self.env.profile == crate::style::Profile::Ios && !own && host != id {
             Some(Native::Button)
+        } else {
+            native
         };
+        let ring = crate::device::line_width(1.0);
         let look = match part {
             Part::Bare => Look {
                 part,
                 fill: Rgba::TRANSPARENT,
                 border: None,
-                radius: 0.0,
+                ring,
+                radius: match native {
+                    Some(Native::Toggle) if is_radio => size[0].min(size[1]) / 2.0,
+                    Some(Native::Toggle) => size[0].min(size[1]) * 5.5 / 16.0,
+                    _ => 0.0,
+                },
             },
             Part::Field if native == Some(Native::Temporal) => Look {
                 part,
                 fill: style.background_color.resolve(style.color),
                 border: Some(style.border_color[0].resolve(style.color)),
+                ring,
                 radius: size[0].min(size[1]) / 2.0,
             },
+            Part::Field if native == Some(Native::Search) => apple_search(phase, style, size),
+            Part::Field if native == Some(Native::Select) => {
+                apple_button(Native::Select, phase, style, size)
+            }
+            Part::Field if native.is_some() => apple_field(phase, style),
             Part::Button if let Some(native) = native => apple_button(native, phase, style, size),
             Part::Button if size[0] < SMALL || size[1] < SMALL => Look {
                 part,
                 fill: button(phase, style.dark).0,
                 border: None,
+                ring,
                 radius: 0.0,
             },
             Part::Button => {
@@ -307,6 +393,7 @@ impl Core {
                     part,
                     fill,
                     border: Some(border),
+                    ring,
                     radius: RADIUS,
                 }
             }
@@ -321,6 +408,7 @@ impl Core {
                         Rgba::TRANSPARENT
                     },
                     border: Some(border),
+                    ring,
                     radius: RADIUS,
                 }
             }

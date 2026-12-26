@@ -22,6 +22,7 @@ use crate::tree::{Kind, NodeId};
 use crate::values::Len;
 
 const NONE: u16 = u16::MAX;
+const APPLE_TOGGLE_DROP: f32 = 2.0;
 const SPACE: u8 = 1;
 const COLLAPSIBLE: u8 = 2;
 const HANGS: u8 = 4;
@@ -3181,6 +3182,7 @@ impl Layout<'_> {
         } else {
             under
         };
+        let is_apple = self.profile == crate::style::Profile::Ios;
         let mut centered = |floored: bool| {
             let font = self.state.fonts.id(style, self.measurer);
             let metrics = self.state.fonts.metrics(font);
@@ -3195,12 +3197,21 @@ impl Layout<'_> {
             } else {
                 inner_top
             };
-            top + start + snap((content - line_height) / 2.0) + metrics.ascent + leading
+            let ascent = if is_apple && !floored {
+                metrics.float_ascent
+            } else {
+                metrics.ascent
+            };
+            top + start + snap((content - line_height) / 2.0) + ascent + leading
         };
         match self.state.boxes[child].content {
             Content::Image(_) | Content::Vector(_) => bottom,
             Content::Control(sizing) => match sizing.control {
-                Control::Checkbox | Control::Radio => top + size.height,
+                Control::Checkbox | Control::Radio if !is_apple => top + size.height,
+                Control::Checkbox | Control::Radio if style.appearance => {
+                    top + size.height - APPLE_TOGGLE_DROP
+                }
+                Control::Checkbox | Control::Radio => bottom,
                 Control::TextArea => bottom,
                 Control::TextField => centered(false),
             },
@@ -3213,6 +3224,7 @@ impl Layout<'_> {
                     size.height,
                     style.border(0) + snap(style.padding[0].resolve(basis)),
                     style.border(2) + snap(style.padding[2].resolve(basis)),
+                    is_apple,
                 ) =>
             {
                 top + baseline

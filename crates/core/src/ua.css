@@ -754,6 +754,111 @@ textarea:disabled {
   cursor: default;
 }
 
+@media (-internal-profile: ios) {
+  ::placeholder {
+    color: darkgray;
+  }
+
+  input,
+  textarea {
+    font: 11px system-ui;
+  }
+
+  input:disabled,
+  textarea:disabled {
+    color: color-mix(in oklab, canvastext 66%, canvas);
+    background-color: -apple-system-background;
+    border-color: currentcolor;
+    opacity: 0.4;
+  }
+
+  input:not(
+    [type="button" i],
+    [type="checkbox" i],
+    [type="color" i],
+    [type="file" i],
+    [type="hidden" i],
+    [type="image" i],
+    [type="radio" i],
+    [type="range" i],
+    [type="reset" i],
+    [type="submit" i]
+  ) {
+    padding-block: round(to-zero, 0.25em, 1px);
+    padding-inline: round(to-zero, 0.5em, 1px);
+    border: 1px solid -apple-system-secondary-label;
+    background-color: -apple-system-background;
+  }
+
+  input:is([type="hidden" i], [type="image" i], [type="file" i]) {
+    background-color: initial;
+  }
+
+  input[type="search" i] {
+    border-color: -apple-system-background;
+    background-color: -apple-system-opaque-tertiary-fill;
+  }
+
+  input[readonly],
+  textarea[readonly] {
+    border-color: rgb(188, 188, 188);
+  }
+
+  input:is([type="checkbox" i], [type="radio" i]) {
+    margin: 3px 2px;
+    background-color: rgba(255, 255, 255, 0.01);
+    opacity: initial;
+  }
+
+  input:is([type="checkbox" i]:not([switch]), [type="radio" i]) {
+    width: 16px;
+    height: 16px;
+  }
+
+  input[type="checkbox" i]:not([switch]) {
+    border-radius: 5px;
+  }
+
+  input[type="checkbox" i]:not([switch]):indeterminate,
+  input:is(
+      [type="checkbox" i]:not([switch]),
+      [type="radio" i]
+    ):checked:disabled {
+    background-color: rgba(0, 0, 0, 0.8);
+  }
+
+  input:is([type="checkbox" i]:not([switch]), [type="radio" i]):checked {
+    border-color: rgba(255, 255, 255, 0);
+  }
+
+  input[type="range" i],
+  input[type="range" i]:disabled {
+    color: #909090;
+    background-color: -apple-system-background;
+  }
+
+  input[type="color" i] {
+    inline-size: auto;
+    block-size: auto;
+    width: 28px;
+    height: 28px;
+    padding: 3px;
+    border: initial;
+    border-radius: 50%;
+    color: canvastext;
+  }
+
+  input[type="color" i],
+  input[type="color" i]:disabled {
+    background-color: -apple-system-background;
+  }
+
+  input[type="color" i]:disabled {
+    border-color: currentcolor;
+    color: color-mix(in oklab, canvastext 66%, canvas);
+  }
+}
+
 @media (-internal-profile: android) {
   input:is(
     [type="date" i],
@@ -815,6 +920,7 @@ textarea:disabled {
       [type="week" i]
     ):disabled {
     background-color: light-dark(rgb(238, 238, 239), rgb(38, 38, 41));
+    opacity: initial;
     color: light-dark(rgba(60, 60, 67, 0.298), rgba(235, 235, 245, 0.298));
   }
 }
@@ -846,6 +952,21 @@ textarea {
   appearance: auto;
   overflow: auto;
   resize: auto;
+}
+
+@media (-internal-profile: ios) {
+  textarea {
+    padding-block: round(to-zero, 0.25em, 1px);
+    padding-inline: round(to-zero, 0.5em, 1px);
+    border: 1px solid -apple-system-secondary-label;
+    background-color: -apple-system-background;
+    font: 11px system-ui;
+    resize: none;
+  }
+
+  textarea:disabled {
+    border-color: -apple-system-secondary-label;
+  }
 }
 
 button {
@@ -891,16 +1012,22 @@ button:disabled {
     color: -apple-system-tertiary-label;
   }
 
-  input[type="file" i] {
-    font: 11px system-ui;
-  }
-
   input[type="file" i]:disabled {
     color: rgba(60, 60, 67, 0.3);
   }
 
+  input:is(
+      [type="button" i],
+      [type="submit" i],
+      [type="reset" i],
+      [type="file" i]
+    ):disabled {
+    opacity: initial;
+  }
+
   input[type="checkbox" i][switch] {
     margin: 0;
+    background-color: initial;
     font: 11px system-ui;
   }
 
@@ -929,6 +1056,10 @@ a:focus-visible {
   :focus-visible {
     outline: auto 3px -apple-system-blue;
   }
+
+  input:is([type="range" i], [type="color" i]):focus-visible {
+    outline: none;
+  }
 }
 
 legend {
@@ -949,6 +1080,22 @@ select {
 select:disabled {
   opacity: 0.7;
   border-color: rgba(118, 118, 118, 0.3);
+}
+
+@media (-internal-profile: ios) {
+  select:not(:-sn-list-box) {
+    padding-inline: round(to-zero, 0.5em, 1px);
+    border-color: -apple-system-background;
+    font: 11px system-ui;
+    background-color: -apple-system-opaque-secondary-fill;
+    color: -apple-system-label;
+  }
+
+  select:not(:-sn-list-box):disabled {
+    background-color: -apple-system-opaque-secondary-fill-disabled;
+    color: -apple-system-tertiary-label;
+    opacity: initial;
+  }
 }
 
 select:-sn-list-box {

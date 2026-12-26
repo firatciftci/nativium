@@ -475,7 +475,16 @@ impl Core {
             inner.display = Display::Block;
             inner.min_width = Some(Len::px(0.0));
             inner.flex_grow = 1.0;
-            if style.appearance {
+            if style.appearance && self.env.profile == Profile::Ios {
+                let vertical = crate::layout::writing::Mode::of(style).vertical();
+                let end = match (vertical, style.rtl) {
+                    (false, false) => 1,
+                    (false, true) => 3,
+                    (true, false) => 2,
+                    (true, true) => 0,
+                };
+                inner.padding[end] = Len::px((style.font_size + style.border(0)).trunc());
+            } else if style.appearance {
                 let [start, end] = if style.rtl { [1, 3] } else { [3, 1] };
                 let internal = |px: f32| Len::px(crate::device::trunc(px));
                 inner.padding[0] = internal(1.0);
@@ -726,7 +735,7 @@ impl Core {
             }
             (LabeledInput::File, Pseudo::After) => Some(labeled(
                 ComputedStyle::inheriting(style, initial),
-                element.file_status(),
+                element.file_status(self.env.profile),
             )),
             (LabeledInput::Temporal, Pseudo::Before) => {
                 let text = element.chooser_text();

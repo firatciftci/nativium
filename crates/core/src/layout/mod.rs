@@ -186,6 +186,7 @@ struct Sizing {
 }
 
 const OVERLAY_SCROLLBAR: f32 = 4.0;
+const APPLE_CARET: f32 = 2.0;
 
 fn number_digits(text: &str) -> Option<(usize, usize)> {
     let first = text.chars().next()?;
@@ -3319,7 +3320,14 @@ impl<'a> Layout<'a> {
         LayoutInput {
             known_dimensions: Size {
                 width: Some(
-                    crate::parts::TRACK_LENGTH + padding[1] + padding[3] + border[1] + border[3],
+                    if self.profile == crate::style::Profile::Ios {
+                        crate::parts::TRACK_LENGTH * style.effective_zoom
+                    } else {
+                        crate::parts::TRACK_LENGTH
+                    } + padding[1]
+                        + padding[3]
+                        + border[1]
+                        + border[3],
                 ),
                 ..inputs.known_dimensions
             },
@@ -3425,7 +3433,12 @@ impl<'a> Layout<'a> {
             }
             widest = widest.max(self.state.fonts.width(font, &label, style, self.measurer));
         }
-        node.size.width = Dimension::length(crate::device::ceil(widest).max(0.0));
+        let width = if self.profile == crate::style::Profile::Ios {
+            widest.ceil()
+        } else {
+            crate::device::ceil(widest)
+        };
+        node.size.width = Dimension::length(width.max(0.0));
     }
 
     fn size_labeled(
@@ -3462,10 +3475,10 @@ impl<'a> Layout<'a> {
             return;
         };
         let zero = self.state.fonts.width(font, "0", style, self.measurer);
-        let mut content = self
-            .state
-            .fonts
-            .width(font, crate::tree::NO_FILE, style, self.measurer);
+        let mut content =
+            self.state
+                .fonts
+                .width(font, element.no_file(self.profile), style, self.measurer);
         if let Some(button) = self.tree.pseudo(id, crate::tree::Pseudo::Before)
             && let Some(button_style) = self.style(button)
         {
@@ -3479,7 +3492,11 @@ impl<'a> Layout<'a> {
             ) + inset(button_style, 1, 3)
                 + button_style.margin[end].map_or(0.0, |margin| margin.px);
         }
-        let width = crate::device::ceil((34.0 * zero).max(content));
+        let width = if self.profile == crate::style::Profile::Ios {
+            (38.0 * zero).max(content).ceil()
+        } else {
+            crate::device::ceil((34.0 * zero).max(content))
+        };
         let edges = if is_border_box {
             inset(style, 1, 3)
         } else {
@@ -3656,12 +3673,29 @@ impl<'a> Layout<'a> {
                 } else {
                     (zero, 0.0)
                 };
+                let is_apple = self.profile == crate::style::Profile::Ios;
                 let gutter = |overflow: taffy::Overflow, auto: bool| {
-                    if is_area && overflow == taffy::Overflow::Scroll && auto {
+                    if is_area && !is_apple && overflow == taffy::Overflow::Scroll && auto {
                         OVERLAY_SCROLLBAR
                     } else {
                         0.0
                     }
+                };
+                let element = self.tree.element(sizing.id);
+                let is_edited = is_apple
+                    && !style.rtl
+                    && !self.tree.is_disabled(sizing.id)
+                    && element.is_some_and(|element| element.attr("readonly").is_none());
+                let caret = if is_edited { APPLE_CARET } else { 0.0 };
+                let icon = if is_apple
+                    && style.appearance
+                    && !style.author_box
+                    && element.and_then(crate::theme::Native::of)
+                        == Some(crate::theme::Native::Search)
+                {
+                    crate::theme::SEARCH_ICON * style.font_size
+                } else {
+                    0.0
                 };
                 let line = style.used_line_height(metrics.line_height);
                 let (columns, rows) = if style.field_sizing_content {
@@ -3669,7 +3703,7 @@ impl<'a> Layout<'a> {
                     let limit = known_width.filter(|_| is_area);
                     let (widest, lines) = self.field_lines(font, &text, style, limit);
                     (
-                        Some(ceil64(f64::from(widest)).max(1.0)),
+                        Some(ceil64(f64::from(widest)).max(1.0) + caret + icon),
                         if is_area { lines } else { 1.0 },
                     )
                 } else {
@@ -3682,9 +3716,11 @@ impl<'a> Layout<'a> {
                             .height
                             .is_some_and(|height| height.pct != 0.0 || height.px > whole));
                 Size {
-                    width: columns
-                        .unwrap_or_else(|| crate::device::ceil(sizing.columns * average + extra))
-                        + gutter(style.overflow_y, true),
+                    width: columns.unwrap_or_else(|| match (is_apple, is_area) {
+                        (true, true) => (sizing.columns * average).ceil(),
+                        (true, false) => ceil64(f64::from(sizing.columns * average)) + caret,
+                        _ => crate::device::ceil(sizing.columns * average + extra),
+                    }) + gutter(style.overflow_y, true),
                     height: rows * if normal { metrics.line_height } else { line }
                         + gutter(style.overflow_x, !style.overflow_auto[0]),
                 }

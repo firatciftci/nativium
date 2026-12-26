@@ -23,6 +23,7 @@ pub const FLAG_STITCH_BREAK: u32 = 1 << 12;
 pub const FLAG_LIST_ITEM: u32 = 1 << 13;
 pub const FLAG_EDITABLE: u32 = 1 << 14;
 pub const FLAG_DEFAULT_ACTION: u32 = 1 << 15;
+pub const GAUGE_SHIFT: u32 = 16;
 
 pub const TAG_END: u8 = 0;
 pub const TAG_LABEL: u8 = 1;
@@ -195,6 +196,7 @@ fn flags(node: &Node, surface: bool, side: Side) -> u32 {
     .into_iter()
     .filter(|(present, _)| *present)
     .fold(0, |bits, (_, bit)| bits | bit)
+        | side.gauge.map_or(0, |region| region as u32 + 1) << GAUGE_SHIFT
 }
 
 fn actions(node: &Node) -> u32 {

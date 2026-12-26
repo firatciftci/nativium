@@ -242,8 +242,12 @@ final class TextEngine {
   }
 
   private func averageWidth(_ font: CTFont, fallback: CGFloat) -> CGFloat {
-    let width = advance(font, of: 0x78) ?? fallback
-    return max(width, width.rounded())
+    if (CTFontCopyPostScriptName(font) as String).hasPrefix(".") { return 0 }
+    guard let table = CTFontCopyTable(font, CTFontTableTag(kCTFontTableOS2), []) as Data?, table.count >= 4 else {
+      return advance(font, of: 0x78) ?? fallback
+    }
+    let units = CGFloat(Int16(bitPattern: UInt16(table[2]) << 8 | UInt16(table[3])))
+    return units * CTFontGetSize(font) / CGFloat(CTFontGetUnitsPerEm(font))
   }
 
   private func advance(_ font: CTFont, of unit: UniChar, _ orientation: CTFontOrientation = .horizontal) -> CGFloat? {

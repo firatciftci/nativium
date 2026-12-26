@@ -13,7 +13,8 @@ use accesskit::{
 };
 
 use crate::Core;
-use crate::style::{ComputedStyle, Display};
+use crate::parts::Region;
+use crate::style::{ComputedStyle, Display, Profile};
 use crate::tree::{Element, HTML, Kind, NodeId, NodeVec, Pseudo, State, Tree, is_pseudo};
 use name::{NameSource, Names, has_text};
 
@@ -298,6 +299,7 @@ pub struct Side {
     pub list_item: bool,
     pub editable: bool,
     pub default_action: bool,
+    pub gauge: Option<Region>,
     pub block: NodeId,
 }
 
@@ -2395,7 +2397,7 @@ impl Accessibility {
         } else if role == Role::ComboBox {
             node.set_value(name::normalize(&name::text_content(tree, id)));
         } else if input.as_deref() == Some("file") {
-            node.set_value(element.file_status());
+            node.set_value(element.file_status(Profile::Android));
         } else if input.as_deref() == Some("color") {
             let value = element.attr("value").unwrap_or_default();
             let is_color = value.len() == 7
@@ -2668,6 +2670,11 @@ impl Accessibility {
                     .is_some_and(|style| style.generated.list_item),
                 editable: is_editable_root(tree, id),
                 default_action: has_default_action(role, element, disabled, ctx),
+                gauge: (tag == "meter"
+                    && ["low", "high", "optimum"]
+                        .iter()
+                        .any(|name| element.attr(name).is_some()))
+                .then(|| crate::parts::meter(element).1),
                 block: 0,
             },
         );

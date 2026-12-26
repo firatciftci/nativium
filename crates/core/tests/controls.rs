@@ -284,6 +284,7 @@ fn temporal_inputs_without_appearance_drop_the_chooser_look() {
 
 type Attrs = &'static [(&'static str, &'static str)];
 type Painted = (bool, Attrs, [f32; 2], [u8; 4], f32);
+type PaintedField = (&'static str, Attrs, [f32; 2], [u8; 4], f32, f32);
 
 fn apple_control(tag: &str, attrs: &[(&str, &str)]) -> (Core, u32) {
     let mut b = Builder::new();
@@ -456,6 +457,37 @@ fn an_ios_switch_shows_none_of_its_own_background() {
     let style = core.style(id).expect("style").clone();
     let look = core.theme(id, &style, [70.0, 31.0]).expect("look");
     assert_eq!((look.fill, look.border), (Rgba::TRANSPARENT, None));
+}
+
+#[test]
+fn ios_switches_take_none_of_a_checkboxs_styles() {
+    let switch = [("type", "checkbox"), ("switch", "")];
+    for state in [
+        &[][..],
+        &[("checked", "")],
+        &[("checked", ""), ("disabled", "")],
+    ] {
+        let (mut core, id) = apple_control("input", &[&switch, state].concat());
+        core.frame(id);
+        for (property, expected) in [
+            ("background-color", "rgba(0, 0, 0, 0)"),
+            ("border-top-left-radius", "0px"),
+            ("border-top-style", "none"),
+            ("opacity", "1"),
+        ] {
+            assert_eq!(
+                core.css_value(id, property).as_deref(),
+                Some(expected),
+                "{state:?} {property}"
+            );
+        }
+    }
+    let (mut core, id) = apple_control("input", &[&switch[..], &[("checked", "")]].concat());
+    core.frame(id);
+    assert_eq!(
+        core.css_value(id, "border-top-color").as_deref(),
+        Some("rgb(0, 0, 0)")
+    );
 }
 
 #[test]
@@ -680,4 +712,327 @@ fn vertical_symbol_markers_take_their_size_along_the_inline_axis() {
     let marker = core.tree().pseudo(item, Pseudo::Marker).expect("marker");
     let frame = core.absolute_frame(marker).expect("frame");
     assert!(frame.height < 10.0 && frame.width > 10.0, "{frame:?}");
+}
+
+#[test]
+fn ios_fields_and_selects_take_the_styles_safari_computes() {
+    let names = [
+        "min-height",
+        "padding",
+        "border",
+        "background-color",
+        "color",
+        "opacity",
+    ];
+    let gray = "1px solid rgba(60, 60, 67, 0.6)";
+    let read = "1px solid rgb(188, 188, 188)";
+    let bare = "2.2px 5.5px 3.3px";
+    let (white, black) = ("rgb(255, 255, 255)", "rgb(0, 0, 0)");
+    let clear = "1px solid rgb(255, 255, 255)";
+    let (search, menu) = ("rgb(238, 238, 239)", "rgb(233, 233, 234)");
+    let label = "rgba(60, 60, 67, 0.298)";
+    let cases: [(&str, Attrs, [&str; 6]); 24] = [
+        ("input", &[], ["0px", "2px 5px", gray, white, black, "1"]),
+        (
+            "input",
+            &[("readonly", "")],
+            ["0px", "2px 5px", read, white, black, "1"],
+        ),
+        (
+            "input",
+            &[("style", "border: 0")],
+            ["0px", bare, "0px none rgb(0, 0, 0)", white, black, "1"],
+        ),
+        (
+            "input",
+            &[("style", "background: rgb(255, 236, 179)")],
+            ["0px", bare, gray, "rgb(255, 236, 179)", black, "1"],
+        ),
+        (
+            "input",
+            &[("style", "border-radius: 8px")],
+            ["0px", bare, gray, white, black, "1"],
+        ),
+        (
+            "input",
+            &[("style", "appearance: none")],
+            ["0px", bare, gray, white, black, "1"],
+        ),
+        (
+            "input",
+            &[("style", "padding: 8px")],
+            ["0px", "8px", gray, white, black, "1"],
+        ),
+        (
+            "input",
+            &[("style", "font-size: 16px")],
+            ["0px", "4px 8px", gray, white, black, "1"],
+        ),
+        (
+            "input",
+            &[("type", "search")],
+            ["0px", "2px 5px", clear, search, black, "1"],
+        ),
+        (
+            "input",
+            &[("type", "search"), ("style", "font-size: 20px")],
+            ["0px", "5px 10px", clear, search, black, "1"],
+        ),
+        ("textarea", &[], ["0px", "2px 5px", gray, white, black, "1"]),
+        (
+            "textarea",
+            &[("readonly", "")],
+            ["0px", "2px 5px", read, white, black, "1"],
+        ),
+        (
+            "textarea",
+            &[("style", "border-radius: 8px")],
+            ["0px", "2px 5.5px", gray, white, black, "1"],
+        ),
+        ("select", &[], ["20px", "0px 5px", clear, menu, black, "1"]),
+        (
+            "select",
+            &[("disabled", "")],
+            ["20px", "0px 5px", clear, search, label, "1"],
+        ),
+        (
+            "select",
+            &[("style", "height: 40px")],
+            ["15px", "0px 5px", clear, menu, black, "1"],
+        ),
+        (
+            "select",
+            &[("style", "min-height: 44px")],
+            ["20px", "0px 5px", clear, menu, black, "1"],
+        ),
+        (
+            "select",
+            &[("style", "font-size: 16px")],
+            ["29px", "0px 8px", clear, menu, black, "1"],
+        ),
+        (
+            "select",
+            &[("style", "border-radius: 4px")],
+            ["20px", "0px 5px", clear, menu, black, "1"],
+        ),
+        (
+            "select",
+            &[("style", "background: rgb(255, 236, 179)")],
+            ["20px", "0px 5px", clear, "rgb(255, 236, 179)", black, "1"],
+        ),
+        (
+            "select",
+            &[("style", "appearance: none")],
+            ["0px", "0px 4.4px", clear, menu, "rgb(0, 136, 255)", "1"],
+        ),
+        (
+            "input",
+            &[("type", "checkbox"), ("checked", "")],
+            [
+                "16px",
+                "0px",
+                "0px none rgba(255, 255, 255, 0)",
+                "rgba(255, 255, 255, 0.01)",
+                black,
+                "1",
+            ],
+        ),
+        (
+            "input",
+            &[("type", "range"), ("disabled", "")],
+            [
+                "0px",
+                "0px",
+                "0px none rgb(144, 144, 144)",
+                white,
+                "rgb(144, 144, 144)",
+                "0.4",
+            ],
+        ),
+        (
+            "input",
+            &[("type", "color")],
+            ["0px", "3px", "0px none rgb(0, 0, 0)", white, black, "1"],
+        ),
+    ];
+    for (tag, attrs, expected) in cases {
+        let (mut core, id) = apple_control(tag, attrs);
+        core.frame(id);
+        let actual = names.map(|name| core.css_value(id, name).unwrap_or_default());
+        assert_eq!(actual, expected, "{tag} {attrs:?}");
+    }
+}
+
+#[test]
+fn ios_controls_without_text_keep_safaris_size() {
+    let cases: [(&str, &str, [f32; 2]); 20] = [
+        ("checkbox", "", [16.0, 16.0]),
+        ("checkbox", "font-size: 32px", [16.0, 16.0]),
+        ("checkbox", "appearance: none", [16.0, 16.0]),
+        ("checkbox", "border: 2px solid red", [16.0, 16.0]),
+        ("checkbox", "width: 24px; height: 24px", [24.0, 24.0]),
+        ("checkbox", "width: 30px", [30.0, 16.0]),
+        ("checkbox", "zoom: 2", [32.0, 32.0]),
+        ("radio", "", [16.0, 16.0]),
+        ("radio", "width: 24px; height: 24px", [24.0, 24.0]),
+        ("range", "", [129.0, 16.0]),
+        ("range", "width: 180px", [180.0, 16.0]),
+        ("range", "height: 40px", [129.0, 40.0]),
+        ("range", "zoom: 1.5", [193.5, 24.0]),
+        ("range", "padding: 8px", [145.0, 32.0]),
+        ("color", "", [28.0, 28.0]),
+        ("color", "width: 60px", [60.0, 28.0]),
+        ("color", "width: 60px; height: 40px", [60.0, 40.0]),
+        ("color", "border: 2px solid red", [28.0, 28.0]),
+        ("color", "padding: 0", [28.0, 28.0]),
+        ("color", "zoom: 1.5", [42.0, 42.0]),
+    ];
+    for (kind, style, expected) in cases {
+        let (mut core, id) = apple_control("input", &[("type", kind), ("style", style)]);
+        let frame = core.absolute_frame(id).expect("frame");
+        assert_eq!([frame.width, frame.height], expected, "{kind} {style}");
+    }
+}
+
+#[test]
+fn ios_fields_leave_safaris_room_for_the_caret() {
+    let size = |attrs| {
+        let (mut core, id) = apple_control("input", attrs);
+        width(&mut core, id)
+    };
+    let field = size(&[]);
+    assert_eq!(field - size(&[("readonly", "")]), 2.0);
+    assert_eq!(field - size(&[("disabled", "")]), 2.0);
+    assert_eq!(field - size(&[("dir", "rtl")]), 2.0);
+    assert_eq!(size(&[("style", "width: 100px")]), 112.0);
+    let (mut core, area) = apple_control("textarea", &[("cols", "10")]);
+    assert_eq!(width(&mut core, area), 122.0);
+}
+
+#[test]
+fn ios_fields_are_painted_as_safari_paints_them() {
+    let field = [255, 255, 255, 255];
+    let cases: [PaintedField; 11] = [
+        ("input", &[], [154.0, 19.0], field, 0.5, 5.0),
+        ("textarea", &[], [152.0, 32.0], field, 0.5, 5.0),
+        (
+            "input",
+            &[("disabled", "")],
+            [152.0, 19.0],
+            [255, 255, 255, 128],
+            0.5,
+            5.0,
+        ),
+        (
+            "input",
+            &[("type", "search")],
+            [154.0, 19.0],
+            [238, 238, 239, 255],
+            1.0,
+            9.5,
+        ),
+        (
+            "input",
+            &[("type", "search")],
+            [37.0, 60.0],
+            [238, 238, 239, 255],
+            1.0,
+            5.55,
+        ),
+        ("select", &[], [81.0, 20.0], [233, 233, 234, 255], 1.0, 10.0),
+        (
+            "input",
+            &[("type", "checkbox")],
+            [16.0, 16.0],
+            [0; 4],
+            1.0,
+            5.5,
+        ),
+        (
+            "input",
+            &[("type", "checkbox"), ("style", "background: red")],
+            [32.0, 32.0],
+            [0; 4],
+            1.0,
+            11.0,
+        ),
+        (
+            "input",
+            &[("type", "radio")],
+            [16.0, 16.0],
+            [0; 4],
+            1.0,
+            8.0,
+        ),
+        (
+            "input",
+            &[("type", "range"), ("style", "border: 2px solid red")],
+            [129.0, 16.0],
+            [0; 4],
+            1.0,
+            0.0,
+        ),
+        (
+            "input",
+            &[("style", "color-scheme: dark")],
+            [154.0, 19.0],
+            [0, 0, 0, 255],
+            0.5,
+            5.0,
+        ),
+    ];
+    for (tag, attrs, size, fill, ring, radius) in cases {
+        let (mut core, id) = apple_control(tag, attrs);
+        core.frame(id);
+        let style = core.style(id).expect("style").clone();
+        let look = core.theme(id, &style, size).expect("look");
+        let actual = [look.fill.r, look.fill.g, look.fill.b, look.fill.a]
+            .map(|part| (part * 255.0).round() as u8);
+        assert_eq!(actual, fill, "{tag} {attrs:?}");
+        assert!(
+            (look.radius - radius).abs() < 0.01 && (look.ring - ring).abs() < 0.01,
+            "{tag} {attrs:?}: {look:?}"
+        );
+    }
+    for (tag, style) in [
+        ("input", "border: 0"),
+        ("textarea", "background: red"),
+        ("input", "border-radius: 4px"),
+        ("input", "appearance: none"),
+    ] {
+        let (mut core, id) = apple_control(tag, &[("style", style)]);
+        core.frame(id);
+        let computed = core.style(id).expect("style").clone();
+        assert!(
+            core.theme(id, &computed, [154.0, 19.0]).is_none(),
+            "{tag} {style}"
+        );
+    }
+}
+
+#[test]
+fn ios_controls_sit_on_the_line_as_in_safari() {
+    let mut b = Builder::new();
+    let line = b.element("div", &[]);
+    b.text(line, "Text");
+    let controls = ["range", "checkbox", "radio", "color"]
+        .map(|kind| b.child(line, "input", &[("type", kind)]));
+    let bare = b.child(
+        line,
+        "input",
+        &[("type", "checkbox"), ("style", "appearance: none")],
+    );
+    let mut core = b.core();
+    core.set_env(Env {
+        profile: Profile::Ios,
+        ..core.env()
+    });
+    let mut bottom = |id| {
+        let frame = core.absolute_frame(id).expect("frame");
+        frame.y + frame.height
+    };
+    let baseline = bottom(controls[0]);
+    let actual = controls.map(|id| bottom(id) - baseline);
+    assert_eq!(actual, [0.0, 2.0, 2.0, 5.0]);
+    assert_eq!(bottom(bare) - baseline, -3.0);
 }

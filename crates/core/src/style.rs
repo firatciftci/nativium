@@ -6103,6 +6103,66 @@ const BARE_BUTTON: [(Profile, &str, &str, &str); 5] = [
     ),
 ];
 
+const BARE_FIELD: [(Profile, &str, &str, &str); 4] = [
+    (
+        Profile::Ios,
+        "padding-top",
+        "round(to-zero, 0.25em, 1px)",
+        "0.2em",
+    ),
+    (
+        Profile::Ios,
+        "padding-right",
+        "round(to-zero, 0.5em, 1px)",
+        "0.5em",
+    ),
+    (
+        Profile::Ios,
+        "padding-bottom",
+        "round(to-zero, 0.25em, 1px)",
+        "0.3em",
+    ),
+    (
+        Profile::Ios,
+        "padding-left",
+        "round(to-zero, 0.5em, 1px)",
+        "0.5em",
+    ),
+];
+
+const BARE_AREA: [(Profile, &str, &str, &str); 4] = [
+    (
+        Profile::Ios,
+        "padding-top",
+        "round(to-zero, 0.25em, 1px)",
+        "2px",
+    ),
+    BARE_FIELD[1],
+    (
+        Profile::Ios,
+        "padding-bottom",
+        "round(to-zero, 0.25em, 1px)",
+        "2px",
+    ),
+    BARE_FIELD[3],
+];
+
+const BARE_SELECT: [(Profile, &str, &str, &str); 3] = [
+    (
+        Profile::Ios,
+        "padding-right",
+        "round(to-zero, 0.5em, 1px)",
+        "0.4em",
+    ),
+    (
+        Profile::Ios,
+        "padding-left",
+        "round(to-zero, 0.5em, 1px)",
+        "0.4em",
+    ),
+    BARE_BUTTON[4],
+];
+
 const BARE_CHOOSER: [(Profile, &str, &str, &str); 8] = [
     (Profile::Android, "overflow-x", "visible", "clip"),
     (Profile::Android, "overflow-y", "visible", "clip"),
@@ -6170,6 +6230,52 @@ fn size_native_button(style: &mut ComputedStyle, vertical: bool) {
         .filter(|own| own.is_absolute())
         .map_or(0.0, |own| own.px);
     *least = Some(Len::px(own.max(style.font_size * 20.0 / 11.0)));
+}
+
+const PILL: f32 = 9999.0;
+
+fn size_native_select(style: &mut ComputedStyle, vertical: bool, own_radius: bool) {
+    let zoom = style.effective_zoom;
+    let block = if vertical { style.width } else { style.height };
+    let least = if block.is_some() {
+        15.0
+    } else {
+        (style.font_size / zoom * 20.0 / 11.0).trunc().max(15.0)
+    };
+    let least = Some(Len::px(least * zoom));
+    if vertical {
+        style.min_width = least;
+    } else {
+        style.min_height = least;
+    }
+    style.line_height = LineHeight::Normal;
+    if own_radius
+        || style
+            .paint
+            .images
+            .iter()
+            .any(|image| *image != crate::paint::Image::None)
+    {
+        return;
+    }
+    let radius = block
+        .filter(|block| block.is_absolute() && block.px >= 45.0 * zoom)
+        .map_or(PILL, |block| block.px * 0.175);
+    style.border_radius = [[Len::px(radius); 2]; 4];
+}
+
+fn keep_size(style: &mut ComputedStyle) {
+    for (size, least) in [
+        (style.width, &mut style.min_width),
+        (style.height, &mut style.min_height),
+    ] {
+        if let Some(size) = size.filter(|size| size.is_absolute()) {
+            let own = least
+                .filter(|own| own.is_absolute())
+                .map_or(0.0, |own| own.px);
+            *least = Some(Len::px(own.max(size.px)));
+        }
+    }
 }
 
 fn size_native_switch(style: &mut ComputedStyle, vertical: bool) {
@@ -8940,6 +9046,15 @@ impl Styler {
             Some(Native::Button | Native::Submit) if !has_look || author_box => {
                 bare_control(&mut declared, &authored, &BARE_BUTTON, env.profile);
             }
+            Some(Native::Field | Native::Search) if !has_look || author_box => {
+                bare_control(&mut declared, &authored, &BARE_FIELD, env.profile);
+            }
+            Some(Native::Area) if !has_look || author_box => {
+                bare_control(&mut declared, &authored, &BARE_AREA, env.profile);
+            }
+            Some(Native::Select) if !has_look => {
+                bare_control(&mut declared, &authored, &BARE_SELECT, env.profile);
+            }
             _ => {}
         }
         let mut style = match all.as_deref() {
@@ -9197,6 +9312,18 @@ impl Styler {
                 Some(Native::Switch) => {
                     drop_shadows(&mut style);
                     size_native_switch(&mut style, mode.vertical());
+                }
+                Some(
+                    Native::Field | Native::Area | Native::Search | Native::Range | Native::Color,
+                ) if !author_box => drop_shadows(&mut style),
+                Some(Native::Select) => {
+                    let own = authored.iter().any(|name| name.ends_with("-radius"));
+                    drop_shadows(&mut style);
+                    size_native_select(&mut style, mode.vertical(), own);
+                }
+                Some(Native::Toggle) => {
+                    drop_shadows(&mut style);
+                    keep_size(&mut style);
                 }
                 _ => {}
             }

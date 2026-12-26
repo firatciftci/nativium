@@ -66,6 +66,7 @@ struct FieldConfig: Equatable {
   var color: UIColor
   var align: NSTextAlignment
   var kern: CGFloat
+  var isArea: Bool
   var language: String
   var caret: UIColor
   var placeholder: String
@@ -92,6 +93,7 @@ struct FieldConfig: Equatable {
     let hint = attribute("enterkeyhint")?.lowercased()
     let plain = ["email", "url", "password"].contains(type)
 
+    self.isArea = isArea
     self.font = font
     color = UIColor(snColor: node.color)
     align = [.natural, .center, .right, .justified][Int(min(node.textAlign, 3))]
@@ -152,20 +154,27 @@ struct FieldConfig: Equatable {
   var paragraph: NSParagraphStyle {
     let style = NSMutableParagraphStyle()
     style.alignment = align
+    if !isArea { style.lineBreakMode = .byClipping }
     return style
   }
 
   var attributes: Dictionary<NSAttributedString.Key, Any> {
-    localized([.font: font, .foregroundColor: color, .kern: kern, .paragraphStyle: paragraph])
+    styled(font, color, kern)
   }
 
   var placeholderAttributes: Dictionary<NSAttributedString.Key, Any> {
-    localized([.font: placeholderFont, .foregroundColor: placeholderColor, .kern: placeholderKern, .paragraphStyle: paragraph])
+    styled(placeholderFont, placeholderColor, placeholderKern)
   }
 
-  private func localized(_ attributes: Dictionary<NSAttributedString.Key, Any>) -> Dictionary<NSAttributedString.Key, Any> {
-    guard !language.isEmpty else { return attributes }
-    return attributes.merging([NSAttributedString.Key(kCTLanguageAttributeName as String): language]) { $1 }
+  private func styled(
+    _ font: UIFont, _ color: UIColor, _ kern: CGFloat
+  ) -> Dictionary<NSAttributedString.Key, Any> {
+    var attributes: Dictionary<NSAttributedString.Key, Any> = [
+      .font: font, .foregroundColor: color, .paragraphStyle: paragraph,
+    ]
+    if kern != 0 { attributes[.kern] = kern }
+    if !language.isEmpty { attributes[NSAttributedString.Key(kCTLanguageAttributeName as String)] = language }
+    return attributes
   }
 
   func keyboardDiffers(from other: FieldConfig?) -> Bool {
@@ -204,6 +213,10 @@ protocol TextControl: UIView, UITextInput {
 }
 
 extension TextControl {
+  fileprivate var boxFrame: CGRect {
+    superview.map { UIAccessibility.convertToScreenCoordinates($0.bounds, in: $0) } ?? .zero
+  }
+
   var marked: NSRange {
     guard let range = markedTextRange else { return NSRange(location: NSNotFound, length: 0) }
     return NSRange(
@@ -319,6 +332,7 @@ final class TextField: UITextField, UITextFieldDelegate, TextControl {
     smartInsertDeleteType = .no
     borderStyle = .none
     backgroundColor = .clear
+    clipsToBounds = true
     addTarget(self, action: #selector(changed), for: .editingChanged)
   }
 
@@ -333,6 +347,11 @@ final class TextField: UITextField, UITextFieldDelegate, TextControl {
   }
 
   var isUsable: Bool { isEnabled }
+
+  override var accessibilityFrame: CGRect {
+    get { boxFrame }
+    set {}
+  }
 
   override var accessibilityValue: String? {
     get {
@@ -424,10 +443,12 @@ final class TextField: UITextField, UITextFieldDelegate, TextControl {
   }
 
   func textFieldDidBeginEditing(_ textField: UITextField) {
+    clipsToBounds = false
     owner?.textControlDidBeginEditing(self)
   }
 
   func textFieldDidEndEditing(_ textField: UITextField) {
+    clipsToBounds = true
     owner?.textControlDidEndEditing(self)
   }
 }
@@ -469,6 +490,20 @@ final class TextArea: UITextView, UITextViewDelegate, TextControl {
   }
 
   var isUsable: Bool { config?.isDisabled != true }
+
+  override var accessibilityFrame: CGRect {
+    get { boxFrame }
+    set {}
+  }
+
+  override var accessibilityTraits: UIAccessibilityTraits {
+    get {
+      isUsable
+        ? super.accessibilityTraits
+        : super.accessibilityTraits.subtracting(.staticText).union([.notEnabled, traitTextEntry])
+    }
+    set { super.accessibilityTraits = newValue }
+  }
 
   override var accessibilityValue: String? {
     get {
@@ -584,73 +619,171 @@ final class TextArea: UITextView, UITextViewDelegate, TextControl {
 }
 
 struct ToggleLook: Equatable {
+  var size: CGSize
+  var scale: CGFloat
   var isRadio: Bool
   var isChecked: Bool
   var isMixed: Bool
   var isDisabled: Bool
   var isDark: Bool
+  var hasDarkMark: Bool
   var accent: CGColor
 }
 
 final class ToggleLayer: CALayer {
+  private let box = CALayer()
+  private let mark = CAShapeLayer()
+
   var look: ToggleLook? {
     didSet {
-      if look != oldValue { setNeedsDisplay() }
+      if look != oldValue { update() }
     }
   }
 
-  override func draw(in context: CGContext) {
-    guard let look else { return }
-    let side = min(bounds.width, bounds.height)
-    guard side > 0 else { return }
-    let box = CGRect(x: (bounds.width - side) / 2, y: (bounds.height - side) / 2, width: side, height: side)
-    let stroke = side * 0.096
-    let radius = side * 0.31
-    let gray = CGColor(srgbRed: 138 / 255, green: 138 / 255, blue: 142 / 255, alpha: 1)
-    let well =
-      look.isDark ? CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1) : CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
-    let white = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
+  override init() {
+    super.init()
+    mark.lineCap = .round
+    mark.lineJoin = .round
+    addSublayer(box)
+    addSublayer(mark)
+  }
 
-    UIGraphicsPushContext(context)
-    defer { UIGraphicsPopContext() }
-    context.setAlpha(look.isDisabled ? 0.5 : 1)
-    let shape = { (rect: CGRect, corner: CGFloat) in
-      look.isRadio ? UIBezierPath(ovalIn: rect) : UIBezierPath(roundedRect: rect, cornerRadius: corner)
+  override init(layer: Any) {
+    super.init(layer: layer)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) is not supported")
+  }
+
+  private func update() {
+    guard let look else { return }
+    let side = min(look.size.width, look.size.height)
+    let ground: CGFloat = look.isDark ? 0 : 1
+    let strength = look.isDisabled ? 0.5 : 1
+    let isOn = look.isChecked || look.isMixed
+    let border = systemColor(.secondaryLabel, isDark: look.isDark)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    box.frame = CGRect(
+      x: (look.size.width - side) / 2, y: (look.size.height - side) / 2, width: side, height: side)
+    box.contentsScale = look.scale
+    box.cornerCurve = look.isRadio ? .circular : .continuous
+    box.cornerRadius = look.isRadio ? side / 2 : side * 5.5 / 16
+    box.backgroundColor = isOn ? blend(look.accent, over: ground, by: strength) : CGColor(gray: ground, alpha: 1)
+    box.borderWidth = isOn ? 0 : 1.5
+    box.borderColor = border.copy(alpha: border.alpha * strength)
+    mark.frame = box.frame
+    mark.contentsScale = look.scale
+    mark.path = isOn ? path(look, side: side) : nil
+    mark.lineWidth = side * 0.11055
+    let color = CGColor(gray: look.hasDarkMark ? 0 : 1, alpha: strength)
+    let isStroked = !look.isMixed && !look.isRadio
+    mark.fillColor = isStroked ? nil : color
+    mark.strokeColor = isStroked ? color : nil
+    CATransaction.commit()
+  }
+
+  private func path(_ look: ToggleLook, side: CGFloat) -> CGPath {
+    let box = CGRect(x: 0, y: 0, width: side, height: side)
+    if look.isMixed {
+      let dash = box.insetBy(dx: side * 0.296875, dy: side * 0.421875)
+      return CGPath(
+        roundedRect: dash, cornerWidth: dash.height / 2, cornerHeight: dash.height / 2, transform: nil)
     }
-    if look.isChecked || look.isMixed {
-      context.setFillColor(look.accent)
-      shape(box, radius).fill()
-      context.setFillColor(white)
-      if look.isMixed {
-        let dash = UIBezierPath()
-        dash.move(to: CGPoint(x: box.minX + side * 0.26, y: box.midY))
-        dash.addLine(to: CGPoint(x: box.maxX - side * 0.26, y: box.midY))
-        dash.lineWidth = side * 0.13
-        dash.lineCapStyle = .round
-        context.setStrokeColor(white)
-        dash.stroke()
-      } else if look.isRadio {
-        let dot = side * 0.3
-        UIBezierPath(ovalIn: CGRect(x: box.midX - dot / 2, y: box.midY - dot / 2, width: dot, height: dot)).fill()
-      } else {
-        let check = UIBezierPath()
-        check.move(to: CGPoint(x: box.minX + side * 0.24, y: box.minY + side * 0.54))
-        check.addLine(to: CGPoint(x: box.minX + side * 0.43, y: box.minY + side * 0.76))
-        check.addLine(to: CGPoint(x: box.minX + side * 0.76, y: box.minY + side * 0.27))
-        check.lineWidth = side * 0.13
-        check.lineCapStyle = .round
-        check.lineJoinStyle = .round
-        context.setStrokeColor(white)
-        check.stroke()
+    if look.isRadio { return CGPath(ellipseIn: box.insetBy(dx: side * 0.35, dy: side * 0.35), transform: nil) }
+    let check = CGMutablePath()
+    check.addLines(
+      between: [CGPoint(x: 0.265, y: 0.5405), CGPoint(x: 0.439, y: 0.746), CGPoint(x: 0.735, y: 0.2998)],
+      transform: CGAffineTransform(scaleX: side, y: side))
+    return check
+  }
+}
+
+private func systemColor(_ color: UIColor, isDark: Bool) -> CGColor {
+  color.resolvedColor(with: UITraitCollection(userInterfaceStyle: isDark ? .dark : .light)).cgColor
+}
+
+private func blend(_ color: CGColor, over ground: CGFloat, by opacity: CGFloat) -> CGColor {
+  var (red, green, blue, alpha): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
+  UIColor(cgColor: color).getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+  let share = alpha * opacity
+  let mix = { (value: CGFloat) in value * share + ground * (1 - share) }
+  return CGColor(srgbRed: mix(red), green: mix(green), blue: mix(blue), alpha: 1)
+}
+
+struct ControlGlyph {
+  var path: CGPath
+  var width: CGFloat
+  var color: CGColor
+
+  @MainActor
+  init?(_ node: Node, size: CGSize) {
+    let em = node.textStyle.size
+    let inset = node.contentInset
+    let drawn = CGMutablePath()
+    switch node.control {
+    case 5, 6:
+      let scale = em * 0.55 / 14.4618
+      let x = node.rtl ? inset.left : size.width - inset.right - em * 0.55
+      let at = CGAffineTransform(translationX: x, y: size.height / 2 - 10.08615 * scale).scaledBy(x: scale, y: scale)
+      for (end, tip) in [(6.72, 1.19), (13.44, 18.97)] {
+        drawn.addLines(
+          between: [CGPoint(x: 1.32, y: end), CGPoint(x: 7.05, y: tip), CGPoint(x: 12.78, y: end)], transform: at)
       }
-    } else {
-      let ring = shape(box.insetBy(dx: stroke / 2, dy: stroke / 2), radius - stroke / 2)
-      context.setFillColor(well)
-      ring.fill()
-      context.setStrokeColor(gray)
-      ring.lineWidth = stroke
-      ring.stroke()
+      width = 2.645 * scale
+      color = systemColor(node.disabled ? .tertiaryLabel : .label, isDark: node.isDark)
+    case 9:
+      let scale = em / 73
+      let x = node.rtl ? size.width - inset.right + em * 0.36 : inset.left - em * 1.36
+      let at = CGAffineTransform(translationX: x, y: (inset.top + size.height - inset.bottom - em) / 2)
+        .scaledBy(x: scale, y: scale)
+      drawn.addEllipse(in: CGRect(x: 3.6377, y: 3.6377, width: 52.0997, height: 52.0997), transform: at)
+      drawn.addLines(between: [CGPoint(x: 49, y: 49.6), CGPoint(x: 67.4, y: 68)], transform: at)
+      width = 8 * scale
+      let shade: CGFloat = node.isDark ? 1 : 76 / 255
+      color = CGColor(srgbRed: shade, green: shade, blue: shade, alpha: node.disabled ? 0.5 : 1)
+    default: return nil
     }
+    path = drawn
+  }
+}
+
+@MainActor
+enum ColorRing {
+  private static let width: CGFloat = 3
+  private static let stops: Array<Array<CGFloat>> = [
+    [1, 0, 0, 1], [0.98, 0, 1, 1], [0, 0.64, 1, 1], [0.26, 1, 0, 1], [1, 0.96, 0, 1], [1, 0, 0, 1],
+  ]
+
+  static func make() -> CAGradientLayer {
+    let ring = CAGradientLayer()
+    ring.type = .conic
+    ring.startPoint = CGPoint(x: 0.5, y: 0.5)
+    ring.endPoint = CGPoint(x: 1, y: 0.5)
+    if let space = CGColorSpace(name: CGColorSpace.displayP3) {
+      ring.colors = stops.compactMap { CGColor(colorSpace: space, components: $0) }
+    }
+    let mask = CAShapeLayer()
+    mask.fillColor = nil
+    mask.strokeColor = CGColor(gray: 0, alpha: 1)
+    mask.lineWidth = width
+    mask.masksToBounds = true
+    ring.mask = mask
+    return ring
+  }
+
+  static func fit(_ ring: CAGradientLayer, to size: CGSize) {
+    let side = max(size.width, size.height)
+    let origin = CGPoint(x: (size.width - side) / 2, y: (size.height - side) / 2)
+    ring.frame = CGRect(origin: origin, size: CGSize(width: side, height: side))
+    guard let mask = ring.mask as? CAShapeLayer else { return }
+    mask.frame = CGRect(origin: CGPoint(x: -origin.x, y: -origin.y), size: size)
+    mask.contentsScale = ring.contentsScale
+    let turned = CGRect(
+      x: (size.width - size.height) / 2, y: (size.height - size.width) / 2, width: size.height, height: size.width)
+    mask.path = CGPath(ellipseIn: turned.insetBy(dx: width / 2, dy: width / 2), transform: nil)
   }
 }
 
@@ -706,12 +839,9 @@ final class SwitchLayer: CALayer {
     let size = CGSize(width: width * 36 / 64, height: height - 2 * margin)
     let isAtEnd = look.isOn != look.isMirrored
     let along = isAtEnd ? width - margin - size.width / 2 : margin + size.width / 2
-    let traits = UITraitCollection.current.modifyingTraits {
-      $0.userInterfaceStyle = look.isDark ? .dark : .light
-    }
     let ground: CGFloat = look.isDark ? 0 : 1
-    let color = { (value: UIColor) in value.resolvedColor(with: traits).cgColor }
-    let fill = look.isOn ? look.accent.cgColor ?? color(.systemGreen) : color(.tertiaryLabel)
+    let fill = look.isOn ? look.accent.cgColor ?? systemColor(.systemGreen, isDark: look.isDark)
+      : systemColor(.tertiaryLabel, isDark: look.isDark)
     let shown = blend(fill, over: ground, by: look.isDisabled ? 0.5 : 1)
     let position = look.isVertical ? CGPoint(x: height / 2, y: along) : CGPoint(x: along, y: height / 2)
     if let old, old.isOn != look.isOn {
@@ -742,14 +872,6 @@ final class SwitchLayer: CALayer {
     thumb.position = position
     thumb.shadowOpacity = look.isOn && look.isDark && look.accent.a > 0 && look.accent.luminance > 0.505 ? 0.72 : 0.12
     CATransaction.commit()
-  }
-
-  private func blend(_ color: CGColor, over ground: CGFloat, by opacity: CGFloat) -> CGColor {
-    var (red, green, blue, alpha): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
-    UIColor(cgColor: color).getRed(&red, green: &green, blue: &blue, alpha: &alpha)
-    let share = alpha * opacity
-    let mix = { (value: CGFloat) in value * share + ground * (1 - share) }
-    return CGColor(srgbRed: mix(red), green: mix(green), blue: mix(blue), alpha: 1)
   }
 }
 

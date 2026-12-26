@@ -200,11 +200,11 @@ struct Node {
 
   var wantsClipper: Bool { clips && kind == .box }
 
-  var isTextControl: Bool { control == 1 || control == 2 }
+  var isTextControl: Bool { [1, 2, 9].contains(control) }
 
   var kind: ViewKind {
-    if control == 1 { return .field }
     if control == 2 { return .area }
+    if isTextControl { return .field }
     if scroll != 0, id != 0 { return .scroller }
     if [3, 4, 7, 8].contains(control) { return .toggle }
     if !image.isEmpty { return .image }
@@ -354,14 +354,14 @@ final class NodeView: UIView {
   private static var dirty: Array<NodeView> = []
   private static var isScheduled = false
   private static var backdropPass: CFRunLoopObserver?
-  private static let menuArrowBox: CGFloat = 15
   static let backdrops = NSHashTable<NodeView>.weakObjects()
   static let textClips = NSHashTable<NodeView>.weakObjects()
 
   private(set) var textLayer: TextLayer?
   private var toggle: ToggleLayer?
   private var slider: SwitchLayer?
-  private var menuArrow: CAShapeLayer?
+  private var glyphLayer: CAShapeLayer?
+  private var colorRing: CAGradientLayer?
   private var imageClip: CALayer?
   private var imageLayer: CALayer?
   private var shadowLayer: ShadowLayer?
@@ -857,15 +857,14 @@ final class NodeView: UIView {
     if node.visible, node.appearance, node.control == 3 || node.control == 4 {
       let toggle = self.toggle ?? ToggleLayer()
       if self.toggle == nil {
-        toggle.needsDisplayOnBoundsChange = true
         layer.addSublayer(toggle)
         self.toggle = toggle
       }
-      toggle.contentsScale = scale
       toggle.frame = CGRect(origin: .zero, size: size)
       toggle.look = ToggleLook(
-        isRadio: node.control == 4, isChecked: node.checked, isMixed: node.control == 3 && node.indeterminate,
+        size: size, scale: scale, isRadio: node.control == 4, isChecked: node.checked, isMixed: node.control == 3 && node.indeterminate,
         isDisabled: node.disabled, isDark: node.isDark,
+        hasDarkMark: node.accent.luminance > 0.505,
         accent: node.accent.cgColor ?? (node.isDark ? tint.dark : tint.light))
     } else {
       toggle?.removeFromSuperlayer()
@@ -887,38 +886,36 @@ final class NodeView: UIView {
       slider = nil
     }
 
-    if node.visible, node.appearance, node.control == 5 || node.control == 6 {
-      let arrow = menuArrow ?? CAShapeLayer()
-      if menuArrow == nil {
-        arrow.fillColor = nil
-        arrow.lineCap = .butt
-        arrow.lineJoin = .miter
-        layer.addSublayer(arrow)
-        menuArrow = arrow
+    if node.visible, node.appearance, let glyph = ControlGlyph(node, size: size) {
+      let drawn = glyphLayer ?? CAShapeLayer()
+      if glyphLayer == nil {
+        drawn.fillColor = nil
+        drawn.lineCap = .round
+        drawn.lineJoin = .round
+        layer.addSublayer(drawn)
+        glyphLayer = drawn
       }
-      let box = Self.menuArrowBox
-      let scaled = (box * scale).rounded()
-      let width = scale < scaled / box ? scaled : box * scale
-      let arrowSize = Int(8 * width / box)
-      let device = { (points: CGFloat) in Int(points * scale) }
-      let left = node.rtl
-        ? Int(CGFloat(device(node.borderWidths[3])) + (width - CGFloat(arrowSize)) / 2)
-        : Int(CGFloat(device(size.width) - device(node.borderWidths[1])) - (width + CGFloat(arrowSize)) / 2)
-      let height = arrowSize / 2
-      let top = device(size.height) / 2 - height / 2
-      let point = { (x: Int, y: Int) in CGPoint(x: CGFloat(x) / scale, y: CGFloat(y) / scale) }
-      let path = CGMutablePath()
-      path.move(to: point(left, top))
-      path.addLine(to: point(left + arrowSize / 2, top + height))
-      path.addLine(to: point(left + arrowSize, top))
-      arrow.lineWidth = 2 / scale
-      arrow.contentsScale = scale
-      arrow.frame = CGRect(origin: .zero, size: size)
-      arrow.path = path
-      arrow.strokeColor = node.color.cgColor
+      drawn.contentsScale = scale
+      drawn.frame = CGRect(origin: .zero, size: size)
+      drawn.path = glyph.path
+      drawn.lineWidth = glyph.width
+      drawn.strokeColor = glyph.color
     } else {
-      menuArrow?.removeFromSuperlayer()
-      menuArrow = nil
+      glyphLayer?.removeFromSuperlayer()
+      glyphLayer = nil
+    }
+
+    if node.visible, node.control == 10 {
+      let ring = colorRing ?? ColorRing.make()
+      if colorRing == nil {
+        layer.insertSublayer(ring, at: 0)
+        colorRing = ring
+      }
+      ring.contentsScale = scale
+      ColorRing.fit(ring, to: size)
+    } else {
+      colorRing?.removeFromSuperlayer()
+      colorRing = nil
     }
 
     blendMode = Self.blendModes[Int(min(node.blend, 17))]

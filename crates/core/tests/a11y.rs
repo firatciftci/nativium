@@ -1,3 +1,4 @@
+use nativium_core::parts::Region;
 use nativium_core::style::Env;
 use nativium_core::text::Ahem;
 use nativium_core::tree::{BODY, HTML};
@@ -620,4 +621,34 @@ fn table_cells_carry_their_spans() {
         (node.row_span(), node.column_span())
     });
     assert_eq!(spans, [(None, Some(2)), (Some(3), None), (None, Some(4))]);
+}
+
+#[test]
+fn a_meter_that_names_its_ranges_says_which_one_it_is_in() {
+    let mut ops = Ops::new();
+    let ranges = [("low", "0.7"), ("high", "0.8"), ("optimum", "0.9")];
+    let plain = ops.element(BODY, "meter", &[("value", "0.6")]);
+    let levels = ["0.6", "0.75", "0.85"].map(|value| {
+        let attrs = [&[("value", value)][..], &ranges[..]].concat();
+        ops.element(BODY, "meter", &attrs)
+    });
+    let mut core = ops.core();
+    assert_eq!(core.accessibility().side(plain).gauge, None);
+    assert_eq!(
+        levels.map(|id| core.accessibility().side(id).gauge),
+        [
+            Some(Region::EvenLessGood),
+            Some(Region::Suboptimum),
+            Some(Region::Optimum)
+        ]
+    );
+    core.accessibility_changes();
+    let mut ops = Ops::new();
+    ops.attr(levels[0], "value", "0.9");
+    ops.flush(&mut core);
+    assert_eq!(core.accessibility_changes().nodes, vec![levels[0]]);
+    assert_eq!(
+        core.accessibility().side(levels[0]).gauge,
+        Some(Region::Optimum)
+    );
 }

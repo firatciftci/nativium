@@ -11,6 +11,7 @@ use crate::style::{
     BorderStyle, ComputedStyle, Display, Env, LineHeight, ObjectFit, Placeholder, TextAlign,
 };
 use crate::text::{Measured, TextMeasurer};
+use crate::theme::Native;
 use crate::tree::State;
 use crate::values::ColorValue;
 use crate::values::Rgba;
@@ -388,6 +389,8 @@ pub const MENU_LIST: u8 = 5;
 pub const MENU_LIST_BUTTON: u8 = 6;
 pub const SWITCH: u8 = 7;
 pub const VERTICAL_SWITCH: u8 = 8;
+pub const SEARCH_FIELD: u8 = 9;
+pub const COLOR_WELL: u8 = 10;
 
 #[repr(C)]
 pub struct SnPaint {
@@ -1027,8 +1030,19 @@ fn node_of(
         None
     };
     let ring = |side: usize| match theme {
-        Some(theme) if theme.border.is_some() => border(side).min(crate::device::line_width(1.0)),
+        Some(theme) if theme.border.is_some() => border(side).min(theme.ring),
         _ => border(side),
+    };
+    let native = is_box
+        .then(|| core.apple_native(node.node, style))
+        .flatten()
+        .filter(|_| !style.author_box);
+    let icon_side = if native != Some(Native::Search) {
+        None
+    } else if crate::layout::writing::Mode::of(style).vertical() {
+        Some(0)
+    } else {
+        Some(if style.rtl { 1 } else { 3 })
     };
     let overflow_clip = is_box.then(|| core.overflow_clip(node, style)).flatten();
     let mut out = SnNode {
@@ -1123,7 +1137,12 @@ fn node_of(
                 if is_cut(side) {
                     0.0
                 } else {
-                    node.padding[side] + border(side) - ring(side)
+                    let icon = if icon_side == Some(side) {
+                        crate::theme::SEARCH_ICON * style.font_size
+                    } else {
+                        0.0
+                    };
+                    node.padding[side] + border(side) - ring(side) + icon
                 }
             })
         },
@@ -1153,6 +1172,10 @@ fn node_of(
             } else {
                 SWITCH
             }
+        } else if native == Some(Native::Search) {
+            SEARCH_FIELD
+        } else if native == Some(Native::Color) {
+            COLOR_WELL
         } else {
             control.map_or(
                 match (menu, style.author_box) {
@@ -1172,10 +1195,10 @@ fn node_of(
             && match control {
                 Some(Control::Checkbox | Control::Radio) => true,
                 Some(_) => theme.is_some(),
-                None => menu,
+                None => menu || native == Some(Native::Color),
             },
         accent: style.accent_color.map_or(transparent, |color| {
-            if is_switch {
+            if is_switch || native == Some(Native::Toggle) {
                 crate::theme::tint(style).into()
             } else {
                 color.resolve(style.color).into()
@@ -1196,7 +1219,13 @@ fn node_of(
         ),
         caret_color: style
             .caret_color
-            .unwrap_or(ColorValue::Current)
+            .unwrap_or_else(|| {
+                if core.env().profile == crate::style::Profile::Ios {
+                    ColorValue::Rgba(crate::theme::apple("-apple-system-blue", style.dark))
+                } else {
+                    ColorValue::Current
+                }
+            })
             .resolve(style.color)
             .into(),
         dark: style.dark,

@@ -54,6 +54,8 @@ private let flagInline: UInt32 = 1 << 11
 private let flagStitchBreak: UInt32 = 1 << 12
 private let flagListItem: UInt32 = 1 << 13
 private let flagEditable: UInt32 = 1 << 14
+private let gaugeShift: UInt32 = 16
+private let gaugeLevels = ["optimal value", "suboptimal value", "critical value"]
 private let pseudoBit: UInt32 = 0x4000_0000
 private let actionFocus: UInt32 = 1 << 1
 private let actionScrollDown: UInt32 = 1 << 11
@@ -99,7 +101,7 @@ private let webCore = Bundle(identifier: "com.apple.WebCore")
 private func webKitString(_ key: String) -> String {
   webCore?.localizedString(forKey: key, value: key, table: nil) ?? key
 }
-private let traitTextEntry = UIAccessibilityTraits(rawValue: 1 << 18)
+let traitTextEntry = UIAccessibilityTraits(rawValue: 1 << 18)
 private let traitRadio = UIAccessibilityTraits(rawValue: 1 << 20)
 private let traitPopUp = UIAccessibilityTraits(rawValue: 1 << 40)
 private let traitMenuItem = UIAccessibilityTraits(rawValue: 1 << 52)
@@ -337,7 +339,9 @@ final class AXElement: UIAccessibilityElement {
       case .adjustable, .progress:
         if !item.value.isEmpty { return item.value }
         guard let number = item.numeric else { return kind == .progress ? "0" : nil }
-        return number.rounded() == number ? String(Int(number)) : String(number)
+        let text = number.rounded() == number ? String(Int(number)) : String(number)
+        let level = Int(item.flags >> gaugeShift & 3)
+        return level == 0 ? text : "\(text), \(webKitString(gaugeLevels[level - 1]))"
       case .none where model.isPopupList(item):
         return model.firstSelected(item)
       case .button where model.roleName(item.role) == "ColorWell":

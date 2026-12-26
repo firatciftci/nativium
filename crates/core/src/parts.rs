@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use crate::generated::{Content, Item};
-use crate::paint::{Direction, Gradient, Image, Shape, Size, Stop};
+use crate::paint::{Direction, Gradient, Image, Shadow, Shape, Size, Stop};
 use crate::shape::ClipShape;
 use crate::style::{BorderStyle, ComputedStyle, Display, Position, VerticalAlign};
 use crate::theme::apple;
@@ -9,6 +9,9 @@ use crate::tree::{Element, Pseudo};
 use crate::values::{self, ColorValue, Len, Rgba};
 
 pub const TRACK_LENGTH: f32 = 129.0;
+const APPLE_TRACK: f32 = 4.0;
+const APPLE_THUMB: [f32; 2] = [24.0, 16.0];
+const APPLE_SWATCH_GAP: f32 = 2.0;
 const PROGRESS_FRAME: f64 = 125.0;
 const PROGRESS_FRAMES: u32 = 20;
 const APPLE_PROGRESS_FRAME: f64 = 1000.0 / 60.0;
@@ -465,6 +468,9 @@ pub fn style(widget: Widget, pseudo: Pseudo, facts: &Facts<'_>) -> Option<Comput
             Some(apple_progress_track(facts))
         }
         (Widget::Progress, Pseudo::After) if facts.is_apple_gauge() => apple_progress_fill(facts),
+        (Widget::Range, Pseudo::Before) if facts.apple => Some(apple_range_track(facts)),
+        (Widget::Range, Pseudo::After) if facts.apple => Some(apple_range_thumb(facts)),
+        (Widget::Color, Pseudo::Before) if facts.apple => Some(apple_swatch(facts)),
         (Widget::Range, Pseudo::Before) => Some(range_track(facts)),
         (Widget::Range, Pseudo::After) => Some(range_thumb(facts)),
         (Widget::Color, Pseudo::Before) => Some(swatch(facts)),
@@ -551,16 +557,100 @@ fn range_thumb(facts: &Facts<'_>) -> ComputedStyle {
     thumb
 }
 
-fn swatch(facts: &Facts<'_>) -> ComputedStyle {
-    let mut swatch = part(facts, Display::Block);
-    let color = facts
-        .element
+fn apple_range_track(facts: &Facts<'_>) -> ComputedStyle {
+    let input = facts.style;
+    let zoom = input.effective_zoom;
+    let mut track = part(facts, Display::Block);
+    let height = (APPLE_TRACK + 2.0) * zoom;
+    track.height = Some(Len::px(height));
+    track.box_sizing = taffy::BoxSizing::BorderBox;
+    track.margin = [
+        Some(Len::px((APPLE_THUMB[1] * zoom - height) / 2.0)),
+        Some(Len::px(-edges(input, 1))),
+        Some(Len::ZERO),
+        Some(Len::px(-edges(input, 3))),
+    ];
+    if !input.appearance {
+        return track;
+    }
+    let shown = |color: Rgba| Rgba {
+        a: color.a * if facts.disabled { 0.4 } else { 1.0 },
+        ..color
+    };
+    outline(
+        &mut track,
+        zoom,
+        shown(apple("-apple-system-background", input.dark)),
+    );
+    round(&mut track, height / 2.0);
+    track.background_color =
+        ColorValue::Rgba(shown(apple("-apple-system-opaque-fill", input.dark)));
+    layers(
+        &mut track,
+        vec![Layer {
+            image: solid(shown(crate::theme::tint(input))),
+            width: pct(range_fraction(facts.element)),
+            end: input.rtl,
+            origin: PADDING_BOX,
+            clip: PADDING_BOX,
+        }],
+    );
+    track
+}
+
+fn apple_range_thumb(facts: &Facts<'_>) -> ComputedStyle {
+    let input = facts.style;
+    let zoom = input.effective_zoom;
+    let [width, height] = APPLE_THUMB.map(|side| side * zoom);
+    let mut thumb = part(facts, Display::Block);
+    let fraction = range_fraction(facts.element) as f32;
+    let offset = if input.rtl { 1.0 - fraction } else { fraction };
+    thumb.width = Some(Len::px(width));
+    thumb.height = Some(Len::px(height));
+    thumb.align_self = Some(taffy::AlignItems::START);
+    thumb.margin = [
+        Some(Len::px(-(height + (APPLE_TRACK + 2.0) * zoom) / 2.0)),
+        Some(Len::ZERO),
+        Some(Len::ZERO),
+        Some(px_pct(-offset * width, offset * 100.0)),
+    ];
+    round(&mut thumb, height / 2.0);
+    thumb.background_color = ColorValue::Rgba(Rgba::rgb8(255, 255, 255));
+    Rc::make_mut(&mut thumb.paint).shadows = vec![Shadow {
+        x: 0.0,
+        y: 0.0,
+        blur: 2.0 * zoom,
+        spread: 0.0,
+        color: ColorValue::Rgba(gray(0, 0.24)),
+        inset: false,
+    }];
+    thumb
+}
+
+fn picked_color(element: &Element) -> Rgba {
+    element
         .attr("value")
         .and_then(|value| values::color(value.trim(), Rgba::rgb8(0, 0, 0), false))
         .map_or(Rgba::rgb8(0, 0, 0), |color| match color {
             ColorValue::Rgba(rgba) => Rgba { a: 1.0, ..rgba },
             ColorValue::Current => Rgba::rgb8(0, 0, 0),
-        });
+        })
+}
+
+fn apple_swatch(facts: &Facts<'_>) -> ComputedStyle {
+    let mut swatch = part(facts, Display::Block);
+    swatch.flex_grow = 1.0;
+    swatch.flex_basis = Some(Len::ZERO);
+    swatch.min_width = Some(Len::ZERO);
+    swatch.margin = [Some(Len::px(APPLE_SWATCH_GAP * facts.style.effective_zoom)); 4];
+    swatch.border_radius = facts.style.border_radius;
+    swatch.background_color = ColorValue::Rgba(picked_color(facts.element));
+    swatch
+}
+
+fn swatch(facts: &Facts<'_>) -> ComputedStyle {
+    let mut swatch = part(facts, Display::Block);
+    let color = picked_color(facts.element);
     swatch.flex_grow = 1.0;
     swatch.flex_basis = Some(Len::ZERO);
     swatch.min_width = Some(Len::ZERO);
@@ -910,11 +1000,17 @@ pub fn size(widget: Widget, node: &mut taffy::Style) {
     }
 }
 
-pub fn baseline(widget: Widget, height: f32, inner_top: f32, inner_bottom: f32) -> Option<f32> {
+pub fn baseline(
+    widget: Widget,
+    height: f32,
+    inner_top: f32,
+    inner_bottom: f32,
+    apple: bool,
+) -> Option<f32> {
     let content = height - inner_top - inner_bottom;
     match widget {
         Widget::Range => Some(height),
-        Widget::Color => Some(inner_top + content - 4.0),
+        Widget::Color => Some(inner_top + content - if apple { APPLE_SWATCH_GAP } else { 4.0 }),
         Widget::Image | Widget::Meter | Widget::Progress => None,
     }
 }

@@ -16,8 +16,8 @@
     "ui/android-picker-confirm-label",
     "ui/ios-details-summary-a11y",
     "ui/ios-dialog-twin-a11y",
+    "ui/ios-field-a11y-tree",
     "ui/ios-file-input-a11y",
-    "ui/ios-meter-level-a11y",
     "ui/ios-navigation-bar-main",
     "ui/ios-picker-accessory-toolbar",
     "ui/ios-switch-label-a11y",
@@ -148,22 +148,6 @@
     },
     "twins": {
       "ios": {
-        "controls": {
-          "item": "ui/ios-meter-level-a11y",
-          "bug": "a meter with low, high, and optimum values doesn't say its level, where Safari adds \"critical value\" to its number",
-          "differences": [
-            "+ other \"Poor\" value=\"0.6\"",
-            "- other \"Poor\" value=\"0.6, critical value\""
-          ]
-        },
-        "controls-dark": {
-          "item": "ui/ios-meter-level-a11y",
-          "bug": "a meter with low, high, and optimum values doesn't say its level, where Safari adds \"critical value\" to its number",
-          "differences": [
-            "+ other \"Poor\" value=\"0.6\"",
-            "- other \"Poor\" value=\"0.6, critical value\""
-          ]
-        },
         "dialog": {
           "item": "ui/ios-dialog-twin-a11y",
           "bug": "the Tier 2 dialog exposes a dismiss popup, a web dialog wrapper, and its title as a header value, and its text field reports its placeholder as its value, where the SwiftUI twin exposes a static header and an empty field; the dialog is as tall as its content at the bottom of the screen and draws a plain Save button, where the twin's sheet fills the screen and tints it blue",
@@ -183,9 +167,63 @@
           "bug": "the navigation bar case exposes an extra main landmark the SwiftUI twin doesn't have",
           "differences": ["+ other \"main\""]
         },
+        "fields": {
+          "item": "ui/ios-field-a11y-tree",
+          "bug": "the tree that XCTest reads lists the text inside fields, text areas, and selects and an unnamed button in a search field in Safari only, and types a range as a slider and a color input as a color well there; VoiceOver reads the same names, values, and states",
+          "differences": [
+            "- staticText \"Words\" [staticText]",
+            "- button \"\" [button]",
+            "- staticText \"Find\" [staticText]",
+            "- staticText \"Find\" [staticText]",
+            "- staticText \"Words\" [staticText]",
+            "- staticText \"Words\" [staticText]",
+            "- staticText \"Words\" [staticText]",
+            "- staticText \"Words\" [staticText]",
+            "- other \"\" [notEnabled]",
+            "+ other \"Volume\" value=\"50\" [adjustable]",
+            "+ other \"Fixed volume\" value=\"30\" [notEnabled adjustable]",
+            "+ other \"Red volume\" value=\"80\" [adjustable]",
+            "+ other \"Tint\" value=\"blue\" [bit40]",
+            "+ other \"Fixed tint\" value=\"blue\" [notEnabled bit40]",
+            "+ other \"Square tint\" value=\"blue\" [bit40]",
+            "- slider \"Volume\" value=\"50\" [adjustable]",
+            "- slider \"Fixed volume\" value=\"30\" [notEnabled adjustable]",
+            "- slider \"Red volume\" value=\"80\" [adjustable]",
+            "- colorWell \"Tint\" value=\"blue\" [bit40]",
+            "- colorWell \"Fixed tint\" value=\"blue\" [notEnabled bit40]",
+            "- colorWell \"Square tint\" value=\"blue\" [bit40]"
+          ]
+        },
+        "fields-dark": {
+          "item": "ui/ios-field-a11y-tree",
+          "bug": "the tree that XCTest reads lists the text inside fields, text areas, and selects and an unnamed button in a search field in Safari only, and types a range as a slider and a color input as a color well there; VoiceOver reads the same names, values, and states",
+          "differences": [
+            "- staticText \"Words\" [staticText]",
+            "- button \"\" [button]",
+            "- staticText \"Find\" [staticText]",
+            "- staticText \"Find\" [staticText]",
+            "- staticText \"Words\" [staticText]",
+            "- staticText \"Words\" [staticText]",
+            "- staticText \"Words\" [staticText]",
+            "- staticText \"Words\" [staticText]",
+            "- other \"\" [notEnabled]",
+            "+ other \"Volume\" value=\"50\" [adjustable]",
+            "+ other \"Fixed volume\" value=\"30\" [notEnabled adjustable]",
+            "+ other \"Red volume\" value=\"80\" [adjustable]",
+            "+ other \"Tint\" value=\"blue\" [bit40]",
+            "+ other \"Fixed tint\" value=\"blue\" [notEnabled bit40]",
+            "+ other \"Square tint\" value=\"blue\" [bit40]",
+            "- slider \"Volume\" value=\"50\" [adjustable]",
+            "- slider \"Fixed volume\" value=\"30\" [notEnabled adjustable]",
+            "- slider \"Red volume\" value=\"80\" [adjustable]",
+            "- colorWell \"Tint\" value=\"blue\" [bit40]",
+            "- colorWell \"Fixed tint\" value=\"blue\" [notEnabled bit40]",
+            "- colorWell \"Square tint\" value=\"blue\" [bit40]"
+          ]
+        },
         "switch": {
           "item": "ui/ios-switch-label-a11y",
-          "bug": "switch labels Wi-Fi and Remember me aren't exposed as static text as Safari does, and Safari's checkbox is larger and its box includes its label",
+          "bug": "switch labels Wi-Fi and Remember me aren't exposed as static text as Safari does, and the frame of a checkbox leaves out its label, which Safari's includes",
           "differences": [
             "- staticText \"Wi-Fi\" [staticText]",
             "- staticText \"Remember me\" [staticText]",
