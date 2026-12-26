@@ -29,6 +29,7 @@ import {
   trackFromHost,
   tracks,
 } from "#web/mediastream";
+import { digest } from "#web/subtle-backend";
 
 type Dict = Record<string, unknown>;
 type Kind = "audio" | "video";
@@ -831,23 +832,21 @@ function normalized(constraints: Dict): Dict {
   return out;
 }
 
-async function hashed(raw: string): Promise<string> {
+function hashed(raw: string): string {
   if (["", "default", "communications"].includes(raw)) return raw;
-  const bytes = new TextEncoder().encode(`nativium:${raw}`);
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  const bytes = digest("SHA-256", `nativium:${raw}`);
+  if (bytes == null) throw new Error("this app has no way to hash a device id");
   let text = "";
-  for (const byte of digest) text += byte.toString(16).padStart(2, "0");
+  for (const byte of bytes) text += byte.toString(16).padStart(2, "0");
   return text;
 }
 
-async function devices(): Promise<Array<Device>> {
-  const found: Array<Device> = [];
-  for (const device of listed())
-    found.push({
-      ...device,
-      deviceId: await hashed(device.id),
-      groupId: await hashed(device.group),
-    });
+function devices(): Array<Device> {
+  const found: Array<Device> = Array.from(listed(), (device) => ({
+    ...device,
+    deviceId: hashed(device.id),
+    groupId: hashed(device.group),
+  }));
   return found;
 }
 
@@ -1013,7 +1012,7 @@ export class MediaDevices extends EventTarget {
 
   async enumerateDevices(): Promise<Array<MediaDeviceInfo>> {
     mediaDevices.slot(this);
-    const found = await devices();
+    const found = devices();
     const granted = new Map<string, boolean>();
     for (const name of ["camera", "microphone"])
       granted.set(name, (await sourceState(name, "prompt")) === "granted");
@@ -1052,7 +1051,7 @@ export class MediaDevices extends EventTarget {
     useFamily("media-capture");
     if (audio != null) await ensurePermission("microphone");
     if (video != null) await ensurePermission("camera");
-    const picks = select(await devices(), audio, video);
+    const picks = select(devices(), audio, video);
     const opened: Array<MediaStreamTrack> = [];
     for (const pick of picks) {
       const id = open(pick.device, pick.request);
@@ -1078,18 +1077,16 @@ const installed: { devices: MediaDevices | null } = { devices: null };
 function watch(target: MediaDevices): void {
   if (!hasCapture()) return;
   Capture.on("changed", () => {
-    void devices().then((list) => {
-      const known = JSON.stringify(
-        list.map((device) => [device.kind, device.deviceId, device.label]),
-      );
-      const slot = mediaDevices.slot(target);
-      const isChanged = slot.known != null && slot.known !== known;
-      slot.known = known;
-      if (!isChanged) return;
-      const event = new Event("devicechange");
-      trust(event);
-      dispatch(target, event);
-    });
+    const known = JSON.stringify(
+      devices().map((device) => [device.kind, device.deviceId, device.label]),
+    );
+    const slot = mediaDevices.slot(target);
+    const isChanged = slot.known != null && slot.known !== known;
+    slot.known = known;
+    if (!isChanged) return;
+    const event = new Event("devicechange");
+    trust(event);
+    dispatch(target, event);
   });
 }
 

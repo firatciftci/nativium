@@ -6,6 +6,7 @@ import { installWindow } from "#dom/window";
 import { headlessAudio } from "#headless-audio";
 import { canvasRun } from "#headless-canvas";
 import { headlessWebRTC } from "#headless-gl";
+import { subtle } from "#headless-subtle";
 import { headlessTracks } from "#headless-tracks";
 import { connectCanvas } from "#web/canvas-commands";
 import { ConstructedDOMException, grantActivation } from "#web/events";
@@ -15,6 +16,7 @@ import * as mediastream from "#web/mediastream";
 import * as capture from "#web/parts/capture";
 import * as webaudio from "#web/parts/webaudio";
 import * as webrtc from "#web/parts/webrtc";
+import { backends } from "#web/subtle-backend";
 import type { WptResult } from "./wasm-wpt.ts";
 import {
   completeReference,
@@ -37,6 +39,7 @@ import {
 import { inPage } from "./wpt-page.ts";
 
 installWindow();
+backends.current = subtle;
 Reflect.set(globalThis, "__nativium", {
   webrtc: headlessWebRTC,
   tracks: headlessTracks,

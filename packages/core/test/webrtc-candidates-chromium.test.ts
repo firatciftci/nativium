@@ -2,14 +2,17 @@ import vm from "node:vm";
 import { afterAll, expect, inject, it } from "vitest";
 import { installWindow } from "#dom/window";
 import { headlessWebRTC } from "#headless-gl";
+import { subtle } from "#headless-subtle";
 import { headlessTracks } from "#headless-tracks";
 import { ConstructedDOMException } from "#web/events";
 import * as mediastream from "#web/mediastream";
 import * as capture from "#web/parts/capture";
 import * as webrtc from "#web/parts/webrtc";
+import { backends } from "#web/subtle-backend";
 import { webrtcBrowser, webrtcPage } from "./webrtc-wpt.ts";
 
 installWindow();
+backends.current = subtle;
 Reflect.set(globalThis, "__nativium", {
   webrtc: headlessWebRTC,
   tracks: headlessTracks,

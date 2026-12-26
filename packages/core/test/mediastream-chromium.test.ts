@@ -2,11 +2,13 @@ import { chromium } from "playwright-core";
 import { afterAll, describe, expect, inject, it } from "vitest";
 import { installWindow } from "#dom/window";
 import { canvasRun } from "#headless-canvas";
+import { subtle } from "#headless-subtle";
 import { headlessTracks, trackBinding } from "#headless-tracks";
 import { connectCanvas } from "#web/canvas-commands";
 import { ConstructedDOMException } from "#web/events";
 import * as mediastream from "#web/mediastream";
 import * as capture from "#web/parts/capture";
+import { backends } from "#web/subtle-backend";
 import {
   capture as canvasCapture,
   devices,
@@ -15,6 +17,7 @@ import {
 } from "./fixtures/mediastream-probes.ts";
 
 installWindow();
+backends.current = subtle;
 Reflect.set(globalThis, "__nativium", { tracks: headlessTracks });
 connectCanvas(canvasRun);
 for (const name of [
