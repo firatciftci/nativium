@@ -1,6 +1,21 @@
 import Hasher from "./hasher.native.ts";
 import Lab from "./lab.native.ts";
 
+function platformText(): string {
+  const epoch = new Date(0);
+  return [
+    "cafe\u{301}".normalize("NFC").length,
+    "\u{E9}".toUpperCase(),
+    "\u{C9}".toLocaleLowerCase("en-US"),
+    "a".localeCompare("b"),
+    epoch.toLocaleString("en-US", { dateStyle: "short", timeZone: "UTC" }),
+    epoch.toDateString().length,
+    (1234.5).toLocaleString("en-US"),
+    new Intl.PluralRules("en-US").select(1),
+    /\u{E9}/iu.test("\u{C9}"),
+  ].join(" ");
+}
+
 async function hash(values: Array<number>): Promise<string> {
   let progress = 0;
   const stop = Hasher.on("progress", () => {
@@ -28,7 +43,7 @@ async function hash(values: Array<number>): Promise<string> {
   ]);
   const offered = Hasher.offer(values);
   unoffer();
-  return `${Hasher.thread} ${Hasher.sum(values)} ${digest} progress ${progress} order ${order.join(" ")} lab ${refused} offered ${offered.join(" ")}`;
+  return `${Hasher.thread} ${Hasher.sum(values)} ${digest} progress ${progress} order ${order.join(" ")} lab ${refused} offered ${offered.join(" ")} text ${platformText()}`;
 }
 
 addEventListener("message", (event: MessageEvent<Array<number>>) => {

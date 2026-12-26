@@ -980,6 +980,9 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
     }
 
     fun load() = Unit
+
+    @JvmStatic
+    private external fun nativeWithin(body: Long)
   }
 }
 

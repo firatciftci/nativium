@@ -4,6 +4,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-26: On Android, page code always runs with the app's class loader in reach
+
+- Hermes gets `normalize()`, `toUpperCase()` and `toLowerCase()` beyond ASCII, its own `localeCompare()`, its date strings, and its own `Intl` from Java classes, which it looks up on first use. (`RegExp` case folding comes from Hermes's tables.) JNI looks a class up with the class loader of the nearest Java frame. A worker's thread has no Java frame, and a callback that the looper calls has only the platform's, so the class wasn't found, and the exception ended the app inside Hermes. An app crashed when its first such call was in a worker or in a message handler.
+- `withAppClasses` runs a worker's whole thread, and each drain of messages, units, and the JavaScript thread's queue, through one static native method of `NativeHost`, so the nearest frame is always the app's. Any new native callback that runs page code goes through it too.
+- Loading the classes once, in `JNI_OnLoad`, would be shorter only inside Hermes: just its own code can fill its caches, so it needs a Hermes patch, and that patch has to name every class (one for Unicode, and `Intl`, `Collator`, `DateTimeFormat`, and `NumberFormat`). From outside it takes a JavaScript runtime at every start that calls each of these APIs.
+
 ### 2026-12-25: A release build ships the app's CSS as it was written
 
 - Lightning CSS, which Vite minifies with, changes what some rules mean. `scale: 2; transform: translateX(10px)` loses the `scale`, `transform: translateX(10px); scale: 2` becomes one `transform` in the wrong order, and a `font` shorthand moves after the longhands that followed it. The first two are fixed upstream (parcel-bundler/lightningcss#1340) but not in a release yet. The native build now sets `cssMinify: false`, so dev and release read the same sheets. The cost is the spaces in the sheets: `apps/lab`, a Tailwind app, ships 27.4 KB of CSS instead of 21.9 KB, or 5.6 KB instead of 5.2 KB compressed.

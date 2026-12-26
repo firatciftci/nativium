@@ -50,7 +50,10 @@ struct Running {
       shared->port = port;
       return std::make_unique<Native>(shared);
     };
-    platform->leaveThread = [shared = shared] { shared->isOver = true; };
+    platform->aroundThread = [shared = shared](const std::function<void()> &body) {
+      body();
+      shared->isOver = true;
+    };
     worker = Worker::start(platform, 1, 2, R"({"runtime":"x","port":3})");
     wait(shared->isReady);
   }

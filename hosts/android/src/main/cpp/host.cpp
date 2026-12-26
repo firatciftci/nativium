@@ -937,6 +937,20 @@ class AndroidWorkerNative final : public nativium::WorkerNative {
   std::unique_ptr<NativeLink> link_;
 };
 
+struct AppClasses {
+  JavaVM* vm;
+  jclass type;
+  jmethodID within;
+};
+
+AppClasses appClasses;
+
+void withAppClasses(const std::function<void()>& body) {
+  JNIEnv* env = nullptr;
+  appClasses.vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
+  env->CallStaticVoidMethod(appClasses.type, appClasses.within, reinterpret_cast<jlong>(&body));
+}
+
 class BlockingFetch {
  public:
   BlockingFetch(JNIEnv* env, jobject owner) {
@@ -1170,8 +1184,11 @@ std::shared_ptr<const nativium::WorkerPlatform> workerPlatform(const std::shared
   platform->intlData = [scripts](const std::string& kind, const std::string& tag, const std::string& request) {
     return scripts->intlData(kind, tag, request);
   };
-  platform->enterThread = [scripts] { scripts->attach(); };
-  platform->leaveThread = [scripts] { scripts->detach(); };
+  platform->aroundThread = [scripts](const std::function<void()>& body) {
+    scripts->attach();
+    withAppClasses(body);
+    scripts->detach();
+  };
   platform->native = [scripts](std::shared_ptr<nativium::WorkerPort> port) { return scripts->natives(std::move(port)); };
   return platform;
 }
@@ -3416,34 +3433,40 @@ void wakePorts(void* context) {
   eventfd_write(static_cast<Host*>(context)->portsFd, 1);
 }
 
-int drainUnits(int fd, int, void* data) {
-  eventfd_t value = 0;
-  eventfd_read(fd, &value);
-  auto* host = static_cast<Host*>(data);
+void drainUnits(Host* host) {
   threads::In half(threads::Side::Js);
   if (host->dialogPaused) {
     host->dialogUnits = true;
-    return 1;
+    return;
   }
   host->units->drain([host](auto&& body) { host->enter([&] { body(*host->runtime()); }); });
+}
+
+void drainPorts(Host* host, int fd) {
+  threads::In half(threads::Side::Js);
+  if (host->dialogPaused) {
+    host->dialogPorts = true;
+    return;
+  }
+  for (int round = 0; round < 64; ++round) {
+    bool more = true;
+    host->enter([&] { more = host->workers->deliver(*host->runtime()); });
+    if (!more) return;
+  }
+  eventfd_write(fd, 1);
+}
+
+int drainUnits(int fd, int, void* data) {
+  eventfd_t value = 0;
+  eventfd_read(fd, &value);
+  withAppClasses([&] { drainUnits(static_cast<Host*>(data)); });
   return 1;
 }
 
 int drainPorts(int fd, int, void* data) {
   eventfd_t value = 0;
   eventfd_read(fd, &value);
-  auto* host = static_cast<Host*>(data);
-  threads::In half(threads::Side::Js);
-  if (host->dialogPaused) {
-    host->dialogPorts = true;
-    return 1;
-  }
-  for (int round = 0; round < 64; ++round) {
-    bool more = true;
-    host->enter([&] { more = host->workers->deliver(*host->runtime()); });
-    if (!more) return 1;
-  }
-  eventfd_write(fd, 1);
+  withAppClasses([&] { drainPorts(static_cast<Host*>(data), fd); });
   return 1;
 }
 
@@ -3864,10 +3887,23 @@ JNIEXPORT void JNICALL Java_dev_nativium_Halves_own(JNIEnv* env, jobject halves)
                 [](int fd, int, void*) {
                   eventfd_t value;
                   eventfd_read(fd, &value);
-                  threads::bridge().drain(threads::Side::Js);
+                  withAppClasses([] { threads::bridge().drain(threads::Side::Js); });
                   return 1;
                 },
                 nullptr);
+}
+
+JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
+  JNIEnv* env = nullptr;
+  vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
+  jclass type = env->FindClass("dev/nativium/NativeHost");
+  appClasses = {vm, static_cast<jclass>(env->NewGlobalRef(type)), env->GetStaticMethodID(type, "nativeWithin", "(J)V")};
+  env->DeleteLocalRef(type);
+  return JNI_VERSION_1_6;
+}
+
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeWithin(JNIEnv*, jclass, jlong body) {
+  (*reinterpret_cast<const std::function<void()>*>(body))();
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_Halves_drainUi(JNIEnv*, jobject) { threads::bridge().drain(threads::Side::Ui); }

@@ -212,8 +212,7 @@ struct WorkerPlatform {
   std::function<bool(uint8_t *bytes, size_t length)> random;
   SubtlePlatform subtle;
   std::function<std::u16string(const std::string &kind, const std::string &tag, const std::string &request)> intlData;
-  std::function<void()> enterThread;
-  std::function<void()> leaveThread;
+  std::function<void(const std::function<void()> &body)> aroundThread;
   std::function<std::unique_ptr<WorkerNative>(std::shared_ptr<WorkerPort> port)> native;
   std::function<void(facebook::jsi::Runtime &rt, facebook::jsi::Object &host, std::shared_ptr<WorkerPort> port)> extend;
   std::vector<std::pair<std::string, std::string>> units;
@@ -669,7 +668,9 @@ class Worker {
 
   static void *main(void *argument) {
     std::unique_ptr<std::shared_ptr<Worker>> keep(static_cast<std::shared_ptr<Worker> *>(argument));
-    (*keep)->run();
+    auto run = [&worker = **keep] { worker.run(); };
+    if ((*keep)->platform_->aroundThread) (*keep)->platform_->aroundThread(run);
+    else run();
     return nullptr;
   }
 
@@ -689,7 +690,6 @@ class Worker {
   }
 
   void run() {
-    if (platform_->enterThread) platform_->enterThread();
     {
       auto runtime = makeRuntime(true, platform_->isMemoryLimited);
       {
@@ -723,7 +723,6 @@ class Worker {
       active_ = nullptr;
     }
     if (closed_) sn_ports_detach(runtime_);
-    if (platform_->leaveThread) platform_->leaveThread();
   }
 
   template <typename Body>
