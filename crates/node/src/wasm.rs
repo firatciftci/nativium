@@ -461,6 +461,7 @@ impl WasmContext {
 #[napi(object)]
 pub struct WasmPrecompiled {
     pub key: String,
+    pub name: String,
     pub code: Buffer,
 }
 
@@ -469,6 +470,7 @@ pub fn wasm_precompile_native(bytes: Uint8Array, triple: String) -> Option<WasmP
     let code = nativium_wasm::precompile_native(&bytes, &triple).ok()?;
     Some(WasmPrecompiled {
         key: nativium_wasm::key(&bytes),
+        name: nativium_wasm::cached_name(&bytes, &code),
         code: code.into(),
     })
 }
@@ -476,12 +478,10 @@ pub fn wasm_precompile_native(bytes: Uint8Array, triple: String) -> Option<WasmP
 #[napi]
 pub fn wasm_precompile(bytes: Uint8Array) -> Option<WasmPrecompiled> {
     let code = nativium_wasm::precompile(&bytes).ok()?;
+    let key = nativium_wasm::key(&bytes);
     Some(WasmPrecompiled {
-        key: format!(
-            "{}.{}",
-            nativium_wasm::key(&bytes),
-            nativium_wasm::PRECOMPILED
-        ),
+        name: format!("{key}.{}", nativium_wasm::PRECOMPILED),
+        key,
         code: code.into(),
     })
 }

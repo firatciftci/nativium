@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
 import { afterEach, expect, it } from "vitest";
-import { embedNativeWasm, precompileWasm } from "#wasm";
+import { embedNativeWasm, precompileAndroidWasm, precompileWasm } from "#wasm";
 
 const ANSWER = Uint8Array.from([
   0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x05, 0x01, 0x60, 0x00,
@@ -63,6 +63,19 @@ it("precompiles the bundle's .wasm files and inlined modules for iOS, once each"
       (a, b) => a.localeCompare(b),
     ),
   ).toEqual(keys);
+});
+
+it("names Android's precompiled modules by their module and their code, which the app checks before it loads one", () => {
+  const bundle = folder();
+  const target = folder();
+  writeFileSync(path.join(bundle, "answer.wasm"), ANSWER);
+  precompileAndroidWasm(bundle, target);
+  const precompiled = path.join(target, "__nativium", "precompiled", "aarch64");
+  const [file = "", ...others] = readdirSync(precompiled);
+  expect(others).toEqual([]);
+  expect(file).toBe(
+    `${hash(ANSWER)}.${hash(readFileSync(path.join(precompiled, file)))}.cwasm`,
+  );
 });
 
 it("embeds native code for every bundled module in the app's text segment", () => {

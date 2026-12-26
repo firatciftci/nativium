@@ -8,7 +8,7 @@ import { write } from "./hosts.ts";
 type Precompile = (
   bytes: Uint8Array,
   triple?: string,
-) => { key: string; code: Uint8Array } | null;
+) => { key: string; name: string; code: Uint8Array } | null;
 
 const INLINE = /(?:AGFzbQ|H4sI)[A-Za-z0-9+/]+={0,2}/g;
 
@@ -46,17 +46,17 @@ export function precompileWasm(bundle: string, target: string): Array<string> {
     | Precompile
     | undefined;
   if (precompile == null) return [];
-  const keys = new Set<string>();
+  const names = new Set<string>();
   for (const bytes of modules(bundle)) {
     const precompiled = precompile(bytes);
-    if (precompiled == null || keys.has(precompiled.key)) continue;
-    keys.add(precompiled.key);
+    if (precompiled == null || names.has(precompiled.name)) continue;
+    names.add(precompiled.name);
     write(
-      path.join(target, "__nativium", "precompiled", precompiled.key),
+      path.join(target, "__nativium", "precompiled", precompiled.name),
       precompiled.code,
     );
   }
-  return [...keys].toSorted((a, b) => a.localeCompare(b));
+  return [...names].toSorted((a, b) => a.localeCompare(b));
 }
 
 export function precompileAndroidWasm(bundle: string, target: string): void {
@@ -75,7 +75,7 @@ export function precompileAndroidWasm(bundle: string, target: string): void {
         "__nativium",
         "precompiled",
         "aarch64",
-        `${precompiled.key}.cwasm`,
+        precompiled.name,
       ),
       precompiled.code,
     );

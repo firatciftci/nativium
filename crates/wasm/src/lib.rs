@@ -20,7 +20,9 @@ use wasmtime::{
     Val, ValType,
 };
 
-pub use engine::{IOS_DEVICE, IOS_SIMULATOR, PRECOMPILED, key, precompile, precompile_native};
+pub use engine::{
+    IOS_DEVICE, IOS_SIMULATOR, PRECOMPILED, cached_name, key, precompile, precompile_native,
+};
 pub use ffi::*;
 
 pub const STATUS_OK: u32 = 0;

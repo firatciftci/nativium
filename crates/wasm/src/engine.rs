@@ -1,8 +1,12 @@
 use sha2::{Digest, Sha256};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::sync::Arc;
-use std::sync::OnceLock;
+use std::sync::{
+    OnceLock,
+    atomic::{AtomicU64, Ordering},
+};
 use wasmtime::{Config, Engine, Module};
 
 static ENGINE: OnceLock<Engine> = OnceLock::new();
@@ -83,11 +87,16 @@ pub fn pulley() -> &'static Engine {
     })
 }
 
+fn hex(digest: &[u8]) -> String {
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 pub fn key(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    hex(&Sha256::digest(bytes))
+}
+
+pub fn cached_name(bytes: &[u8], code: &[u8]) -> String {
+    format!("{}.{}.{CACHED}", key(bytes), key(code))
 }
 
 fn precompile_with(engine: &Engine, bytes: &[u8]) -> wasmtime::Result<Vec<u8>> {
@@ -125,17 +134,60 @@ pub fn load(engine: &Engine, directory: &Path, bytes: &[u8], suffix: &str) -> Op
     unsafe { Module::deserialize_file(engine, file) }.ok()
 }
 
+fn file_digest(file: &Path) -> std::io::Result<String> {
+    let mut file = std::fs::File::open(file)?;
+    let mut digest = Sha256::new();
+    let mut buffer = vec![0; 1 << 18];
+    loop {
+        match file.read(&mut buffer)? {
+            0 => return Ok(hex(&digest.finalize())),
+            length => digest.update(&buffer[..length]),
+        }
+    }
+}
+
+fn load_cached(engine: &Engine, directory: &Path, bytes: &[u8]) -> Option<Module> {
+    let start = format!("{}.", key(bytes));
+    let end = format!(".{CACHED}");
+    for entry in std::fs::read_dir(directory).ok()?.flatten() {
+        let name = entry.file_name();
+        let Some(digest) = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(&start)?.strip_suffix(&end))
+        else {
+            continue;
+        };
+        let file = entry.path();
+        if file_digest(&file).is_ok_and(|found| found == digest)
+            && let Ok(module) = unsafe { Module::deserialize_file(engine, &file) }
+        {
+            return Some(module);
+        }
+        let _ = std::fs::remove_file(&file);
+    }
+    None
+}
+
 pub fn set_cache_directory(directory: PathBuf) {
     let _ = CACHE.set(directory);
 }
 
 fn store(directory: &Path, bytes: &[u8], module: &Module) -> std::io::Result<()> {
+    static WRITES: AtomicU64 = AtomicU64::new(0);
     std::fs::create_dir_all(directory)?;
-    let name = format!("{}.{CACHED}", key(bytes));
-    let partial = directory.join(format!("{name}.partial"));
     let code = module.serialize().map_err(std::io::Error::other)?;
-    std::fs::write(&partial, code)?;
-    std::fs::rename(&partial, directory.join(name))?;
+    let name = cached_name(bytes, &code);
+    let write = WRITES.fetch_add(1, Ordering::Relaxed);
+    let partial = directory.join(format!("{name}.{}-{write}.partial", std::process::id()));
+    std::fs::File::create(&partial)
+        .and_then(|mut file| {
+            file.write_all(&code)?;
+            file.sync_all()
+        })
+        .and_then(|()| std::fs::rename(&partial, directory.join(name)))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&partial);
+        })?;
     let mut entries: Vec<(std::time::SystemTime, u64, PathBuf)> = std::fs::read_dir(directory)?
         .filter_map(|entry| {
             let entry = entry.ok()?;
@@ -186,6 +238,10 @@ pub fn validate(bytes: &[u8]) -> wasmtime::Result<()> {
 }
 
 pub fn compile(bytes: &[u8]) -> wasmtime::Result<Module> {
+    compile_with(CACHE.get().map(PathBuf::as_path), bytes)
+}
+
+fn compile_with(cache: Option<&Path>, bytes: &[u8]) -> wasmtime::Result<Module> {
     if let Some(module) =
         bundled().and_then(|directory| load(engine(), directory, bytes, PRECOMPILED))
     {
@@ -196,14 +252,13 @@ pub fn compile(bytes: &[u8]) -> wasmtime::Result<Module> {
     {
         return Ok(module);
     }
-    let cache = CACHE.get();
-    if let Some(module) = cache.and_then(|directory| load(engine(), directory, bytes, CACHED)) {
+    if let Some(module) = cache.and_then(|directory| load_cached(engine(), directory, bytes)) {
         return Ok(module);
     }
     let module =
         Module::new(engine(), bytes).or_else(|error| translated(engine(), bytes, error))?;
     if let Some(directory) = cache.filter(|_| bytes.len() >= CACHE_THRESHOLD) {
-        let (directory, bytes, saved) = (directory.clone(), bytes.to_vec(), module.clone());
+        let (directory, bytes, saved) = (directory.to_owned(), bytes.to_vec(), module.clone());
         std::thread::spawn(move || store(&directory, &bytes, &saved));
     }
     Ok(module)
@@ -342,7 +397,139 @@ mod tests {
             std::env::temp_dir().join(format!("nativium-wasm-cache-{}", std::process::id()));
         let module = Module::new(engine(), ANSWER).unwrap();
         store(&directory, ANSWER, &module).unwrap();
-        assert!(load(engine(), &directory, ANSWER, CACHED).is_some());
+        assert!(load_cached(engine(), &directory, ANSWER).is_some());
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    fn large_module(answer: i32) -> Vec<u8> {
+        use wasm_encoder::{
+            CodeSection, ExportKind, ExportSection, Function, FunctionSection, Instruction,
+            TypeSection, ValType,
+        };
+        const FUNCTIONS: u32 = 400;
+        let mut types = TypeSection::new();
+        types.ty().function([], [ValType::I32]);
+        let mut section = FunctionSection::new();
+        let mut code = CodeSection::new();
+        for index in 0..=FUNCTIONS {
+            section.function(0);
+            let mut function = Function::new([]);
+            if index < FUNCTIONS {
+                function.instruction(&Instruction::Call(index + 1));
+                for step in 0..100 {
+                    function.instruction(&Instruction::I32Const(answer + step));
+                    function.instruction(&Instruction::I32Xor);
+                }
+                for step in 0..100 {
+                    function.instruction(&Instruction::I32Const(answer + step));
+                    function.instruction(&Instruction::I32Xor);
+                }
+            } else {
+                function.instruction(&Instruction::I32Const(answer));
+            }
+            function.instruction(&Instruction::End);
+            code.function(&function);
+        }
+        let mut exports = ExportSection::new();
+        exports.export("f", ExportKind::Func, 0);
+        let mut module = wasm_encoder::Module::new();
+        module
+            .section(&types)
+            .section(&section)
+            .section(&exports)
+            .section(&code);
+        let bytes = module.finish();
+        assert!(bytes.len() >= CACHE_THRESHOLD);
+        bytes
+    }
+
+    fn answer(module: &Module) -> i32 {
+        let mut store = Store::new(module.engine(), ());
+        let instance = Instance::new(&mut store, module, &[]).unwrap();
+        let function = instance.get_typed_func::<(), i32>(&mut store, "f").unwrap();
+        function.call(&mut store, ()).unwrap()
+    }
+
+    fn eventually(done: impl Fn() -> bool) -> bool {
+        (0..1000).any(|_| {
+            done() || {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                false
+            }
+        })
+    }
+
+    fn cached_file(directory: &Path, bytes: &[u8]) -> PathBuf {
+        let start = key(bytes);
+        let find = || {
+            let mut paths = std::fs::read_dir(directory).ok()?.flatten();
+            paths.find_map(|entry| {
+                let name = entry.file_name().into_string().unwrap();
+                (name.starts_with(&start) && name.ends_with(CACHED)).then(|| entry.path())
+            })
+        };
+        assert!(eventually(|| find().is_some()), "the module is cached");
+        find().unwrap()
+    }
+
+    #[test]
+    fn a_damaged_cache_file_is_compiled_again() {
+        let directory =
+            std::env::temp_dir().join(format!("nativium-wasm-damaged-{}", std::process::id()));
+        type Damage = fn(&mut Vec<u8>);
+        let damages: [(&str, Damage); 2] = [
+            ("cut in half", |code| code.truncate(code.len() / 2)),
+            ("a part never written", |code| {
+                let length = code.len();
+                code[length / 4..length / 2].fill(0);
+            }),
+        ];
+        for (expected, (name, damage)) in (1000..).zip(damages) {
+            let bytes = large_module(expected);
+            let run = || answer(&compile_with(Some(&directory), &bytes).unwrap());
+            assert_eq!(run(), expected);
+            let file = cached_file(&directory, &bytes);
+            let good = std::fs::read(&file).unwrap();
+            let mut code = good.clone();
+            damage(&mut code);
+            std::fs::remove_file(&file).unwrap();
+            std::fs::write(&file, code).unwrap();
+            assert_eq!(run(), expected, "{name}");
+            assert!(
+                eventually(|| std::fs::read(&file).is_ok_and(|code| code == good)),
+                "{name}"
+            );
+        }
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn threads_that_compile_one_module_at_once_cache_it_whole() {
+        let directory =
+            std::env::temp_dir().join(format!("nativium-wasm-writers-{}", std::process::id()));
+        for expected in 2000..2005 {
+            let bytes = large_module(expected);
+            let run = || answer(&compile_with(Some(&directory), &bytes).unwrap());
+            let start = std::sync::Barrier::new(4);
+            std::thread::scope(|scope| {
+                for _ in 0..4 {
+                    scope.spawn(|| {
+                        start.wait();
+                        for _ in 0..10 {
+                            assert_eq!(run(), expected);
+                        }
+                    });
+                }
+            });
+            cached_file(&directory, &bytes);
+            assert_eq!(run(), expected);
+        }
+        assert!(eventually(|| {
+            std::fs::read_dir(&directory)
+                .unwrap()
+                .flatten()
+                .all(|entry| entry.path().extension().unwrap() == CACHED)
+        }));
         std::fs::remove_dir_all(&directory).unwrap();
     }
 
