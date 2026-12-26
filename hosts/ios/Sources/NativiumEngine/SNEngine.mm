@@ -1939,7 +1939,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
 }
 
 - (void)beginFrame {
-  if (_core == nullptr) return;
+  if (_core == nullptr || _isClosed) return;
   double started = CACurrentMediaTime() * 1000;
   _taskDepth++;
   [self frame:_vsync];

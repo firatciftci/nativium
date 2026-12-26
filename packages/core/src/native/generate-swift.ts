@@ -599,7 +599,7 @@ function viewParts(spec: Spec): Array<string> {
   const size = `${type}Size`;
   const instance = view.instance;
   const isSwiftUI = implementer.kind === "swiftui";
-  const missing = JSON.stringify(`the ${spec.name} view isn't mounted`);
+  const closed = JSON.stringify(spec.name);
   const changed = view.props.map(
     (prop, index) =>
       `    static let ${name(prop.name)} = Changed(rawValue: ${1 << index})`,
@@ -650,8 +650,8 @@ function viewParts(spec: Spec): Array<string> {
     ? `  @MainActor private static var pool: Array<(${type}ObservableProps, HostingView<${implementer.type}>)> = []\n  private var model: ${type}ObservableProps?\n  private var view: HostingView<${implementer.type}>?`
     : `  private var view: ${implementer.type}?`;
   const mounted = isSwiftUI
-    ? `  private func mounted() throws -> ${type}ObservableProps {\n    guard let model else { throw DOMError.invalidState(${missing}) }\n    return model\n  }`
-    : `  private func mounted() throws -> ${implementer.type} {\n    guard let view else { throw DOMError.invalidState(${missing}) }\n    return view\n  }`;
+    ? `  private func mounted() throws -> ${type}ObservableProps {\n    guard let model else { throw NativeViewClosed(name: ${closed}) }\n    return model\n  }`
+    : `  private func mounted() throws -> ${implementer.type} {\n    guard let view else { throw NativeViewClosed(name: ${closed}) }\n    return view\n  }`;
   const apply = isSwiftUI
     ? `    if let model {\n      model.update(props, changed: ${props}.Changed(rawValue: changed))\n    } else if let (model, created) = Self.pool.popLast() {\n      model.update(props, changed: .all)\n      created.rootView = ${implementer.type}(props: model, events: events)\n      self.model = model\n      view = created\n      nativeEmbed(created, node: node)\n    } else {\n      let model = ${type}ObservableProps(props)\n      let created = HostingView(${implementer.type}(props: model, events: events))\n      self.model = model\n      view = created\n      nativeEmbed(created, node: node)\n    }`
     : `    if let view {\n      view.update(props, changed: ${props}.Changed(rawValue: changed))\n    } else {\n      let created = ${implementer.type}(events: events)\n      created.update(props, changed: .all)\n      view = created\n      nativeEmbed(created, node: node)\n    }`;

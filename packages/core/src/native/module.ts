@@ -276,6 +276,7 @@ type CallingHost = Host & {
   nativeCall: (id: number, ...args: Array<unknown>) => unknown;
 };
 
+const NONE = new ArrayBuffer(4096);
 const VIEWLESS = new Set(["sn.device", "sn.storage", "sn.system"]);
 
 function callingHost(host: CallingHost, name: string): CallingHost {
@@ -290,6 +291,7 @@ class NativeBinding implements Binding {
   private readonly state: Shared;
   private readonly module: ModuleState;
   readonly h: CallingHost;
+  readonly none = NONE;
 
   constructor(host: CallingHost, module: ModuleState) {
     this.h = callingHost(host, module.descriptor.name);

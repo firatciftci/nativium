@@ -226,6 +226,55 @@ function typeError(message: string): unknown {
   return expect.objectContaining({ name: "TypeError", message });
 }
 
+it("gives an empty value for a call to a view that closed with its page", () => {
+  const { descriptor } = compileText(
+    "inline.native.ts",
+    `import type { Int } from "@nativium/core/native";
+import { defineView } from "@nativium/core/native";
+export type Tone = "calm" | "loud";
+export interface Part { name: string; tone: Tone; data: ArrayBuffer }
+export interface Reading { level: number; isOn: boolean; parts: Array<Part>; last: Part; next?: Part }
+export interface Meter { props: { label: string }; events: {}; methods: { level(): number; count(): Int; isOn(): boolean; label(): string; tone(): Tone; bytes(): ArrayBuffer; all(): Array<Part>; maybe(): Part | null; reading(): Reading; ping(): void } }
+export default defineView<Meter>("Meter", {});`,
+    false,
+  );
+  let isClosed = false;
+  vi.stubGlobal("__nativium", {
+    platform: "ios",
+    nativeModule: () => 100,
+    nativeScratch: (size: number) => new ArrayBuffer(size),
+    nativeObserve: () => {},
+    nativeControl: () => 0,
+    nativeCall: () => (isClosed ? undefined : 7),
+  });
+  const meter = Reflect.apply(defineView, null, ["Meter", {}, descriptor]) as {
+    mount: (
+      element: object,
+      props: object,
+    ) => { methods: Record<string, () => unknown> } | null;
+  };
+  const element = { setAttribute: vi.fn(), removeAttribute: vi.fn() };
+  const methods = meter.mount(element, { label: "a" })?.methods ?? {};
+  isClosed = true;
+  const part = { name: "", tone: "calm", data: new ArrayBuffer(0) };
+  expect(
+    Object.fromEntries(
+      Object.entries(methods).map(([name, method]) => [name, method()]),
+    ),
+  ).toEqual({
+    level: 0,
+    count: 0,
+    isOn: false,
+    label: "",
+    tone: "calm",
+    bytes: new ArrayBuffer(0),
+    all: [],
+    maybe: null,
+    reading: { level: 0, isOn: false, parts: [], last: part },
+    ping: undefined,
+  });
+});
+
 it("answers native code with an error when a callback returns no Int", () => {
   const { scale, host } = native(false, false);
   let scratch = new ArrayBuffer(0);

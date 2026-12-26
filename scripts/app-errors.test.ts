@@ -12,32 +12,25 @@ sn-ios connected
 [sn-ios] Uncaught TypeError: x is not a function
     at press (src/App.svelte:3:5)
     at run (src/App.svelte:9:1)
-[device] Uncaught the page is closed
 [sn-ios] Uncaught (in promise) core rejected op 7
 `;
 
-it("counts every uncaught error and unhandled rejection in the dev server's log, and notes a known one with its reason", () => {
-  const ios = judgeAppErrors(LOG, { platform: "ios" });
-  expect(ios.counted).toEqual([
-    "app error: Uncaught TypeError: x is not a function at press (src/App.svelte:3:5)",
-    "app error: Uncaught (in promise) core rejected op 7",
-  ]);
-  expect(ios.noted).toHaveLength(1);
-  expect(ios.noted[0]).toMatch(
-    /^expected app error: Uncaught the page is closed \(.+\)$/,
-  );
-  expect(judgeAppErrors(LOG, { platform: "android" }).counted).toContain(
-    "app error: Uncaught the page is closed",
-  );
+it("counts every uncaught error and unhandled rejection in the dev server's log", () => {
+  expect(judgeAppErrors(LOG)).toEqual({
+    counted: [
+      "app error: Uncaught TypeError: x is not a function at press (src/App.svelte:3:5)",
+      "app error: Uncaught (in promise) core rejected op 7",
+    ],
+    noted: [],
+  });
 });
 
 it("excuses an error only while the suite says another check judges it", () => {
   const from = LOG.indexOf("[sn-ios] Uncaught TypeError");
-  const to = LOG.indexOf("[device]");
-  const { counted, noted } = judgeAppErrors(LOG, {
-    platform: "ios",
-    excuses: [{ from, to, why: "the harness reports it" }],
-  });
+  const to = LOG.indexOf("[sn-ios] Uncaught (in promise)");
+  const { counted, noted } = judgeAppErrors(LOG, [
+    { from, to, why: "the harness reports it" },
+  ]);
   expect(counted).toEqual([
     "app error: Uncaught (in promise) core rejected op 7",
   ]);

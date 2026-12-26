@@ -663,7 +663,7 @@ function declarations(
 const RUNTIME_IMPORTS =
   "import dev.nativium.BlobRef\nimport dev.nativium.DOMException\nimport dev.nativium.JSFunction\nimport dev.nativium.JSONValue\nimport dev.nativium.NativeModule\nimport dev.nativium.NativeNode\nimport dev.nativium.NativeObject\nimport dev.nativium.NativeReader\nimport dev.nativium.NativeRecord\nimport dev.nativium.NativeResult\nimport dev.nativium.NativeSurface\nimport dev.nativium.NativeViewInstance\nimport dev.nativium.NativeWriter\nimport dev.nativium.nativeEnum\nimport kotlinx.coroutines.flow.Flow";
 const VIEW_IMPORTS =
-  "import android.content.Context\nimport kotlinx.coroutines.Dispatchers\nimport kotlinx.coroutines.withContext";
+  "import android.content.Context\nimport dev.nativium.NativeViewClosed\nimport kotlinx.coroutines.Dispatchers\nimport kotlinx.coroutines.withContext";
 const COMPOSE_IMPORTS =
   "import androidx.compose.runtime.Composable\nimport androidx.compose.runtime.getValue\nimport androidx.compose.runtime.mutableStateOf\nimport androidx.compose.runtime.setValue\nimport androidx.compose.ui.platform.AbstractComposeView\nimport androidx.compose.ui.platform.ViewCompositionStrategy\nimport dev.nativium.NativeSizing\nimport dev.nativium.NativeStyle\nimport dev.nativium.NativeStyled\nimport dev.nativium.compose.NativeCompose\nimport dev.nativium.compose.ProvideNativeStyle";
 
@@ -682,7 +682,7 @@ function viewParts(spec: Spec, namespace: string | undefined): Array<string> {
   const size = `${type}Size`;
   const instance = view.instance;
   const isCompose = implementer.kind === "compose";
-  const missing = JSON.stringify(`the ${spec.name} view isn't mounted`);
+  const closed = JSON.stringify(spec.name);
   const flags = view.props.map(
     (prop, index) =>
       `  val ${name(prop.name)}: Boolean get() = bits and ${1 << index} != 0`,
@@ -744,7 +744,7 @@ function viewParts(spec: Spec, namespace: string | undefined): Array<string> {
     );
   out.push(
     `class ${type}ViewModule : ${type}Spec()`,
-    `class ${instance}(private val node: Int, @Suppress("UNUSED_PARAMETER") props: ${props}) : ${instance}Spec(), NativeViewInstance {\n  private val events = ${type}Events(this)\n${isCompose ? `  private val content: ${type}ContentSpec = ${implementation}\n` : ""}  private var view: ${viewType}? = null\n\n  override fun update(changed: Int, props: ${props}) {\n    val current = view\n    if (current != null) {\n${apply}\n    } else {\n      val created = ${create}\n      view = created\n      nativeEmbed(created, node) { invalidateSize() }\n    }\n  }\n\n  override fun close() {\n${isCompose ? "" : "    view?.close()\n"}    nativeEmbed(null, node) {}\n${isCompose ? "    view?.let { if (pool.size < 8) pool.add(it) }\n" : ""}    view = null\n  }\n\n  internal fun invalidateSize() {\n    emitResize(measured())\n  }\n\n  private fun measured(): ${size} {\n    val current = view ?: return ${size}(0.0, 0.0)\n    val (width, height) = nativeMeasure(current)\n    return ${size}(width, height)\n  }\n\n  private fun mounted(): ${viewType} = view ?: throw DOMException.invalidState(${missing})${forwarded.length > 0 ? `\n\n${forwarded.join("\n\n")}` : ""}${isCompose ? `\n\n  private companion object {\n    val pool = ArrayList<${type}Compose>()\n  }` : ""}\n}`,
+    `class ${instance}(private val node: Int, @Suppress("UNUSED_PARAMETER") props: ${props}) : ${instance}Spec(), NativeViewInstance {\n  private val events = ${type}Events(this)\n${isCompose ? `  private val content: ${type}ContentSpec = ${implementation}\n` : ""}  private var view: ${viewType}? = null\n\n  override fun update(changed: Int, props: ${props}) {\n    val current = view\n    if (current != null) {\n${apply}\n    } else {\n      val created = ${create}\n      view = created\n      nativeEmbed(created, node) { invalidateSize() }\n    }\n  }\n\n  override fun close() {\n${isCompose ? "" : "    view?.close()\n"}    nativeEmbed(null, node) {}\n${isCompose ? "    view?.let { if (pool.size < 8) pool.add(it) }\n" : ""}    view = null\n  }\n\n  internal fun invalidateSize() {\n    emitResize(measured())\n  }\n\n  private fun measured(): ${size} {\n    val current = view ?: return ${size}(0.0, 0.0)\n    val (width, height) = nativeMeasure(current)\n    return ${size}(width, height)\n  }\n\n  private fun mounted(): ${viewType} = view ?: throw NativeViewClosed(${closed})${forwarded.length > 0 ? `\n\n${forwarded.join("\n\n")}` : ""}${isCompose ? `\n\n  private companion object {\n    val pool = ArrayList<${type}Compose>()\n  }` : ""}\n}`,
   );
   return out;
 }

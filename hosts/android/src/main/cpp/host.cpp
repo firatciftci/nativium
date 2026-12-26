@@ -709,6 +709,10 @@ class NativeLink {
     if (error == nullptr) return std::nullopt;
     e->ExceptionClear();
     auto name = static_cast<jstring>(e->CallObjectMethod(owner_, errorName_, error));
+    if (name == nullptr && !e->ExceptionCheck()) {
+      e->DeleteLocalRef(error);
+      return std::nullopt;
+    }
     auto message = static_cast<jstring>(e->CallObjectMethod(owner_, errorMessage_, error));
     e->DeleteLocalRef(error);
     Failure found{name == nullptr ? u"OperationError" : nativeString(e, name),

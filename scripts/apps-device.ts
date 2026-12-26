@@ -995,6 +995,21 @@ const NESTED = [
   "sync relayed",
 ].join(" | ");
 
+const drawsWhileLeaving: Step = {
+  name: "a page that draws and reads after it left reports nothing",
+  check: async (target) => {
+    await target.read(
+      `setTimeout(() => { const canvas = document.createElement("canvas"); const video = document.createElement("video"); document.body.append(canvas, video); const context = canvas.getContext("2d"); context.fillRect(0, 0, 10, 10); sessionStorage.setItem("late", "none"); addEventListener("error", (event) => sessionStorage.setItem("late", event.message)); setTimeout(() => { location.href = "/?left"; const end = performance.now() + 1000; while (performance.now() < end); sessionStorage.setItem("late", sessionStorage.getItem("late") + ", drawn"); context.fillRect(0, 0, 20, 20); context.getImageData(0, 0, 1, 1); canvas.toDataURL(); video.getVideoPlaybackQuality(); }, 500); }), 1`,
+    );
+    await delay(2000);
+    return isShowing(
+      target,
+      'location.search + " " + sessionStorage.getItem("late")',
+      "?left none, drawn",
+    );
+  },
+};
+
 const opensOverNavigation = survives(
   "open a link before the page navigates and asks again",
   async (target) => {
@@ -2018,6 +2033,7 @@ const APPS: Record<string, App> = {
             }),
             { name: "alert() as the page starts", check: hasAskedAtStart },
             ...KINDS.map((kind) => leavesDuring(kind)),
+            drawsWhileLeaving,
           ]
         : []),
       ...(platform === "android"
@@ -2310,7 +2326,7 @@ async function isWorking(
 
 async function isQuiet(log: () => string): Promise<boolean> {
   await delay(500);
-  const { counted, noted } = judgeAppErrors(log(), { platform });
+  const { counted, noted } = judgeAppErrors(log());
   for (const line of [...noted, ...counted]) say(`  ${line}`);
   return counted.length === 0;
 }

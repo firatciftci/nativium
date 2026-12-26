@@ -17,6 +17,7 @@ import dev.nativium.NativeWriter
 import dev.nativium.nativeEnum
 import kotlinx.coroutines.flow.Flow
 import android.content.Context
+import dev.nativium.NativeViewClosed
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.Composable
@@ -286,7 +287,7 @@ class GaugeInstance(private val node: Int, @Suppress("UNUSED_PARAMETER") props: 
     return GaugeSize(width, height)
   }
 
-  private fun mounted(): GaugeCompose = view ?: throw DOMException.invalidState("the Gauge view isn't mounted")
+  private fun mounted(): GaugeCompose = view ?: throw NativeViewClosed("Gauge")
 
   override fun nudge(by: Int) = content.nudge(mounted().props, events, by)
 

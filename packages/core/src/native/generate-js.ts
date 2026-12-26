@@ -288,6 +288,26 @@ function result(type: SpecType, call: string): string {
   return `n.read(${call}, (r) => ${decode(type)})`;
 }
 
+function empty(type: SpecType): string {
+  if (objectOf(type) != null) return "0";
+  switch (type.kind) {
+    case "number":
+    case "int":
+    case "enum": {
+      return "0";
+    }
+    case "boolean": {
+      return "false";
+    }
+    case "string": {
+      return '""';
+    }
+    default: {
+      return "n.none";
+    }
+  }
+}
+
 function callbackArgument(type: SpecType, name: string): string {
   if (type.kind !== "callback") return name;
   const [param] = type.params;
@@ -361,7 +381,11 @@ function guarded(body: string, args: string): string {
   return `try { ${body} } catch (x) { n.fail(x, id, ${args}); }`;
 }
 
-function functionMake(member: FunctionMember, owner: ClassSpec | null): string {
+function functionMake(
+  member: FunctionMember,
+  owner: ClassSpec | null,
+  isView: boolean,
+): string {
   const { returns } = member;
   const isDeferredCall = isDeferred(member);
   const { list, direct, prefix, isWritten, signal, guard } = argumentsOf(
@@ -377,7 +401,12 @@ function functionMake(member: FunctionMember, owner: ClassSpec | null): string {
       : `(n, id) => { const h = n.h; return (${list}) => n.async(${start}, ${settle(returns)}${signal}); }`;
   }
   const args = ["id", ...direct].join(", ");
-  const body = result(returns, `h.nativeCall(${args})`);
+  const call = `h.nativeCall(${args})`;
+  const hasEmpty = isView && returns.kind !== "void";
+  const body = result(
+    returns,
+    hasEmpty ? `${call} ?? ${empty(returns)}` : call,
+  );
   const ready = !isWritten && isRead(returns) ? "n.ready(); " : "";
   return `(n, id) => { const h = n.h; return (${list}) => { ${guard(`${prefix}${ready}return ${body};`)} }; }`;
 }
@@ -388,12 +417,13 @@ function directValue(type: SpecType, value: string): string {
   return objectOf(type) == null ? value : `n.handle(${value})`;
 }
 
-function make({ slot, owner }: OwnedSlot): string {
+function make(spec: Spec, { slot, owner }: OwnedSlot): string {
   const o = owner == null ? "" : "o";
   const self = owner == null ? "" : ", o";
   switch (slot.kind) {
     case "function": {
-      return functionMake(slot.member, owner);
+      const isView = owner != null && owner.name === spec.view?.instance;
+      return functionMake(slot.member, owner, isView);
     }
     case "construct": {
       const { list, direct, prefix, guard } = argumentsOf(
@@ -445,7 +475,7 @@ function slotEntry(spec: Spec, owned: OwnedSlot): string {
         params.map((param) => param.type),
       ),
     };
-    return `${JSON.stringify(info).slice(0, -1)}, make: ${make(owned)} }`;
+    return `${JSON.stringify(info).slice(0, -1)}, make: ${make(spec, owned)} }`;
   }
   const member = slot.member;
   if (slot.kind === "observe")
@@ -477,8 +507,8 @@ function slotEntry(spec: Spec, owned: OwnedSlot): string {
     key === "doc" ? undefined : value,
   ).slice(0, -1);
   return slot.kind === "event"
-    ? `${json}, ...${make(owned)} }`
-    : `${json}, make: ${make(owned)} }`;
+    ? `${json}, ...${make(spec, owned)} }`
+    : `${json}, make: ${make(spec, owned)} }`;
 }
 
 export function descriptor(

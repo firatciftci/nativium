@@ -90,6 +90,8 @@ public open class DOMException(public val name: String, message: String) : Excep
   }
 }
 
+public class NativeViewClosed(view: String) : DOMException("InvalidStateError", "the $view view isn't mounted")
+
 public sealed interface JSONValue {
   public data object Null : JSONValue
   public data class Bool(val value: Boolean) : JSONValue
@@ -665,7 +667,8 @@ internal class NativeModules(
   private val objects = HashMap<Double, Pair<NativeObject, Int>>()
   private var next = 0
   @Volatile
-  private var isLeaving = false
+  var isLeaving = false
+    private set
   var scratch: ByteBuffer? = null
   var generation = 0
     private set

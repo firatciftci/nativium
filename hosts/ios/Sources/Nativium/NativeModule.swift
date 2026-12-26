@@ -273,6 +273,14 @@ public enum NativeResult: Sendable {
   case bytes(Array<UInt8>)
 }
 
+public struct NativeViewClosed: Error {
+  let name: String
+
+  public init(name: String) {
+    self.name = name
+  }
+}
+
 public enum DOMError: Error, Sendable {
   case notAllowed(String)
   case notFound(String)
@@ -308,6 +316,7 @@ public enum DOMError: Error, Sendable {
     switch error {
     case let error as DOMError: self = error
     case is CancellationError: self = .abort("the operation was canceled")
+    case let error as NativeViewClosed: self = .invalidState("the \(error.name) view isn't mounted")
     default: self = .operation(error.localizedDescription)
     }
   }
@@ -1035,6 +1044,8 @@ final class NativeModules {
       case .event:
         return encoder.failure(DOMError.notSupported("slot \(slot) is an event"))
       }
+    } catch is NativeViewClosed where isLeaving {
+      return encoder.value(.void)
     } catch {
       return encoder.failure(error)
     }

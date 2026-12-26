@@ -102,7 +102,8 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
     modules.scratch = buffer
   }
 
-  fun nativeErrorName(error: Throwable): String = DOMException.nameOf(error)
+  fun nativeErrorName(error: Throwable): String? =
+    if (modules.isLeaving && error is NativeViewClosed) null else DOMException.nameOf(error)
 
   fun nativeErrorMessage(error: Throwable): String = DOMException.messageOf(error)
 

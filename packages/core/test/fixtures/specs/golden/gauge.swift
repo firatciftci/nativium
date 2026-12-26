@@ -331,7 +331,7 @@ final class GaugeInstance: NativeObject, GaugeInstanceSpec, NativeViewInstance {
   }
 
   private func mounted() throws -> GaugeView {
-    guard let view else { throw DOMError.invalidState("the Gauge view isn't mounted") }
+    guard let view else { throw NativeViewClosed(name: "Gauge") }
     return view
   }
 

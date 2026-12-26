@@ -216,7 +216,7 @@ export async function startDev(
   const chunks: Array<string> = [];
   const output = () => chunks.join("");
   const excuses: Array<Excuse> = [];
-  const errors = () => judgeAppErrors(output(), { platform, excuses });
+  const errors = () => judgeAppErrors(output(), excuses);
   const judge = () => {
     judges.delete(judge);
     const { counted, noted } = errors();
