@@ -34,9 +34,9 @@
     "scheduler-jobs.test.ts\tthe scheduler > stays up at start beside a dead job's folder it can't remove, logging the folder and carrying on, and the control that lets the removal throw kills the worker at start\tcluster 2": "reads the error the control's worker died of, and submits no job",
     "scheduler-kept.test.ts\tthe memory kept for a fast job > lets a host whose samples raise its kept floor past its device room register, and status names the clamp, while the control that keeps the floor unclamped refuses the host\tcluster 2": "the coordinator refuses the control's host, and the test needs that refusal in the worker's log",
     "scheduler-kept.test.ts\tthe memory kept for a fast job > starts a reserved job that would not fit beside the kept floor, since a reservation outranks the floor and data never denies a job, and the control that lets the floor hold a reserved job keeps it waiting until its bound\tcluster 2": "the control's kept floor holds the job until its wait ends, and the test needs the client to name that floor",
-    "scheduler-kill-verify-launch.test.ts\tthe scheduler's kills > ends a launcher whose job's record names another process and unit, without running the job's command, and the control that takes any record runs it, launched by group\tcluster 1": "the job's record names another process, and the test needs the worker's log to name the launcher that then ends",
-    "scheduler-kill-verify-launch.test.ts\tthe scheduler's kills > ends a launcher whose job's record names another process and unit, without running the job's command, and the control that takes any record runs it, launched by ssh\tcluster 1": "the job's record names another process, and the test needs the worker's log to name the launcher that then ends",
-    "scheduler-kill-verify-launch.test.ts\tthe scheduler's kills > ends a launcher whose job's record names another process and unit, without running the job's command, and the control that takes any record runs it, launched by systemd\tcluster 1": "the job's record names another process, and the test needs the worker's log to name the launcher that then ends",
+    "scheduler-kill-verify-launch.test.ts\tthe scheduler's kills > ends a launcher whose job's record names another process and unit, without running the job's command, and the control that takes any record runs it; both arms drop the watch that ends a job no worker supervises for 15 s, which a stalled machine reaches, launched by group\tcluster 1": "the job's record names another process, and the test needs the worker's log to name the launcher that then ends",
+    "scheduler-kill-verify-launch.test.ts\tthe scheduler's kills > ends a launcher whose job's record names another process and unit, without running the job's command, and the control that takes any record runs it; both arms drop the watch that ends a job no worker supervises for 15 s, which a stalled machine reaches, launched by ssh\tcluster 1": "the job's record names another process, and the test needs the worker's log to name the launcher that then ends",
+    "scheduler-kill-verify-launch.test.ts\tthe scheduler's kills > ends a launcher whose job's record names another process and unit, without running the job's command, and the control that takes any record runs it; both arms drop the watch that ends a job no worker supervises for 15 s, which a stalled machine reaches, launched by systemd\tcluster 1": "the job's record names another process, and the test needs the worker's log to name the launcher that then ends",
     "scheduler-kill-verify-unrecorded.test.ts\tthe scheduler's kills > ends a launcher whose job is never recorded without running the job's command, whether its worker died or lives on, and the control without a bound leaves it waiting on a living worker while the control that starts a command before its record runs it, launched by group\tcluster 1": "its worker dies before it records the job, and the test needs the worker's log to name the launcher that then ends",
     "scheduler-kill-verify-unrecorded.test.ts\tthe scheduler's kills > ends a launcher whose job is never recorded without running the job's command, whether its worker died or lives on, and the control without a bound leaves it waiting on a living worker while the control that starts a command before its record runs it, launched by group\tcluster 2": "its worker never records the job, and the test needs the worker's log to name the launcher that then ends",
     "scheduler-kill-verify-unrecorded.test.ts\tthe scheduler's kills > ends a launcher whose job is never recorded without running the job's command, whether its worker died or lives on, and the control without a bound leaves it waiting on a living worker while the control that starts a command before its record runs it, launched by group\tcluster 3": "the control's launcher waits for a record that never comes, and the test needs that launcher alive",
@@ -93,12 +93,12 @@
       "on": "mac",
       "reason": "needs systemd"
     },
-    "scheduler-kill-verify-launch.test.ts\tthe scheduler's kills > ends a launcher whose job's record names another process and unit, without running the job's command, and the control that takes any record runs it, launched by ssh": {
+    "scheduler-kill-verify-launch.test.ts\tthe scheduler's kills > ends a launcher whose job's record names another process and unit, without running the job's command, and the control that takes any record runs it; both arms drop the watch that ends a job no worker supervises for 15 s, which a stalled machine reaches, launched by ssh": {
       "on": "linux",
       "reason": "logs in over ssh with a key only the Mac host has",
       "coveredOn": "mac"
     },
-    "scheduler-kill-verify-launch.test.ts\tthe scheduler's kills > ends a launcher whose job's record names another process and unit, without running the job's command, and the control that takes any record runs it, launched by systemd": {
+    "scheduler-kill-verify-launch.test.ts\tthe scheduler's kills > ends a launcher whose job's record names another process and unit, without running the job's command, and the control that takes any record runs it; both arms drop the watch that ends a job no worker supervises for 15 s, which a stalled machine reaches, launched by systemd": {
       "on": "mac",
       "reason": "needs systemd"
     },
@@ -241,8 +241,8 @@
         "fixture": "196ed2259ad79c3e"
       },
       "scheduler-gate.test.ts": {
-        "test": "b2658f2676860f2a",
-        "fixture": "e63657eb2201eff0"
+        "test": "5f6a04be21b32740",
+        "fixture": "bc3c182916df9ec5"
       },
       "scheduler-held-answers.test.ts": {
         "test": "ef073d6ceb2ee6b3",
@@ -293,16 +293,16 @@
         "fixture": "e63657eb2201eff0"
       },
       "scheduler-kill-verify-adopt.test.ts": {
-        "test": "0522e1f94b6dd475",
-        "fixture": "96d964deb9c81660"
+        "test": "0374a592b7ac2ae3",
+        "fixture": "30110c80c236bfe6"
       },
       "scheduler-kill-verify-launch.test.ts": {
-        "test": "ccbe25b1c040d0e3",
-        "fixture": "dcf9b28f887929b3"
+        "test": "502ad33a17ed2c59",
+        "fixture": "e3c92269c13c7f6e"
       },
       "scheduler-kill-verify-unrecorded.test.ts": {
-        "test": "8c9bc38082904acb",
-        "fixture": "96d964deb9c81660"
+        "test": "5c5766cbf2a83f03",
+        "fixture": "e3c92269c13c7f6e"
       },
       "scheduler-kill-verify.test.ts": {
         "test": "d4b6f18654f47bb1",
@@ -431,16 +431,16 @@
         "fixture": "dcf9b28f887929b3"
       },
       "scheduler-kill-verify-adopt.test.ts": {
-        "test": "0522e1f94b6dd475",
-        "fixture": "96d964deb9c81660"
+        "test": "0374a592b7ac2ae3",
+        "fixture": "e3c92269c13c7f6e"
       },
       "scheduler-kill-verify-launch.test.ts": {
-        "test": "ccbe25b1c040d0e3",
-        "fixture": "dcf9b28f887929b3"
+        "test": "502ad33a17ed2c59",
+        "fixture": "e3c92269c13c7f6e"
       },
       "scheduler-kill-verify-unrecorded.test.ts": {
-        "test": "8c9bc38082904acb",
-        "fixture": "96d964deb9c81660"
+        "test": "5c5766cbf2a83f03",
+        "fixture": "e3c92269c13c7f6e"
       },
       "scheduler-kill-verify.test.ts": {
         "test": "d4b6f18654f47bb1",

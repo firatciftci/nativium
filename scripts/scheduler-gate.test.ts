@@ -346,7 +346,10 @@ function reservedOnKarger(plant: string): { reserve: number; source: string } {
 function pickedAmong(
   plant: string,
   setup: Parameters<typeof amongCode>[0],
-  extras: Record<number, { given?: number; preempted?: number }> = {},
+  extras: Record<
+    number,
+    { given?: number; preempted?: number; granted?: number }
+  > = {},
 ): number | null {
   return among(
     plant,
@@ -814,6 +817,68 @@ describe("the scheduler", () => {
       victims: [],
       grant: null,
     });
+  });
+  it("replays job 6958 on muktedir, which borrowed the gate's reservation beside job 6960 though each had been preempted before, so gate part 7025 could stop neither and waited 374 s: it now waits until both fit outside the reservation, one alone still borrows, and the control that lets them borrow together starts it", ({
+    expect,
+  }) => {
+    const moment = (second: number): Parameters<typeof pickedAmong>[1] => ({
+      slots: 5,
+      gateSlots: 1,
+      running: [
+        [6960, "background", "checkpoint", 4, 7300],
+        [7010, "background", "review", 2, 4500],
+      ],
+      queued: [[6958, "device", "devx", 20, second]],
+      worker: { capacity: 24_392, reserve: 10_925, lends: true },
+    });
+    const both = {
+      6958: { preempted: 6966 },
+      6960: { preempted: 6981, granted: 7300 },
+      7010: { granted: 4500 },
+    };
+    expect(pickedAmong("", moment(7300), both)).toBeNull();
+    expect(pickedAmong("", moment(6100), both)).toBe(6958);
+    expect(
+      pickedAmong("", moment(7300), { ...both, 6960: { granted: 7300 } }),
+    ).toBe(6958);
+    expect(pickedAmong("preempted-borrow-together", moment(7300), both)).toBe(
+      6958,
+    );
+  });
+
+  it("starts a job larger than the room outside the reservation once the other stopped job ends, and never lets a second one pass it while it holds the reservation, though the control does", ({
+    expect,
+  }) => {
+    const moment = (
+      running: Parameters<typeof pickedAmong>[1]["running"],
+    ): Parameters<typeof pickedAmong>[1] => ({
+      slots: 5,
+      gateSlots: 1,
+      running,
+      queued: [
+        [2, "background", "large", 40, 14_000],
+        [3, "fast", "small", 1, 5000],
+      ],
+      worker: { capacity: 24_392, reserve: 10_925, lends: true },
+    });
+    const stopped = {
+      1: { preempted: 9, granted: 5000 },
+      2: { preempted: 9 },
+      3: { preempted: 9 },
+      4: { granted: 5000 },
+    };
+    const beside = moment([[1, "background", "first", 4, 5000]]);
+    expect(pickedAmong("", beside, stopped)).toBeNull();
+    expect(pickedAmong("", moment([]), stopped)).toBe(2);
+    expect(
+      pickedAmong("", moment([[4, "background", "new", 4, 5000]]), stopped),
+    ).toBe(2);
+    const alone = { ...beside, queued: beside.queued.slice(0, 1) };
+    expect(pickedAmong("", alone, stopped)).toBeNull();
+    expect(pickedAmong("preempted-borrow-together", alone, stopped)).toBe(2);
+    expect(pickedAmong("preempted-passes-reserved", moment([]), stopped)).toBe(
+      3,
+    );
   });
   it("sizes a preempted job's room beside the fast floor with the gate's idle reservation lent, as for any agent job, so it starts while no gate part is queued, and the control that never lends to a preempted job again holds it", ({
     expect,

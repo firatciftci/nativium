@@ -73,6 +73,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - A rollback now puts the old bundle back before it restarts the workers. It used to go in reverse, so this Mac's workers, which share the coordinator's bundle, restarted on the new code and kept it under the old stamp.
 - A deploy's last line names every canary that didn't run, so "deployed" isn't read as "checked" there.
 - The gate of 5520999ce reported that a retry overlapped its old attempt. It hadn't: the test asked `kill -0`, which also succeeds for a process that has ended and that nobody has reaped yet. Under a parent that reaps every 5 s, the old probe fails the same way and one that reads the process state passes, so the test now reads the state.
+- Two jobs that gates had each stopped once could borrow the gate's reservation together. Nothing stops such a job again, so a gate part on muktedir waited 374 s for one of them to end. One alone may still borrow, because a gate part can start smaller beside it. Beside another, both have to fit outside the reservation. One that has waited past half its limit holds its room against the others, so they can't starve each other.
 - Prior art checked: Slurm's `PreemptMode` is set for each partition, so a cluster can turn preemption off for one queue and keep it for the others.
 
 ### 2026-12-25: An app can set its build number

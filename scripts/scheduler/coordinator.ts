@@ -922,7 +922,7 @@ function preempted(
     note(
       job.id,
       by.class === "gate"
-        ? `preempted by gate job ${by.id} (${by.label}) on ${worker.host} after ${lost} s: requeued, and it won't borrow the gate's reservation again`
+        ? `preempted by gate job ${by.id} (${by.label}) on ${worker.host} after ${lost} s: requeued, and no job stops it again`
         : `preempted on ${worker.host} after ${lost} s for job ${by.id} (${by.class} ${by.label}), which has waited past half its ${by.wait} s wait and needs the room it held: requeued`,
     );
     startClock(job.id);

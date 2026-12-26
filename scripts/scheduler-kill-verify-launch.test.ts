@@ -24,12 +24,16 @@ describe("the scheduler's kills", () => {
     );
 
     it.runIf(available[launch])(
-      `ends a launcher whose job's record names another process and unit, without running the job's command, and the control that takes any record runs it, launched by ${launch}`,
+      `ends a launcher whose job's record names another process and unit, without running the job's command, and the control that takes any record runs it; both arms drop the watch that ends a job no worker supervises for 15 s, which a stalled machine reaches, launched by ${launch}`,
       { timeout: 180_000 },
       async ({ expect }) => {
         const [kept, planted] = await Promise.all([
-          unrecordedLauncher("never-record", launch, true),
-          unrecordedLauncher("never-record,any-record-starts", launch, true),
+          unrecordedLauncher("never-record,no-orphan-watch", launch, true),
+          unrecordedLauncher(
+            "never-record,no-orphan-watch,any-record-starts",
+            launch,
+            true,
+          ),
         ]);
         expect(kept).toEqual({ hasEnded: true, hasRun: false });
         expect(planted).toEqual({ hasEnded: false, hasRun: true });

@@ -2555,6 +2555,20 @@ function neededBy(job: Job, worker: Worker): number {
   return fastFloor(job, worker) ?? admitted(job, worker);
 }
 
+function preemptedBeside(job: Job, running: Array<Job>): Array<Job> {
+  return job.preempted == null || isPlanted("preempted-borrow-together")
+    ? []
+    : running.filter(
+        (other) => other.class !== "gate" && other.preempted != null,
+      );
+}
+
+function heldTogether(jobs: Array<Job>, worker: Worker): number {
+  let held = 0;
+  for (const job of jobs) held += heldBy(job, worker);
+  return held;
+}
+
 function freeFor(job: Job, worker: Worker, running: Array<Job>): number {
   let held = 0;
   let agents = 0;
@@ -2563,7 +2577,12 @@ function freeFor(job: Job, worker: Worker, running: Array<Job>): number {
     held += memory;
     agents += other.class === "gate" ? borrowed(other, worker) : memory;
   }
-  return Math.min(agentLimit(job, worker) - agents, worker.capacity - held);
+  const kept = heldTogether(preemptedBeside(job, running), worker);
+  return Math.min(
+    agentLimit(job, worker) - agents,
+    worker.capacity - held,
+    kept === 0 ? Infinity : worker.capacity - worker.reserve - kept,
+  );
 }
 
 function isCanary(job: Job): boolean {
@@ -2584,7 +2603,20 @@ function beyondReserved(
     isPlanted("fast-ignores-reservation")
   )
     return free;
-  return free - admitted(reserved, worker);
+  const left = free - admitted(reserved, worker);
+  const isTogether =
+    reserved.preempted != null &&
+    preemptedBeside(job, [job]).length > 0 &&
+    !isPlanted("preempted-passes-reserved");
+  return isTogether
+    ? Math.min(
+        left,
+        worker.capacity -
+          worker.reserve -
+          heldTogether(preemptedBeside(job, running), worker) -
+          admitted(reserved, worker),
+      )
+    : left;
 }
 
 function oversizedBlocker(
@@ -2605,6 +2637,21 @@ function oversizedBlocker(
   )
     return `${name}: ${needed} MB is more than the ${room} MB outside the gate's ${worker.reserve} MB reservation, and a gate needs that reservation now, so a job that large waits for the gate unless its run limit is at most ${OVERSIZED_LIMIT} s`;
   return null;
+}
+
+function togetherBlocker(
+  job: Job,
+  worker: Worker,
+  running: Array<Job>,
+  now: number,
+): string | null {
+  const needed = neededBy(job, worker);
+  const room = worker.capacity - worker.reserve;
+  const kept = preemptedBeside(job, running);
+  const held = heldTogether(kept, worker);
+  return held > 0 && held + needed > room
+    ? `${worker.host}: ${needed} MB doesn't fit beside ${held} of the ${room} MB outside the gate's ${worker.reserve} MB reservation: a gate stopped this job once, so none stops it again, as with ${kept.map((other) => describe(other, now)).join(", ")}, and such jobs don't borrow the reservation together`
+    : null;
 }
 
 function memoryBlocker(
@@ -2640,6 +2687,8 @@ function memoryBlocker(
       : "";
   const oversized = oversizedBlocker(job, worker, held === 0 && needed > room);
   if (oversized != null) return oversized;
+  const together = togetherBlocker(job, worker, running, now);
+  if (together != null) return together;
   if (agents > 0 && agents + needed > limit)
     return `${name}: ${needed} MB doesn't fit beside ${agents} of ${limit} MB${reservation} held by ${holders}`;
   if (held > 0 && held + needed > worker.capacity)

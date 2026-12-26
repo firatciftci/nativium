@@ -40,11 +40,14 @@ export async function interruptedLaunch(
     env: { NATIVIUM_SCHEDULER_PLANT: `${fault},${plant}` },
   });
   const file = path.join(scheduler.root, "attempts");
+  const go = path.join(scheduler.root, "go");
+  const hasSecond = (): boolean =>
+    existsSync(file) && readFileSync(file, "utf8").split("start").length > 2;
   const run = scheduler.run([
     "--",
     "sh",
     "-c",
-    `echo start >> ${file}; sleep 12; echo end >> ${file}`,
+    `echo start >> ${file}; until [ -e ${go} ]; do sleep 0.1; done; echo end >> ${file}`,
   ]);
   const hasDied = await didHappen(() => !isAlive(first.pid ?? 0), 30_000);
   if (fault === "die-recorded" || plant !== "")
@@ -54,11 +57,12 @@ export async function interruptedLaunch(
       run.output,
     );
   await scheduler.worker("w1", launchedBy(launch));
-  const exit = await within(run, 90_000);
   await mayRunOut(
     "kept arms: a second attempt must not start its command beside the first",
-    didHappen(() => readFileSync(file, "utf8").split("start").length > 2, 1000),
+    didHappen(hasSecond, plant === "" ? 12_000 : 60_000),
   );
+  writeFileSync(go, "");
+  const exit = await within(run, 90_000);
   scheduler.stop();
   return {
     hasDied,
