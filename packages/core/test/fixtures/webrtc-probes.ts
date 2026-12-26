@@ -1170,15 +1170,17 @@ export async function rtpExtras(): Promise<unknown> {
   return log;
 }
 
-export async function captureCamera(mode: string): Promise<unknown> {
+export async function captureCamera(facingMode: string): Promise<unknown> {
   const listed = await navigator.mediaDevices.enumerateDevices();
   const { state } = await navigator.permissions.query({ name: "camera" });
   const result: Record<string, unknown> = {
     kinds: [...new Set(listed.map((device) => device.kind))],
     state,
   };
-  if (mode !== "ask") return result;
-  const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+  if (facingMode === "") return result;
+  const stream = await navigator.mediaDevices.getUserMedia({
+    video: { facingMode },
+  });
   const [track] = stream.getVideoTracks();
   const video = document.createElement("video");
   video.muted = true;

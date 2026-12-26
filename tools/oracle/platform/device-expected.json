@@ -1,6 +1,5 @@
 {
   "items": [
-    "devx/android-webrtc-capabilities",
     "devx/ios-webrtc-calls-ice",
     "devx/ios-wpt-datachannel-gc",
     "devx/ios-wpt-datachannel-id",
@@ -580,27 +579,6 @@
             "seen": "2026-12-21",
             "symptoms": ["timeout"]
           }
-        }
-      },
-      "android": {
-        "mediacapture-streams/GUM-echoCancellation-all.https.html": {
-          "item": "devx/android-webrtc-capabilities",
-          "bug": "The Android suite's reference is Chromium on Linux: it accepts echoCancellation \"all\" only with a platform echo canceller, which its fake microphone doesn't have, or with system loopback as the reference, which is built only for macOS and Windows (EchoCanceller::IsSystemWideAecAvailable). The engine accepts \"all\" on every platform (echoMode in packages/core/src/web/parts/capture.ts), as Chromium on macOS does",
-          "differences": [
-            "getUserMedia suports \"all\": PASS, Chromium FAIL ()"
-          ]
-        },
-        "mediacapture-streams/MediaStreamTrack-getCapabilities.https.html": {
-          "item": "devx/android-webrtc-capabilities",
-          "bug": "The Android suite's reference is Chromium on Linux: enumerateDevices() asks for audio capabilities on every platform but macOS (kEnumerateDevicesRequestAudioCapabilities), so InputDeviceInfo.getCapabilities() has sampleRate, latency, and channelCount there. The engine leaves the three out for a device and reports them only for a track (capabilities() in packages/core/src/web/parts/capture.ts), as Chromium on macOS does",
-          "differences": [
-            "Audio device getCapabilities() sampleRate property present.: FAIL, Chromium PASS (assert_true: expected true got false)",
-            "Audio device getCapabilities() sampleRate properly supported.: FAIL, Chromium PASS (assert_equals: expected \"object\" but got \"undefined\")",
-            "Audio device getCapabilities() latency property present.: FAIL, Chromium PASS (assert_true: expected true got false)",
-            "Audio device getCapabilities() latency properly supported.: FAIL, Chromium PASS (assert_equals: expected \"object\" but got \"undefined\")",
-            "Audio device getCapabilities() channelCount property present.: FAIL, Chromium PASS (assert_true: expected true got false)",
-            "Audio device getCapabilities() channelCount properly supported.: FAIL, Chromium PASS (assert_equals: expected \"object\" but got \"undefined\")"
-          ]
         }
       }
     }

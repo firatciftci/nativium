@@ -76,6 +76,12 @@ function shell(...args: Array<string>): string {
   return adb(serial, ["shell", ...args]);
 }
 
+const LOCAL_NETWORK_SDK = 37;
+
+function sdk(): number {
+  return Number(shell("getprop", "ro.build.version.sdk").trim());
+}
+
 const CALL_LIMIT = 60_000;
 const PROBES: Array<[string, () => Promise<unknown>]> = [
   ["loopback", loopback],
@@ -193,6 +199,13 @@ dev = await startDev(lab, {
   ready: 'typeof RTCPeerConnection === "function"',
   timeout: 600_000,
 });
+if (platform === "android" && sdk() >= LOCAL_NETWORK_SDK)
+  shell(
+    "pm",
+    "grant",
+    devAppId(lab, platform),
+    "android.permission.ACCESS_LOCAL_NETWORK",
+  );
 const verdicts: Array<[string, boolean]> = [];
 const checks: Array<Check> = [];
 const expected = { replies: ["ping:echo", [2, 4, 6]], state: "connected" };
@@ -564,10 +577,10 @@ try {
         await step("camera capture", async () => {
           const camera = (await call(
             captureCamera,
-            platform === "android" ? "ask" : "query",
+            { ios: "", android: isEmulator ? "environment" : "user" }[platform],
           )) as Camera;
           process.stdout.write(
-            `camera capture\n  ours ${JSON.stringify(camera)}\n`,
+            `camera capture (a phone uses its front camera, since it lies on the back one)\n  ours ${JSON.stringify(camera)}\n`,
           );
           return platform === "android"
             ? isOpenCamera(camera)
