@@ -8,6 +8,7 @@ import {
   restrict,
   scoped,
 } from "@nativium/vite/integration";
+import { hasNextErrors, withNextErrors } from "./navigation-errors.ts";
 import { documentWarning, failurePage, withRoot } from "./pages.ts";
 
 const CLIENT = "client";
@@ -30,6 +31,8 @@ const WEB_ONLY = new Set([
   "vinext:pages-client-assets",
   "vinext:precompress",
 ]);
+const NAVIGATION =
+  /\/vinext\/dist\/shims\/navigation(-errors|\.react-server)?\.js(?:\?|$)/;
 const OWN_NAME = new Set(["vinext:rsc-client-reference-loaders"]);
 
 type Routers = { hasApp: boolean; hasPages: boolean };
@@ -180,6 +183,25 @@ function ownChunks(): Plugin {
   };
 }
 
+function nextErrors(): Plugin {
+  return {
+    name: "nativium:next-errors",
+    transform: {
+      filter: { id: NAVIGATION },
+      handler(code, id) {
+        const isServer = this.environment.config.consumer === "server";
+        const isErrors = NAVIGATION.exec(id)?.[1] === "-errors";
+        const changed = isErrors ? withNextErrors(code, isServer) : null;
+        if (changed == null && (isErrors || !hasNextErrors(code)))
+          this.error(
+            "vinext's redirect() and notFound() no longer look as they did, so packages that check for Next.js's errors would take a redirect for a failure. Use the vinext version that @nativium/next lists in its peer dependencies.",
+          );
+        return changed == null ? null : { code: changed, map: null };
+      },
+    },
+  };
+}
+
 function excludes(): Plugin {
   return {
     name: "nativium:next-excludes",
@@ -204,6 +226,7 @@ export function integration(): Array<Integration> {
       plugins: [
         lifecycle(),
         settings(),
+        nextErrors(),
         excludes(),
         ...scoped([ownChunks(), entryPlugin()], NATIVE),
       ],

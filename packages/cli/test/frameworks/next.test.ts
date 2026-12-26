@@ -32,6 +32,14 @@ async function walk(
   await vi.waitFor(async () => {
     expect(await run(text(".greeting"))).toBe("Hello from the server, Ada");
   }, SETTLE);
+  await act(".leave");
+  await vi.waitFor(async () => {
+    expect(await run("location.pathname")).toBe("/about");
+  }, SETTLE);
+  await run("history.back()");
+  await vi.waitFor(async () => {
+    expect(await run(text("h1"))).toBe("Next.js");
+  }, SETTLE);
   for (const [selector, shown] of [
     [".about", "/about About"],
     [".to-missing", "/missing Not found"],
