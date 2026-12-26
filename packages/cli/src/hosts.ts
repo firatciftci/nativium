@@ -196,7 +196,7 @@ export function run(command: string, args: Array<string>, cwd: string): void {
   check(command, status, [], []);
 }
 
-export function runGradle(
+export function runExplained(
   command: string,
   args: Array<string>,
   cwd: string,

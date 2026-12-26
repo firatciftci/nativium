@@ -35,7 +35,7 @@ import type { Updates } from "./updates.ts";
 import { buildAndroid } from "./android.ts";
 import { appStarts, CODE_IDS_SETUP, codeId, registerCode } from "./callers.ts";
 import { hermesc, HERMESC_FLAGS } from "./engine.ts";
-import { DEV_APP, run } from "./hosts.ts";
+import { DEV_APP, runExplained } from "./hosts.ts";
 import { buildIos } from "./ios.ts";
 import { hasNativeCode, hasSpecs, link } from "./link.ts";
 import { findManifest, webApp } from "./manifest.ts";
@@ -173,7 +173,7 @@ function compileFile(
   flags: Array<string>,
 ): { compiled: string; composed: string } | null {
   const output = source.replace(/\.m?js$/, ".hbc");
-  run(
+  runExplained(
     hermesc(),
     [
       ...HERMESC_FLAGS,
@@ -183,6 +183,12 @@ function compileFile(
       source,
     ],
     path.dirname(source),
+    (errors) =>
+      errors.includes("Error encoding bytecode")
+        ? [
+            `${path.basename(source)} has a function that is too large to compile, most likely one with more than 65,536 variables that its inner functions use. A top-level \`await\` puts all the code of the file in one function: remove it, or load part of the app with \`import()\``,
+          ]
+        : [],
   );
   if (!existsSync(`${source}.map`)) return null;
   const jsMap = readFileSync(`${source}.map`, "utf8");

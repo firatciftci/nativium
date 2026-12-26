@@ -34,7 +34,7 @@ import {
   installHermes,
   licenseIdentifier,
   lockHost,
-  runGradle,
+  runExplained,
   stage,
   stageLicenses,
   write,
@@ -73,7 +73,7 @@ function gradle(
 ): void {
   forgetMovedBuild(project);
   if (android.checkout != null) forgetMovedBuild(android.directory);
-  runGradle(
+  runExplained(
     path.join(
       android.directory,
       process.platform === "win32" ? "gradlew.bat" : "gradlew",

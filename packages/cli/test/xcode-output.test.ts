@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { afterEach, expect, it } from "vitest";
-import { runGradle } from "nativium/internal/hosts";
+import { runExplained } from "nativium/internal/hosts";
 
 const HOSTS = new URL("../src/hosts.ts", import.meta.url).href;
 const NOISE =
@@ -76,7 +76,7 @@ C:\app\android\Lab.java:9: error: cannot find symbol
 /app/android/lab.cpp:4:3: error: use of undeclared identifier 'x'
 FAILURE: Build failed with an exception.`;
   expect(() =>
-    runGradle(
+    runExplained(
       process.execPath,
       ["-e", `console.error(${JSON.stringify(output)}); process.exit(1);`],
       tmpdir(),
