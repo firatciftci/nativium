@@ -4,6 +4,8 @@ import { parseSync, Visitor } from "vite";
 
 const NAME = "nativium:top-level-await";
 const ALL = "__nativium_all";
+const PART_SIZE = 1_000_000;
+const STATEMENT = /^(?:function|var) /gmu;
 const SOURCE_MAP_URL = /\n\/\/# sourceMappingURL=[^\n]*\n?$/u;
 
 type Api = { isAsync: boolean };
@@ -25,6 +27,7 @@ function initName(statement: ESTree.Statement): boolean | null {
 function startTogether(
   code: MagicString,
   source: string,
+  offset: number,
   body: Array<ESTree.Statement>,
 ): void {
   let start = 0;
@@ -50,8 +53,8 @@ function startTogether(
         return source.slice(call.start, call.end);
       });
       code.overwrite(
-        first.start,
-        last.end,
+        offset + first.start,
+        offset + last.end,
         `await ${ALL}([${calls.join(", ")}]);`,
       );
     }
@@ -59,38 +62,66 @@ function startTogether(
   }
 }
 
-function asScriptBody(source: string): MagicString {
-  const code = new MagicString(source);
-  const { program } = parseSync("entry.js", source, { sourceType: "module" });
+function rewritePart(
+  code: MagicString,
+  source: string,
+  offset: number,
+  program: ESTree.Program,
+): void {
   const lists: Array<Array<ESTree.Statement>> = [program.body];
+  const overwrite = (start: number, end: number, text: string): void => {
+    code.overwrite(offset + start, offset + end, text);
+  };
   new Visitor({
     BlockStatement(node) {
       lists.push(node.body);
     },
     MetaProperty(node) {
-      if (node.meta.name === "import")
-        code.overwrite(node.start, node.end, "({})");
+      if (node.meta.name === "import") overwrite(node.start, node.end, "({})");
     },
     ImportDeclaration(node) {
       if (node.source.value !== "node:module")
         throw new Error(
           `a bundle with top-level await imports ${node.source.value}`,
         );
-      code.overwrite(
+      overwrite(
         node.start,
         node.end,
         "var createRequire = () => (id) => require(id);",
       );
     },
     ExportNamedDeclaration(node) {
-      if (node.declaration == null) code.remove(node.start, node.end);
-      else code.remove(node.start, node.declaration.start);
+      code.remove(
+        offset + node.start,
+        offset + (node.declaration?.start ?? node.end),
+      );
     },
     ExportDefaultDeclaration(node) {
-      code.overwrite(node.start, node.declaration.start, "void ");
+      overwrite(node.start, node.declaration.start, "void ");
     },
   }).visit(program);
-  for (const list of lists) startTogether(code, source, list);
+  for (const list of lists) startTogether(code, source, offset, list);
+}
+
+export function asScriptBody(source: string): MagicString {
+  const code = new MagicString(source);
+  let start = 0;
+  let size = PART_SIZE;
+  while (start < source.length) {
+    STATEMENT.lastIndex = start + size;
+    const end = STATEMENT.exec(source)?.index ?? source.length;
+    const part = source.slice(start, end);
+    const { program, errors } = parseSync("entry.js", part, {
+      sourceType: "module",
+    });
+    if (errors.length > 0 && end < source.length) {
+      size = (end - start) * 2;
+      continue;
+    }
+    rewritePart(code, part, start, program);
+    start = end;
+    size = PART_SIZE;
+  }
   code.prepend(`var ${ALL} = Promise.all.bind(Promise);\n`);
   return code;
 }
@@ -114,7 +145,10 @@ export function topLevelAwait(): Plugin {
     renderChunk(source, chunk) {
       if (!api.isAsync || !chunk.isEntry) return null;
       const code = asScriptBody(source);
-      return { code: code.toString(), map: code.generateMap({ hires: true }) };
+      return {
+        code: code.toString(),
+        map: code.generateMap({ hires: "boundary" }),
+      };
     },
     generateBundle(_, bundle) {
       if (!api.isAsync) return;
