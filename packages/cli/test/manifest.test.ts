@@ -82,7 +82,7 @@ it("signs an Android release with the app's own key, and with the debug key only
   );
   vi.stubEnv("GRADLE_USER_HOME", "/gradle");
   expect(androidBuild(false)).toContain(
-    `${path.join("/gradle", "gradle.properties")}:`,
+    `${path.join("/gradle", "gradle.properties").replaceAll("\\", "\\\\")}:`,
   );
   vi.unstubAllEnvs();
   const debug = androidBuild(true);

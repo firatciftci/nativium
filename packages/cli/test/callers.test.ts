@@ -52,7 +52,9 @@ const LINES = `export function lines() {
   return sites.filter((site) => site.getFileName() != null).map((site) => [site.getFunctionName(), site.getFileName(), site.getBytecodeAddress()]);
 }`;
 
-const root = realpathSync(mkdtempSync(path.join(tmpdir(), "sn-callers-")));
+const root = realpathSync.native(
+  mkdtempSync(path.join(tmpdir(), "sn-callers-")),
+);
 const directories = [root];
 
 afterEach(() => {
@@ -169,6 +171,10 @@ it("answers for a compiled file only with the table of the same build", async ()
   expect(mixedSide(chunkOf(second), 0)).toBeNull();
 });
 
+function slashed(file: string): string {
+  return file.replaceAll("\\", "/");
+}
+
 async function sidesOf(
   bundle: string,
 ): Promise<Record<"app" | "engine", Array<string>>> {
@@ -187,7 +193,7 @@ async function sidesOf(
       const file = source == null ? null : trace.sources[source];
       if (file == null) continue;
       const isApp = starts.filter((begin) => begin <= offset).length % 2 === 1;
-      (isApp ? app : engine).add(path.resolve(directory, file));
+      (isApp ? app : engine).add(slashed(path.resolve(directory, file)));
     }
   }
   return { app: [...app], engine: [...engine] };
@@ -200,11 +206,11 @@ async function expectSides(
 ): Promise<void> {
   const sides = await sidesOf(bundle);
   expect(sides.app).toEqual(
-    expect.arrayContaining(own.map((file) => path.join(app, file))),
+    expect.arrayContaining(own.map((file) => slashed(path.join(app, file)))),
   );
   expect(sides.app.filter((file) => ENGINE.test(file))).toEqual([]);
   expect(
-    sides.engine.filter((file) => file.startsWith(`${app}${path.sep}`)),
+    sides.engine.filter((file) => file.startsWith(`${slashed(app)}/`)),
   ).toEqual([]);
   for (const name of ["core/src", "core-js", "observable-polyfill"])
     expect(sides.engine.some((file) => file.includes(`/${name}/`))).toBe(true);

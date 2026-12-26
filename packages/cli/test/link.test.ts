@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, expect, it } from "vitest";
 import type { Linked, LinkedPackage } from "#link";
 import { registration } from "#android";
@@ -142,9 +143,10 @@ it("explains a compiler error about an implementation, and only that", () => {
   const found = first(app({ "src/clock.native.ts": SPEC, ...FOLDERS }));
   const swift = swiftModule(found).references;
   const kotlin = kotlinModule(found).references;
+  const generated = path.resolve("/out dir/NativiumModules.kt");
   const all = [
     { ...swift, file: "/out dir/Implementations+Nativium.swift" },
-    { ...kotlin, file: "/out dir/NativiumModules.kt" },
+    { ...kotlin, file: generated },
   ];
   const [swiftLine] = swift.problems.keys();
   const [kotlinLine] = kotlin.problems.keys();
@@ -158,7 +160,7 @@ it("explains a compiler error about an implementation, and only that", () => {
   ]);
   expect(
     explain(
-      `e: file:///out%20dir/NativiumModules.kt:${kotlinLine}:45 Unresolved reference 'SystemClock'.\n`,
+      `e: ${pathToFileURL(generated).href}:${kotlinLine}:45 Unresolved reference 'SystemClock'.\n`,
       all,
     ),
   ).toEqual([
@@ -166,7 +168,7 @@ it("explains a compiler error about an implementation, and only that", () => {
   ]);
   expect(
     explain(
-      `/app/ios/Clock.swift:${swiftLine}:3: error: type 'SystemClock' does not conform to protocol 'ClockSpec'\ne: file:///app/android/Clock.kt:${kotlinLine}:1 Unresolved reference 'x'.\n/out dir/Implementations+Nativium.swift:1:1: error: other\n`,
+      `/app/ios/Clock.swift:${swiftLine}:3: error: type 'SystemClock' does not conform to protocol 'ClockSpec'\ne: ${pathToFileURL(path.resolve("/app/android/Clock.kt")).href}:${kotlinLine}:1 Unresolved reference 'x'.\n/out dir/Implementations+Nativium.swift:1:1: error: other\n`,
       all,
     ),
   ).toEqual([]);

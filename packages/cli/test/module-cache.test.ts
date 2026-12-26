@@ -1,16 +1,18 @@
 import { HeadlessHost } from "@nativium/core/internal/dev";
 import { nativium } from "@nativium/vite";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { afterAll, expect, it, vi } from "vitest";
 
 type Answer = { url?: string; code?: string; key?: string };
 
-const root = realpathSync.native(
-  mkdtempSync(path.join(tmpdir(), "sn-module-cache-")),
+const scratch = fileURLToPath(
+  new URL("../../core/test/fixtures/.scratch/", import.meta.url),
 );
+mkdirSync(scratch, { recursive: true });
+const root = mkdtempSync(path.join(scratch, "module-cache-"));
 const SHOWN = path.join(root, "shown.js");
 const shown = (text: string): string =>
   `export const text = ${JSON.stringify(text)};\nif (import.meta.hot) import.meta.hot.accept((next) => { document.body.textContent = next.text; });\n`;
