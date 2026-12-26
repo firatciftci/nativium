@@ -280,6 +280,12 @@
             "type": "string"
           }
         },
+        "backupExclusions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/BackupExclusion"
+          }
+        },
         "googleServices": {
           "type": "string"
         }
@@ -475,6 +481,29 @@
       },
       "required": [
         "name"
+      ],
+      "additionalProperties": false
+    },
+    "BackupExclusion": {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "type": "string",
+          "enum": [
+            "database",
+            "external",
+            "file",
+            "root",
+            "sharedpref"
+          ]
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "domain",
+        "path"
       ],
       "additionalProperties": false
     }

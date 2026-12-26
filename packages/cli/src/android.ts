@@ -635,6 +635,112 @@ function googleServices(shell: Shell): Record<string, string> {
   };
 }
 
+function backupRules(shell: Shell): Record<string, string> {
+  const folder = path.join(
+    host("android").directory,
+    "devapp/src/main/res/xml",
+  );
+  const exclusions = (shell.linked.android.backupExclusions ?? []).map(
+    ({ domain, path: file }) =>
+      `<exclude${attributes({ domain, path: file })} />`,
+  );
+  return Object.fromEntries(
+    ["nativium_backup_rules.xml", "nativium_data_extraction_rules.xml"].map(
+      (name) => [
+        `xml/${name}`,
+        readFileSync(path.join(folder, name), "utf8").replaceAll(
+          /^( *)<\/(?:cloud-backup|device-transfer|full-backup-content)>$/gm,
+          (end, indent: string) =>
+            [...exclusions.map((item) => `${indent}  ${item}`), end].join("\n"),
+        ),
+      ],
+    ),
+  );
+}
+
+type Exclusion = { domain: string; path: string };
+
+function excludedIn(xml: string): Array<Exclusion> {
+  const found: Array<Exclusion> = [];
+  for (const [, text = ""] of xml.matchAll(/<exclude\s([^>]*)>/g)) {
+    const domain = /\bdomain\s*=\s*["']([^"']*)["']/.exec(text)?.[1];
+    const file = /\bpath\s*=\s*["']([^"']*)["']/.exec(text)?.[1];
+    if (domain != null && file != null) found.push({ domain, path: file });
+  }
+  return found;
+}
+
+function backupRulesOf(manifest: string): Array<Exclusion> | null {
+  if (!existsSync(manifest)) return null;
+  const rules = readFileSync(manifest, "utf8").matchAll(
+    /android:(?:dataExtractionRules|fullBackupContent)\s*=\s*["']([^"']*)["']/g,
+  );
+  const found: Array<Exclusion> = [];
+  for (const [, value = ""] of rules) {
+    if (value === "true") continue;
+    const name = /^@xml\/(\w+)$/.exec(value)?.[1];
+    const file = path.join(path.dirname(manifest), "res/xml", `${name}.xml`);
+    if (name == null || !existsSync(file)) return null;
+    const xml = readFileSync(file, "utf8").replaceAll(/<!--[\s\S]*?-->/g, "");
+    if (xml.includes("<include")) return null;
+    found.push(...excludedIn(xml));
+  }
+  return found;
+}
+
+export function replacedBackupRules(report: string): Map<string, string> {
+  const found = new Map<string, string>();
+  const own = new Set<string>();
+  let attribute = "";
+  for (const line of report.split(/\r?\n/)) {
+    attribute = /^\t(\S+)$/.exec(line)?.[1] ?? attribute;
+    if (
+      attribute !== "android:dataExtractionRules" &&
+      attribute !== "android:fullBackupContent"
+    )
+      continue;
+    if (/^\t\tADDED from [^[]/.test(line)) own.add(attribute);
+    const [, sdk, manifest] =
+      /^\t\tREJECTED from \[([^\]]+)\] (.+?):\d+:\d+-/.exec(line) ?? [];
+    if (sdk != null && manifest != null) found.set(sdk, manifest);
+  }
+  if (own.size !== 2)
+    throw new Error(
+      "Gradle's manifest merger report doesn't show the app's own Android backup rules, so this build can't tell which SDKs' rules they replace",
+    );
+  return found;
+}
+
+export function backupWarnings(shell: Shell, report: string): Array<string> {
+  const covered = excludedIn(Object.values(backupRules(shell)).join("\n"));
+  const isCovered = (rule: Exclusion): boolean =>
+    covered.some(
+      (item) =>
+        item.domain === rule.domain &&
+        `${rule.path}/`.startsWith(`${item.path}/`),
+    );
+  const warnings: Array<string> = [];
+  for (const [sdk, manifest] of replacedBackupRules(report)) {
+    const rules = backupRulesOf(manifest);
+    if (rules == null) {
+      warnings.push(
+        `${sdk} has its own Android backup rules, and the app's rules replace them. If it keeps files out of backups, list those files in native.android.backupExclusions in vite.config.ts.`,
+      );
+      continue;
+    }
+    const missing = new Set(
+      rules
+        .filter((rule) => !isCovered(rule))
+        .map((rule) => JSON.stringify(rule)),
+    );
+    if (missing.size > 0)
+      warnings.push(
+        `${sdk} keeps files out of Android backups, and the app's rules replace its rules. Add these to native.android.backupExclusions in vite.config.ts: ${[...missing].join(", ")}`,
+      );
+  }
+  return warnings;
+}
+
 export function resources(shell: Shell): Record<string, string> {
   const labels = (shell.web?.shortcuts ?? [])
     .map(
@@ -649,6 +755,7 @@ export function resources(shell: Shell): Record<string, string> {
   return {
     ...shortcutsXml(shell),
     ...googleServices(shell),
+    ...backupRules(shell),
     "values/strings.xml": `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n  <string name="app_name">${resourceText(shell.name)}</string>\n${labels}</resources>\n`,
     "values/colors.xml": `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n  <color name="launch_background">${escapeXml(shell.splash.background)}</color>\n</resources>\n`,
     "values/bools.xml": lightTheme(true),
@@ -814,6 +921,13 @@ function buildAndroidApp(
     references,
   );
   const outputs = path.join(project, "app", "build", "outputs");
+  const report = path.join(
+    outputs,
+    "logs",
+    "manifest-merger-release-report.txt",
+  );
+  const warnings = backupWarnings(app, readFileSync(report, "utf8"));
+  for (const warning of warnings) console.warn(warning);
   const out = path.join(app.root, "dist", "android");
   mkdirSync(out, { recursive: true });
   const apk = path.join(out, `${app.product}.apk`);

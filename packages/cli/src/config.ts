@@ -108,6 +108,28 @@ function mergeInto(
       );
 }
 
+const BACKUP_DOMAINS: Array<string> =
+  schema.definitions.BackupExclusion.properties.domain.enum;
+
+function checkBackupExclusions({ origin, config }: Source): void {
+  const entries = config.android?.backupExclusions ?? [];
+  for (const entry of entries) {
+    const at = `${origin} has ${JSON.stringify(entry)} in native.android.backupExclusions`;
+    if (!BACKUP_DOMAINS.includes(entry.domain))
+      throw new Error(
+        `${at}; domain must be one of ${BACKUP_DOMAINS.join(", ")}`,
+      );
+    if (
+      typeof entry.path !== "string" ||
+      /[*?]/.test(entry.path) ||
+      entry.path.split("/").some((part) => ["", ".", ".."].includes(part))
+    )
+      throw new Error(
+        `${at}; path must name one file or folder in the domain's folder, such as "sdk.xml", with no wildcard, no "." or "..", and no slash at either end`,
+      );
+  }
+}
+
 function resolvePaths(config: NativeConfig, directory: string): Tree {
   const resolve = (file: string): string => path.resolve(directory, file);
   const ios: Tree = {
@@ -185,11 +207,13 @@ export function mergeConfig(
   const tree: Tree = { ios: {}, android: {} };
   const owners = new Map<string, string>();
   const families = FAMILIES.filter((family) => names.includes(family.name));
-  for (const source of sources)
+  for (const source of sources) {
+    checkBackupExclusions(source);
     mergeInto(tree, resolvePaths(source.config, source.directory), {
       origin: source.origin,
       owners,
     });
+  }
   for (const family of families)
     mergeInto(tree, family.native, {
       origin: `the ${family.name} API family`,

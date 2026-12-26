@@ -1,8 +1,8 @@
+import type { AndroidConfig } from "@nativium/core/internal/specs";
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -15,12 +15,13 @@ import {
   androidProject,
   appBuild,
   appManifest,
+  backupWarnings,
   manifestOverlay,
   removeStale,
+  replacedBackupRules,
   resources,
 } from "#android";
-import { androidResources, GENERATED_ANDROID } from "#config";
-import { host } from "#hosts";
+import { androidResources, GENERATED_ANDROID, mergeConfig } from "#config";
 import { iosProject } from "#ios";
 import { cssColor, webApp } from "#manifest";
 import { bundleApp } from "nativium/internal/build";
@@ -37,14 +38,7 @@ afterAll(() => {
   rmSync(out, { recursive: true, force: true });
 });
 
-function backupRules(name: string): string {
-  return readFileSync(
-    path.join(host("android").directory, "src/main/res/xml", name),
-    "utf8",
-  );
-}
-
-function excluded(xml: string): Array<string> {
+function excluded(xml = ""): Array<string> {
   return [...xml.matchAll(/<exclude domain="(\w+)" path="([^"]+)" \/>/g)].map(
     ([, domain, file]) => `${domain}/${file}`,
   );
@@ -58,6 +52,12 @@ it("keeps secrets, cookies, permission answers, and scheduled notifications out 
     'tools:replace="android:dataExtractionRules,android:fullBackupContent"',
   ])
     expect(manifest).toContain(attribute);
+  const own = { domain: "sharedpref" as const, path: "com.example.sdk.xml" };
+  const linked = {
+    ...app.linked,
+    android: { ...app.linked.android, backupExclusions: [own] },
+  };
+  const files = resources({ ...app, linked });
   const kept = [
     "sharedpref/nativium-secure.xml",
     "sharedpref/nativium-cookies.xml",
@@ -65,15 +65,161 @@ it("keeps secrets, cookies, permission answers, and scheduled notifications out 
     "sharedpref/nativium.notifications.xml",
     "sharedpref/nativium.notifications.triggers.xml",
     "root/app_webview",
+    "sharedpref/com.example.sdk.xml",
   ];
-  const modern = backupRules("nativium_data_extraction_rules.xml");
+  const modern = files["xml/nativium_data_extraction_rules.xml"] ?? "";
   for (const mode of ["cloud-backup", "device-transfer"])
     expect(
       excluded(
         new RegExp(`<${mode}>(.*)</${mode}>`, "s").exec(modern)?.[1] ?? "",
       ),
     ).toEqual(kept);
-  expect(excluded(backupRules("nativium_backup_rules.xml"))).toEqual(kept);
+  expect(excluded(files["xml/nativium_backup_rules.xml"])).toEqual(kept);
+});
+
+const OWN_RULES = ["dataExtractionRules", "fullBackupContent"].map(
+  (name) =>
+    `\tandroid:${name}\n\t\tADDED from /app/AndroidManifest.xml:4:5-49\n`,
+);
+
+function sdkReport(folder: string): string {
+  return OWN_RULES.map(
+    (lines) =>
+      `${lines}\t\tREJECTED from [com.example:sdk:1.2.0] ${folder}/AndroidManifest.xml:8:9-53\n`,
+  ).join("");
+}
+
+function sdkFolder(name: string, rules: string): string {
+  const folder = path.join(out, name);
+  mkdirSync(path.join(folder, "res/xml"), { recursive: true });
+  writeFileSync(
+    path.join(folder, "AndroidManifest.xml"),
+    '<manifest><application android:dataExtractionRules="@xml/sdk_rules" android:fullBackupContent="true" /></manifest>',
+  );
+  writeFileSync(path.join(folder, "res/xml/sdk_rules.xml"), rules);
+  return folder;
+}
+
+function withExclusions(paths: Array<string>): App {
+  const backupExclusions = paths.map((file) => ({
+    domain: "sharedpref" as const,
+    path: file,
+  }));
+  return {
+    ...app,
+    linked: {
+      ...app.linked,
+      android: { ...app.linked.android, backupExclusions },
+    },
+  };
+}
+
+it("names each SDK whose Android backup rules the app's own replace", () => {
+  const report = [
+    "application",
+    "MERGED from [com.example:sdk:1.2.0] /sdk/AndroidManifest.xml:7:5-9:55",
+    "\tandroid:label",
+    "\t\tADDED from /app/AndroidManifest.xml:6:5-24",
+    "\t\tREJECTED from [com.example:label:1.0.0] /label/AndroidManifest.xml:8:9-20",
+    "\tandroid:fullBackupContent",
+    "\t\tADDED from /app/AndroidManifest.xml:5:5-48",
+    "\t\tREJECTED from [com.example:sdk:1.2.0] /sdk/AndroidManifest.xml:9:9-52",
+    "\tandroid:dataExtractionRules",
+    "\t\tADDED from /app/AndroidManifest.xml:4:5-49",
+    "\t\tREJECTED from [com.example:sdk:1.2.0] /sdk/AndroidManifest.xml:8:9-53",
+    "\t\tREJECTED from [com.example:other:2.0.0] /other/AndroidManifest.xml:8:9-53",
+    "\ttools:replace",
+    "\t\tADDED from /app/AndroidManifest.xml:7:5-74",
+  ].join("\n");
+  expect([...replacedBackupRules(report)]).toEqual([
+    ["com.example:sdk:1.2.0", "/sdk/AndroidManifest.xml"],
+    ["com.example:other:2.0.0", "/other/AndroidManifest.xml"],
+  ]);
+});
+
+it("fails when the merger's report doesn't show the app's own backup rules", () => {
+  for (const report of ["", ...OWN_RULES])
+    expect(() => replacedBackupRules(report)).toThrow(
+      "doesn't show the app's own Android backup rules",
+    );
+  expect(replacedBackupRules(OWN_RULES.join("")).size).toBe(0);
+});
+
+it("names the files an SDK keeps out of backups until the app lists them", () => {
+  const report = sdkReport(
+    sdkFolder(
+      "listed",
+      '<data-extraction-rules><cloud-backup><exclude domain="sharedpref" path="sdk.xml"/><exclude path="other.xml" domain="sharedpref" /></cloud-backup></data-extraction-rules>',
+    ),
+  );
+  expect(backupWarnings(app, report)).toEqual([
+    'com.example:sdk:1.2.0 keeps files out of Android backups, and the app\'s rules replace its rules. Add these to native.android.backupExclusions in vite.config.ts: {"domain":"sharedpref","path":"sdk.xml"}, {"domain":"sharedpref","path":"other.xml"}',
+  ]);
+  expect(backupWarnings(withExclusions(["sdk.xml"]), report)).toEqual([
+    expect.not.stringContaining("sdk.xml"),
+  ]);
+  expect(
+    backupWarnings(withExclusions(["sdk.xml", "other.xml"]), report),
+  ).toEqual([]);
+});
+
+it("warns about an SDK's backup rules that it can't list as exclusions", () => {
+  const includes = sdkFolder(
+    "includes",
+    '<data-extraction-rules><cloud-backup><include domain="file" path="keep" /></cloud-backup></data-extraction-rules>',
+  );
+  for (const folder of [includes, path.join(out, "missing")])
+    expect(backupWarnings(app, sdkReport(folder))).toEqual([
+      expect.stringContaining("has its own Android backup rules"),
+    ]);
+});
+
+function mergedExclusions(entry: unknown): unknown {
+  return mergeConfig(
+    [
+      {
+        origin: "vite.config.ts",
+        directory: ROOT,
+        config: {
+          android: {
+            backupExclusions: [entry] as NonNullable<
+              AndroidConfig["backupExclusions"]
+            >,
+          },
+        },
+      },
+    ],
+    {},
+    [],
+    null,
+  ).android.backupExclusions;
+}
+
+it("refuses a backup exclusion that Android would ignore or that covers a whole domain", () => {
+  for (const file of [
+    undefined,
+    "",
+    ".",
+    "..",
+    "../sdk.xml",
+    "a/./b",
+    "a//b",
+    "/sdk.xml",
+    "folder/",
+    "*.xml",
+    "sdk?.xml",
+  ]) {
+    const entry = { domain: "sharedpref", path: file };
+    expect(() => mergedExclusions(entry), String(file)).toThrow(
+      `vite.config.ts has ${JSON.stringify(entry)} in native.android.backupExclusions; path must`,
+    );
+  }
+  for (const domain of [undefined, "shared_prefs"])
+    expect(() => mergedExclusions({ domain, path: "sdk.xml" })).toThrow(
+      "in native.android.backupExclusions; domain must be one of database, external, file, root, sharedpref",
+    );
+  const entry = { domain: "file", path: "sdk/cache.v1" };
+  expect(mergedExclusions(entry)).toEqual([entry]);
 });
 
 it("takes the app's name, icons, colors, and start URL from the manifest", () => {

@@ -372,6 +372,7 @@ The keys for Android:
 | `proguard`           | rule files for R8                                                                                           |
 | `resources`          | resource folders                                                                                            |
 | `blockedPermissions` | permissions to remove, even if a library adds them                                                          |
+| `backupExclusions`   | files that a library keeps out of backups, such as `{ domain: "sharedpref", path: "sdk.xml" }`              |
 | `googleServices`     | the path to the `google-services.json` file of your Firebase project, which push needs on Android           |
 
 A package sets the same keys in the `nativium` field of its `package.json`. In a package with [native modules](native-modules#publish-it) or views, `settings`, `dependencies`, and `plugins` apply to the package's own code. All other keys apply to the whole app.

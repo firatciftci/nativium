@@ -83,6 +83,11 @@ export type AndroidManifest = {
   providers?: Array<AndroidComponent>;
 };
 
+export type BackupExclusion = {
+  domain: "database" | "external" | "file" | "root" | "sharedpref";
+  path: string;
+};
+
 export type AndroidConfig = {
   namespace?: string;
   manifest?: AndroidManifest;
@@ -91,6 +96,7 @@ export type AndroidConfig = {
   proguard?: Array<string>;
   resources?: Array<string>;
   blockedPermissions?: Array<string>;
+  backupExclusions?: Array<BackupExclusion>;
   googleServices?: string;
 };
 

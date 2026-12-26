@@ -286,6 +286,10 @@ export type AppConfig = {
       proguard?: Array<string>;
       resources?: Array<string>;
       blockedPermissions?: Array<string>;
+      backupExclusions?: Array<{
+        domain: "database" | "external" | "file" | "root" | "sharedpref";
+        path: string;
+      }>;
       googleServices?: string;
     };
   };
