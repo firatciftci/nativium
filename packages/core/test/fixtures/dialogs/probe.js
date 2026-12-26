@@ -64,6 +64,9 @@
     during.push(["pagehide confirm", view.confirm("accept")]);
     during.push(["pagehide prompt", view.prompt("accept", "x")]);
   });
+  view.addEventListener("visibilitychange", () => {
+    during.push(["visibilitychange confirm", view.confirm("accept")]);
+  });
   view.addEventListener("unload", () => {
     during.push(["unload confirm", view.confirm("accept")]);
   });

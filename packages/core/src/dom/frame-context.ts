@@ -21,7 +21,7 @@ import {
   slots,
 } from "#renderer";
 import { installRealmRuntime, realmHost } from "#web/classic-script";
-import { dialogs, whileUnloading } from "#web/dialogs";
+import { dialogs } from "#web/dialogs";
 import {
   beforeUnloadEvent,
   dispatch,
@@ -50,7 +50,7 @@ import { frameMembers, newDocument } from "./documents.ts";
 import { childFrames } from "./frame.ts";
 import { isIndex } from "./lists.ts";
 import { windowDocument, windowLocation } from "./location-holder.ts";
-import { frameNavigable } from "./navigation.ts";
+import { frameNavigable, hideLeaving } from "./navigation.ts";
 import { openWindow } from "./popup.ts";
 import { printDocument, registerFrameWindow } from "./print.ts";
 import {
@@ -663,15 +663,9 @@ export class FrameContext {
     const { document: owner } = this;
     this.isUnloading = true;
     try {
-      whileUnloading("pagehide", () => {
-        this.fire(
-          new PageTransitionEvent("pagehide", { persisted: false }),
-          true,
-        );
+      hideLeaving(owner, (event) => {
+        this.fire(event, true);
       });
-      if (slots(owner).visibilityState !== "visible") return;
-      slots(owner).visibilityState = "hidden";
-      fireAt(owner, "visibilitychange", true);
     } finally {
       this.isUnloading = false;
     }

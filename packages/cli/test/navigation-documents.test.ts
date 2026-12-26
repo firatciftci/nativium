@@ -22,8 +22,8 @@ const SOURCE = readFileSync(
   new URL("../../core/test/fixtures/navigation/documents.js", import.meta.url),
   "utf8",
 );
-const COLLECT = `JSON.stringify([sessionStorage.getItem("log"), ...[1, 2, 3, 4, 5, 6].map((n) => sessionStorage.getItem("events" + n))])`;
-const STEPS = 6;
+const COLLECT = `JSON.stringify([sessionStorage.getItem("log"), ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => sessionStorage.getItem("events" + n))])`;
+const STEPS = 8;
 
 async function until(read: () => Promise<unknown>): Promise<unknown> {
   for (let attempt = 0; attempt < 400; attempt++) {

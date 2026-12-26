@@ -36,9 +36,9 @@
       );
       sessionStorage.setItem(`events${log.length}`, JSON.stringify(events));
     });
-  for (const type of ["beforeunload", "pagehide"])
+  for (const type of ["beforeunload", "pagehide", "visibilitychange"])
     addEventListener(type, () => {
-      events.push(type);
+      events.push(`${type} ${document.visibilityState}`);
       sessionStorage.setItem(`events${log.length}`, JSON.stringify(events));
     });
   setTimeout(() => {
@@ -51,5 +51,12 @@
     else if (log.length === 3) history.back();
     else if (log.length === 4) navigation.reload({ state: { lost: 2 } });
     else if (log.length === 5) location.replace("/c");
+    else if (log.length === 6) location.assign("/d");
+    else if (log.length === 7) {
+      const link = document.createElement("a");
+      link.href = "/e";
+      document.body.append(link);
+      link.click();
+    }
   }, 50);
 })();

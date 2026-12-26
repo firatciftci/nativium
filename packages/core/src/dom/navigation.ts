@@ -19,6 +19,7 @@ import {
   scrollToFragment,
   setDocumentURL,
   setFragmentTarget,
+  slots,
 } from "#renderer";
 import { leaveApp } from "#web/auth";
 import { held } from "#web/callback-realms";
@@ -1990,6 +1991,22 @@ function startDocument(
   );
 }
 
+export function hideLeaving(
+  leaving: SNDocument,
+  fire: (event: Event) => void,
+): void {
+  whileUnloading("pagehide", () => {
+    fire(new PageTransitionEvent("pagehide", { persisted: false }));
+  });
+  if (slots(leaving).visibilityState !== "visible") return;
+  slots(leaving).visibilityState = "hidden";
+  whileUnloading("visibilitychange", () => {
+    const event = new Event("visibilitychange", { bubbles: true });
+    trust(event);
+    dispatch(leaving, event);
+  });
+}
+
 function leave(
   owner: SessionHistory,
   url: URL,
@@ -2041,8 +2058,8 @@ function leave(
     }),
   );
   carry(carryTransition(viewTransition));
-  whileUnloading("pagehide", () => {
-    owner.host.fire(new PageTransitionEvent("pagehide", { persisted: false }));
+  hideLeaving(owner.host.document(), (event) => {
+    owner.host.fire(event);
   });
   connected().reload?.(url.href);
 }

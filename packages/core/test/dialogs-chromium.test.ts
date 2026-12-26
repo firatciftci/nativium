@@ -67,7 +67,7 @@ it("shows, blocks, and answers alert, confirm, and prompt as Chromium does", asy
     );
     expect(seen).toHaveLength(22);
     expect(seen).toEqual(expectedSeen);
-    expect(logged).toHaveLength(6);
+    expect(logged).toHaveLength(7);
     expect(logged).toEqual(errors);
   } finally {
     dialogAnswers.answer = null;
