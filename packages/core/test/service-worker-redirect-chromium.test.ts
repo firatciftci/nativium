@@ -171,6 +171,7 @@ async function probeWorkers([answering, kind, type]: [
       failing.addEventListener("error", (event) => {
         resolve(event.type);
       });
+      setTimeout(resolve, 10_000, "no answer within 10 s");
     });
   const blob = URL.createObjectURL(
     new Blob([answering], { type: "text/javascript" }),
