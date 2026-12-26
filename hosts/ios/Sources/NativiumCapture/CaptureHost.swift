@@ -136,7 +136,7 @@ final class CaptureSession: NSObject, @unchecked Sendable, AVCaptureVideoDataOut
     if device.hasMediaType(.video) {
       let output = AVCaptureVideoDataOutput()
       output.videoSettings = [
-        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
       ]
       output.alwaysDiscardsLateVideoFrames = true
       output.setSampleBufferDelegate(self, queue: queue)

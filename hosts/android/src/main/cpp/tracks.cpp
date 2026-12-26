@@ -2,7 +2,6 @@
 #include <android/native_window_jni.h>
 #include <jni.h>
 
-#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -10,6 +9,8 @@
 #include <vector>
 
 #include <nativium.h>
+
+#include "frames.hpp"
 
 namespace {
 
@@ -37,51 +38,6 @@ JNIEnv* attached(JavaVM* vm) {
   if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) == JNI_OK) return env;
   if (vm->AttachCurrentThreadAsDaemon(&env, nullptr) != JNI_OK) return nullptr;
   return env;
-}
-
-uint8_t clamp(int value) { return static_cast<uint8_t>(std::clamp(value, 0, 255)); }
-
-void pixel(uint8_t* out, int y, int u, int v) {
-  int c = (y - 16) * 298;
-  int d = u - 128;
-  int e = v - 128;
-  out[0] = clamp((c + 409 * e + 128) >> 8);
-  out[1] = clamp((c - 100 * d - 208 * e + 128) >> 8);
-  out[2] = clamp((c + 516 * d + 128) >> 8);
-  out[3] = 255;
-}
-
-void convert(const SnVideoFrame& frame, uint8_t* bits) {
-  uint32_t width = frame.width;
-  for (uint32_t row = 0; row < frame.height; row += 1) {
-    uint8_t* out = bits + static_cast<size_t>(row) * width * 4;
-    if (frame.format == 2 && frame.planes[0] != nullptr) {
-      const uint8_t* in = frame.planes[0] + static_cast<size_t>(row) * frame.strides[0];
-      for (uint32_t column = 0; column < width; column += 1) {
-        out[column * 4] = in[column * 4 + 2];
-        out[column * 4 + 1] = in[column * 4 + 1];
-        out[column * 4 + 2] = in[column * 4];
-        out[column * 4 + 3] = 255;
-      }
-      continue;
-    }
-    bool isPlanar = (frame.format == 0 || frame.format == 1) && frame.planes[0] != nullptr &&
-                    frame.planes[1] != nullptr && (frame.format == 1 || frame.planes[2] != nullptr);
-    if (!isPlanar) {
-      for (uint32_t column = 0; column < width; column += 1) pixel(out + column * 4, 16, 128, 128);
-      continue;
-    }
-    const uint8_t* luma = frame.planes[0] + static_cast<size_t>(row) * frame.strides[0];
-    const uint8_t* first = frame.planes[1] + static_cast<size_t>(row / 2) * frame.strides[1];
-    const uint8_t* second =
-        frame.format == 0 ? frame.planes[2] + static_cast<size_t>(row / 2) * frame.strides[2] : nullptr;
-    for (uint32_t column = 0; column < width; column += 1) {
-      uint32_t half = column / 2;
-      int u = frame.format == 0 ? first[half] : first[half * 2];
-      int v = frame.format == 0 ? second[half] : first[half * 2 + 1];
-      pixel(out + column * 4, luma[column], u, v);
-    }
-  }
 }
 
 int32_t transformOf(uint32_t rotation) {
@@ -285,54 +241,11 @@ extern "C" JNIEXPORT void JNICALL Java_dev_nativium_CaptureBridge_pushVideo(
   auto* blue = static_cast<const uint8_t*>(env->GetDirectBufferAddress(u));
   auto* red = static_cast<const uint8_t*>(env->GetDirectBufferAddress(v));
   if (table == nullptr || luma == nullptr || blue == nullptr || red == nullptr || width <= 0 || height <= 0) return;
-  int outWidth = targetWidth > 0 ? targetWidth : width;
-  int outHeight = targetHeight > 0 ? targetHeight : height;
-  bool isScaled = outWidth != width || outHeight != height;
-  int cropWidth = width;
-  int cropHeight = height;
-  if (static_cast<int64_t>(width) * outHeight > static_cast<int64_t>(height) * outWidth)
-    cropWidth = static_cast<int>(static_cast<int64_t>(height) * outWidth / outHeight);
-  else
-    cropHeight = static_cast<int>(static_cast<int64_t>(width) * outHeight / outWidth);
-  int left = (width - cropWidth) / 2;
-  int top = (height - cropHeight) / 2;
-  int chromaWidth = (outWidth + 1) / 2;
-  int chromaHeight = (outHeight + 1) / 2;
   thread_local std::vector<uint8_t> planes;
-  size_t lumaSize = isScaled ? static_cast<size_t>(outWidth) * outHeight : 0;
-  planes.resize(lumaSize + static_cast<size_t>(chromaWidth) * chromaHeight * 2);
-  uint8_t* outLuma = planes.data();
-  uint8_t* outBlue = planes.data() + lumaSize;
-  uint8_t* outRed = outBlue + static_cast<size_t>(chromaWidth) * chromaHeight;
-  if (isScaled) {
-    for (int row = 0; row < outHeight; row++) {
-      const uint8_t* from = luma + static_cast<size_t>(top + row * cropHeight / outHeight) * yStride + left;
-      for (int column = 0; column < outWidth; column++)
-        outLuma[row * outWidth + column] = from[column * cropWidth / outWidth];
-    }
-  }
-  for (int row = 0; row < chromaHeight; row++) {
-    int sourceRow = isScaled ? (top + row * 2 * cropHeight / outHeight) / 2 : row;
-    const uint8_t* fromBlue = blue + static_cast<size_t>(sourceRow) * uvStride;
-    const uint8_t* fromRed = red + static_cast<size_t>(sourceRow) * uvStride;
-    for (int column = 0; column < chromaWidth; column++) {
-      int sourceColumn = isScaled ? (left + column * 2 * cropWidth / outWidth) / 2 : column;
-      outBlue[row * chromaWidth + column] = fromBlue[sourceColumn * uvPixelStride];
-      outRed[row * chromaWidth + column] = fromRed[sourceColumn * uvPixelStride];
-    }
-  }
-  SnVideoFrame frame{};
-  frame.format = 0;
-  frame.width = static_cast<uint32_t>(outWidth);
-  frame.height = static_cast<uint32_t>(outHeight);
+  SnVideoFrame frame = cameraFrame({luma, blue, red, yStride, uvStride, uvPixelStride, width, height}, targetWidth,
+                                   targetHeight, planes);
   frame.rotation = static_cast<uint32_t>(rotation);
   frame.timestamp_us = timestamp;
-  frame.planes[0] = isScaled ? outLuma : luma;
-  frame.planes[1] = outBlue;
-  frame.planes[2] = outRed;
-  frame.strides[0] = isScaled ? outWidth : yStride;
-  frame.strides[1] = chromaWidth;
-  frame.strides[2] = chromaWidth;
   table->source_push_video(static_cast<uint32_t>(source), &frame);
 }
 
