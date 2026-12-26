@@ -335,7 +335,7 @@ fn placement(value: &str) -> Option<Placement> {
     }
     if value.contains('(') {
         let mut plain = Vec::new();
-        for part in crate::values::split_top_level(value, ' ') {
+        for part in crate::values::words(value) {
             if part.contains('(') {
                 let number = crate::values::number(part, &crate::style::NO_UNITS)?;
                 plain.push(format!("{}", number.round() as i32));
@@ -622,7 +622,7 @@ pub fn expand(name: &str, value: &str, keyword: bool) -> Option<Vec<(String, Str
             }
             let halves = values::split_top_level(value, '/');
             let flow = |half: &str| {
-                let words: Vec<&str> = values::split_top_level(half, ' ');
+                let words: Vec<&str> = values::words(half);
                 words.contains(&"auto-flow").then(|| {
                     let dense = words.contains(&"dense");
                     let rest: Vec<&str> = words

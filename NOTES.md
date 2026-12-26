@@ -4,6 +4,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-25: A release build ships the app's CSS as it was written
+
+- Lightning CSS, which Vite minifies with, changes what some rules mean. `scale: 2; transform: translateX(10px)` loses the `scale`, `transform: translateX(10px); scale: 2` becomes one `transform` in the wrong order, and a `font` shorthand moves after the longhands that followed it. The first two are fixed upstream (parcel-bundler/lightningcss#1340) but not in a release yet. The native build now sets `cssMinify: false`, so dev and release read the same sheets. The cost is the spaces in the sheets: `apps/lab`, a Tailwind app, ships 27.4 KB of CSS instead of 21.9 KB, or 5.6 KB instead of 5.2 KB compressed.
+- The Vite plugin no longer prints a sheet again. `lowerCss` is gone, since the core parses nesting and range media queries itself, and the platform custom media are replaced in the text of `@media` and `@import` rules. A Svelte `<style>` block goes through the same step on native. An app's own `@custom-media` isn't expanded, and the build warns about it, since browsers don't support it either.
+- A build empties every comment (`/**/`), except licenses (`/*! */`), so an app's remarks don't ship. An empty comment still keeps two tokens apart, so no value or selector changes.
+- CSS that comes minified, such as a library's, still has to work. The core splits values on CSS tokens instead of spaces (`values::words`), so `translate(-50%,-50%)rotate(45deg)`, `blur(2px)brightness(1.2)`, `"a b""c d"`, and `2px/4px` read the same as with spaces.
+- `minified.test.ts` runs every oracle fixture through the minifier and compares the result with the unminified fixture. Where they differ, Chromium with the same minified CSS decides.
+- The web build still uses Vite's minifier, so on the web an app that sets `scale` beside `transform` in one rule looks wrong in a release until Vite ships the fixed Lightning CSS.
+
 ### 2026-12-25: Content is sorted by who wrote it, not by browser feature
 
 - **The app's own pages and code** run in the engine and work as in Chromium, within the published subset.
@@ -1272,7 +1281,7 @@ A staging build installs beside the production one when its app ID differs. The 
 ### 2026-12-17: Platform constants and custom media, as built
 
 - At the top level, the plugin defines `import.meta.env.NATIVIUM_PLATFORM` and `NATIVIUM_NATIVE` as an expression that reads `globalThis[Symbol.for("nativium.platform")]`, a getter that `@nativium/core` installs from the connected host (the host's profile, or its platform). Every environment other than `native` gets `"web"` and `false`. The `native` environment gets literals only when `bundleApp` is given a platform, which `nativium build ios` and `nativium build android` do. Dev, headless runs, and `nativium update` keep the runtime value, since an update bundle serves both platforms.
-- The core evaluates the author-visible media feature `-nativium-platform` (`ios` or `android`, from the profile). On native, `--ios` and `--android` compile to it. `--native` and `--web` compile to `(width >= 0)` and `(width < 0)` on both sides, and the web build compiles `--ios` and `--android` to `(width < 0)`. We don't use `all` and `not all`, because Lightning CSS substitutes `not all` into a compound query as `not all and (...)`, which negates the whole query.
+- The core evaluates the author-visible media feature `-nativium-platform` (`ios` or `android`, from the profile). On native, `--ios` and `--android` compile to it. `--native` and `--web` compile to `(width >= 0)` and `(width < 0)` on both sides, and the web build compiles `--ios` and `--android` to `(width < 0)`. We don't use `all` and `not all`, because they can't stand inside a compound query. The plugin replaces the four names inside `@media` in the text of the sheet, so nothing else in the sheet is printed again.
 - The types live in `@nativium/vite/client`. The Nuxt and Astro integrations add them through their own type hooks, and `create-nativium` adds them to each template.
 - The Tailwind preset is `@nativium/core/tailwind.css`. Its `ios-*` colors map to WebKit's `-apple-system-*` keywords that are enabled on iOS, and its `md-*` colors map to Material's `--md-sys-color-*` tokens (Material Web's token list, without the legacy `background` roles).
 
@@ -1506,7 +1515,7 @@ A staging build installs beside the production one when its app ID differs. The 
 ### 2026-12-17: Platform detection
 
 - `import.meta.env.NATIVIUM_PLATFORM` is `"ios"`, `"android"`, or `"web"`, and `import.meta.env.NATIVIUM_NATIVE` is a boolean that, like the others, works the same way in every Vite-based integration. Release builds and the web build replace them with literals, so the unused branches get removed. Because each platform's release is already its own build, the replacement costs nothing. In dev and headless, they read a runtime value from the connected host or the headless profile, because one dev server serves both devices at once.
-- The plugin predefines `@custom-media --ios`, `--android`, `--native`, and `--web` (Media Queries Level 5 syntax). On native, it compiles them to a prefixed media feature that the core evaluates when it matches styles, so that one stylesheet serves both platforms. On the web, it compiles them to `all` or `not all`. Without these, apps would style off an attribute set from JavaScript and show the wrong look in the first frame.
+- The plugin predefines `@custom-media --ios`, `--android`, `--native`, and `--web` (Media Queries Level 5 syntax). On native, it compiles them to a prefixed media feature that the core evaluates when it matches styles, so that one stylesheet serves both platforms. On the web, it compiles them to `(width >= 0)` or `(width < 0)`. Without these, apps would style off an attribute set from JavaScript and show the wrong look in the first frame.
 - There are no per-platform export conditions until a real package needs them. Packages can branch on the constant instead, because dev would need a module graph per platform for them.
 - `navigator.userAgent` keeps Safari's and Chrome's strings with the `Nativium/` suffix, so that web libraries that look for iOS Safari still take the right branch.
 - The docs teach this order: feature detection, then native components, then container and viewport-segment queries, then native versus web. The OS check comes last and is for store rules and copy that names the platform.
@@ -5001,7 +5010,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - `avdmanager` writes `target=android-0` into a new AVD's config.
 - When the Android dev app reloads, it drops a driver reply sent in the same turn.
 - Editing `@nativium/core` source while a device is connected can leave Kit's root and a route on different renderer instances until the dev server restarts.
-- The lightningcss pass in the Vite plugin merges `scale`, `rotate`, and `translate` into a `transform` in the same rule or keyframe (`transform: translateX(10px); scale: 2` becomes `transform: translateX(10px) scale3d(2, 2, 1)`), which applies them in the wrong order and drops the individual property from `getComputedStyle`.
 - Android ticks every animation on the main thread, because it has no public RenderThread animator for a view's transform or opacity.
 - On iOS, a `transform` or `opacity` animation runs on the main thread when its element has a CPU filter or a backdrop filter, and a `transform` animation does too when the element or its parent has `transform-style: preserve-3d`.
 - In a release build, resizing the feed app with 1,000 posts from 390 to 393 pt costs about 9.5 ms of core time, while Chromium lays out the same tree in 7.4 ms. Of that, layout takes about 3.1 ms, patching the render list 2.5 ms, the host frame diff 2.4 ms, and the accessibility bounds 1.4 ms (these only run while a screen reader is on). Because every box changes width on a resize, the diff still rebuilds each changed node in full. The next step is a path that updates only the size of a node the host already has.

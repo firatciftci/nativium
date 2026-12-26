@@ -1549,9 +1549,6 @@ importers:
       cldr-core:
         specifier: 48.2.0
         version: 48.2.0
-      lightningcss:
-        specifier: ^1.33.0
-        version: 1.33.0
       magic-string:
         specifier: ^0.30.21
         version: 0.30.21
@@ -1642,6 +1639,9 @@ importers:
       css-tree:
         specifier: 3.2.1
         version: 3.2.1
+      lightningcss:
+        specifier: ^1.33.0
+        version: 1.33.0
       pdfjs-dist:
         specifier: 6.5.438
         version: 6.5.438

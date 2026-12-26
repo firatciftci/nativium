@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
-import { unsupportedStylesheet } from "#web-support";
+import { warnUnsupported } from "#plugins";
+import { UNSUPPORTED_CUSTOM_MEDIA, unsupportedStylesheet } from "#web-support";
 
 vi.mock("../src/web-support.json", () => ({
   default: {
@@ -41,4 +42,15 @@ it("checks a stylesheet such as Tailwind's output once per feature", () => {
 }
 `).map(({ feature }) => feature),
   ).toEqual([":target", "@media (scripting)"]);
+});
+
+it("warns about custom media that the plugin doesn't define", () => {
+  const warnings: Array<string> = [];
+  warnUnsupported(
+    { warn: (message) => void warnings.push(message) },
+    unsupportedStylesheet(
+      "@custom-media --narrow (width < 30rem); @media (--narrow) { a { color: red } }",
+    ),
+  );
+  expect(warnings).toEqual([UNSUPPORTED_CUSTOM_MEDIA]);
 });

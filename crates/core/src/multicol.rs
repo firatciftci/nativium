@@ -389,7 +389,7 @@ pub fn expand(value: &str, keyword: bool) -> Vec<(String, String)> {
         Some((main, height)) => (main, Some(height.trim())),
         None => (value, None),
     };
-    let parts: Vec<&str> = values::split_top_level(main.trim(), ' ');
+    let parts: Vec<&str> = values::words(main);
     if parts.is_empty()
         || parts.len() > 2
         || height.is_some_and(|height| height.is_empty() || height.contains(' '))

@@ -1271,11 +1271,59 @@ pub fn top_level(value: &str) -> impl Iterator<Item = (usize, char)> + '_ {
     })
 }
 
+pub fn words(value: &str) -> Vec<&str> {
+    let mut input = Parser::new(value);
+    let mut parts = Vec::new();
+    let (mut start, mut splits) = (None, false);
+    loop {
+        let from = input.position().byte_index();
+        let Ok(token) = input.next_including_whitespace_and_comments() else {
+            break;
+        };
+        let is_space = matches!(token, Token::WhiteSpace(_) | Token::Comment(_));
+        let is_block = matches!(
+            token,
+            Token::Function(_)
+                | Token::ParenthesisBlock
+                | Token::SquareBracketBlock
+                | Token::CurlyBracketBlock
+        );
+        let is_component = is_block
+            || matches!(
+                token,
+                Token::Ident(_)
+                    | Token::AtKeyword(_)
+                    | Token::Hash(_)
+                    | Token::IDHash(_)
+                    | Token::QuotedString(_)
+                    | Token::UnquotedUrl(_)
+                    | Token::Number { .. }
+                    | Token::Percentage { .. }
+                    | Token::Dimension { .. }
+                    | Token::Delim('/')
+            );
+        if is_block {
+            let _ = input.parse_nested_block(|_| Ok::<_, ParseError<()>>(()));
+        }
+        if (is_space || (is_component && splits))
+            && let Some(start) = start.take()
+        {
+            parts.push(&value[start..from]);
+        }
+        if !is_space {
+            start.get_or_insert(from);
+        }
+        splits = is_component;
+    }
+    parts.extend(start.map(|start| &value[start..]));
+    parts
+}
+
 pub fn split_top_level(value: &str, separator: char) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut start = 0;
     for (index, ch) in top_level(value) {
-        if ch == separator || (separator == ' ' && ch.is_whitespace()) {
+        if ch == separator {
             if index > start {
                 parts.push(&value[start..index]);
             }
@@ -2079,7 +2127,7 @@ pub fn position(value: &str, units: &Units) -> Option<[Len; 2]> {
             _ => length(word, units).map(|len| (len, None)),
         }
     };
-    match split_top_level(value, ' ').as_slice() {
+    match words(value).as_slice() {
         [only] => {
             let (len, horizontal) = component(only)?;
             Some(if horizontal == Some(false) {

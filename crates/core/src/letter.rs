@@ -34,7 +34,7 @@ impl InitialLetter {
         if value.eq_ignore_ascii_case("normal") {
             return Some(None);
         }
-        let words = crate::values::split_top_level(value, ' ');
+        let words = crate::values::words(value);
         let words: Vec<&str> = words.into_iter().filter(|word| !word.is_empty()).collect();
         let keyword = |word: &str| {
             if word.eq_ignore_ascii_case("drop") {

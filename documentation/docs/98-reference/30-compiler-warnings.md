@@ -34,6 +34,8 @@ Declarations inside these at-rules never warn:
 
 <!-- end generated -->
 
+`@custom-media` warns too, because browsers don't support it either. Only the four [platform queries](styling#platform-styles) work, and the plugin defines them.
+
 ### Unsupported HTML
 
 In a component's markup, the plugin checks each element against the [supported elements](html-elements), along with its attributes and static attribute values. An attribute with a dynamic value is checked only by name.

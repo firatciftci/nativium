@@ -156,7 +156,7 @@ pub fn expand(value: &str) -> Option<Vec<(String, String)>> {
     let mut position = None;
     let mut image = None;
     let mut nones = 0;
-    for part in crate::values::split_top_level(value, ' ') {
+    for part in crate::values::words(value) {
         let lower = part.to_ascii_lowercase();
         match lower.as_str() {
             "none" => nones += 1,

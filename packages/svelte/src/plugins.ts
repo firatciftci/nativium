@@ -2,7 +2,6 @@ import type { Integration } from "@nativium/vite/integration";
 import type { Options } from "@sveltejs/vite-plugin-svelte";
 import type { Plugin } from "vite";
 import {
-  lowerCss,
   NATIVE,
   nativeSheet,
   parseSpec,
@@ -75,7 +74,7 @@ function inlineStyles(plugin: Plugin): void {
       return result;
     const id = VIRTUAL_CSS.exec(result.code)?.[1];
     if (id == null) return result;
-    const css = lowerCss(result.meta?.svelte?.css?.code ?? "", String(args[1]));
+    const css = result.meta?.svelte?.css?.code ?? "";
     const sheet = nativeSheet(css, id, environment.config.command === "build");
     return {
       ...result,

@@ -11,7 +11,6 @@ export { nativeApi, previewOrigin } from "./integrations.ts";
 export type { IntegrationApi } from "./isolation.ts";
 export { optimizerPlugin } from "./optimizer.ts";
 export {
-  lowerCss,
   NATIVE,
   type NativeApi,
   nativeSheet,

@@ -305,7 +305,7 @@ pub fn css_value(motion: &Motion, name: &str) -> Option<String> {
 fn shorthand_item(first: usize, item: &str) -> Option<Vec<String>> {
     let count = if first == 0 { 5 } else { 9 };
     let mut slots: Vec<Option<String>> = vec![None; count];
-    for word in values::split_top_level(item, ' ') {
+    for word in values::words(item) {
         let is_timeline = first != 0
             && (word.starts_with("scroll(")
                 || word.starts_with("view(")

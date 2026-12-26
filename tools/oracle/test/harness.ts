@@ -45,8 +45,16 @@ export const AHEM_STYLE = addStyle("* { font-family: Ahem !important; }");
 export async function renderFixture(
   name: string,
   options?: HeadlessOptions,
+  rewrite: (css: string) => string = (css) => css,
 ): Promise<Headless> {
-  const fixture = await loadFixture(name);
+  const { html, setup } = await loadFixture(name);
+  const fixture = {
+    setup,
+    html: html.replaceAll(
+      /(<style[^>]*>)([\s\S]*?)(?=<\/style>)/g,
+      (_, open: string, css: string) => `${open}${rewrite(css)}`,
+    ),
+  };
   return launch((target) => {
     const unmount = mountFixture(fixture, target);
     return async () => unmount();

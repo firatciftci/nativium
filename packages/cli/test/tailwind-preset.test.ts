@@ -60,7 +60,7 @@ it("gives Tailwind platform variants over the platform custom media and semantic
     "native:p-1",
     "web:p-2",
   ]);
-  const native = withPlatformMedia(css, "app.css", true);
+  const native = withPlatformMedia(css, true);
   expect(native).toMatch(
     /@media \(-nativium-platform: ios\) \{\s*\.ios\\:text-ios-label \{\s*color: -apple-system-label;/,
   );
@@ -69,7 +69,7 @@ it("gives Tailwind platform variants over the platform custom media and semantic
   );
   expect(native).toMatch(/@media \(width >= 0\) \{\s*\.native\\:p-1 \{/);
   expect(native).toMatch(/@media \(width < 0\) \{\s*\.web\\:p-2 \{/);
-  const web = withPlatformMedia(css, "app.css", false);
+  const web = withPlatformMedia(css, false);
   expect(web).toMatch(/@media \(width >= 0\) \{\s*\.web\\:p-2 \{/);
   expect(web).not.toContain("nativium-platform");
   expect(web).not.toMatch(/\(--(?:ios|android|native|web)\)/);

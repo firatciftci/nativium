@@ -1,5 +1,5 @@
 use crate::tree::NodeId;
-use crate::values::{self, Len, Units};
+use crate::values::{self, Len, Units, words};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Axis {
@@ -106,13 +106,6 @@ fn units() -> Units {
 
 fn length(word: &str) -> Option<Len> {
     values::length(word, &units())
-}
-
-fn words(text: &str) -> Vec<&str> {
-    values::split_top_level(text.trim(), ' ')
-        .into_iter()
-        .filter(|word| !word.is_empty())
-        .collect()
 }
 
 fn inset_pair(parts: &[&str]) -> Option<[Option<Len>; 2]> {

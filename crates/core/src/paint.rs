@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use crate::motion_path::{self, OffsetPath, OffsetPosition};
-use crate::values::{self, ColorValue, Len, Rgba, Units};
+use crate::values::{self, ColorValue, Len, Rgba, Units, words};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shadow {
@@ -580,17 +580,7 @@ pub fn webkit_border_image_css(value: &str) -> Option<String> {
 
 pub fn border_image_parts(value: &str) -> Option<[Option<String>; 5]> {
     let units = &crate::style::NO_UNITS;
-    let mut spaced = String::new();
-    let mut last = 0;
-    for (index, ch) in values::top_level(value) {
-        if ch == '/' {
-            spaced.push_str(&value[last..index]);
-            spaced.push_str(" / ");
-            last = index + 1;
-        }
-    }
-    spaced.push_str(&value[last..]);
-    let tokens = words(&spaced);
+    let tokens = words(value);
     let is_slice = |word: &str| {
         word == "fill" || values::number(word.strip_suffix('%').unwrap_or(word), units).is_some()
     };
@@ -707,10 +697,6 @@ impl Paint {
     pub fn has_background_image(&self) -> bool {
         self.images.iter().any(|image| *image != Image::None)
     }
-}
-
-pub(crate) fn words(value: &str) -> Vec<&str> {
-    values::split_top_level(value, ' ')
 }
 
 pub const CLIP_BOXES: [&str; 3] = ["padding-box", "content-box", "border-box"];
@@ -1925,21 +1911,11 @@ pub fn expand_background(value: &str, keyword: bool) -> Vec<(String, String)> {
         let mut attachment: Option<&str> = None;
         let mut after_slash = false;
         for part in words(layer) {
-            let slash_at = values::top_level(part).find(|&(_, ch)| ch == '/');
-            let (part, slash) = match slash_at.map(|(at, _)| (&part[..at], &part[at + 1..])) {
-                Some((before, after)) => {
-                    if !before.trim().is_empty() {
-                        position_words.push(before.trim());
-                    }
-                    after_slash = true;
-                    (after.trim(), true)
-                }
-                None => (part, false),
-            };
-            if part.is_empty() {
+            if part == "/" {
+                after_slash = true;
                 continue;
             }
-            if after_slash && (slash || size_words.len() < 2) && (size(part, units).is_some()) {
+            if after_slash && size_words.len() < 2 && size(part, units).is_some() {
                 size_words.push(part);
                 continue;
             }

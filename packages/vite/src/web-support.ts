@@ -23,6 +23,11 @@ export const UNSUPPORTED_CSS =
 export const UNSUPPORTED_HTML =
   "{feature} is not supported on iOS and Android yet, so the native app treats it as unknown, while the web build still supports it.";
 
+export const CUSTOM_MEDIA = "@custom-media";
+
+export const UNSUPPORTED_CUSTOM_MEDIA =
+  "@custom-media is not supported in browsers or in the native app yet, so its media query never matches. Only --ios, --android, --native, and --web work, and Nativium defines them for you.";
+
 export const UNSUPPORTED: ReadonlySet<string> = new Set(support.unsupported);
 
 const SHIPPED: ReadonlySet<string> = new Set(support.properties);
@@ -217,7 +222,8 @@ function report(
 ): Array<Unsupported> {
   const out: Array<Unsupported> = [];
   for (const { id, feature, start } of found)
-    if (UNSUPPORTED.has(id)) out.push({ kind, feature, start });
+    if (feature === CUSTOM_MEDIA || UNSUPPORTED.has(id))
+      out.push({ kind, feature, start });
   return out;
 }
 

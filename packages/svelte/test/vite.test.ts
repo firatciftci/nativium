@@ -46,3 +46,36 @@ it.each([
     }
   },
 );
+
+it("compiles the platform custom media of a style block, on an import too", async () => {
+  const server = await createServer({
+    root: fileURLToPath(new URL("fixtures/platform", import.meta.url)),
+    configFile: false,
+    logLevel: "silent",
+    plugins: [svelte(), nativium()],
+    server: { middlewareMode: true, hmr: false, ws: false },
+  });
+  try {
+    const compile = async (
+      environment: string,
+      url: string,
+    ): Promise<string> => {
+      const result =
+        await server.environments[environment]?.transformRequest(url);
+      return result?.code ?? "";
+    };
+    const native = await compile("native", "/src/App.svelte");
+    expect(native).toContain("(-nativium-platform: ios)");
+    expect(native).toContain("(-nativium-platform: android)");
+    expect(native).not.toContain("(--");
+    await compile("client", "/src/App.svelte");
+    const web = await compile(
+      "client",
+      "/src/App.svelte?svelte&type=style&lang.css",
+    );
+    expect(web.match(/@media \(width < 0\)/g)).toHaveLength(2);
+    expect(web).not.toContain("(--");
+  } finally {
+    await server.close();
+  }
+});

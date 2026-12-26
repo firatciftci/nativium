@@ -225,22 +225,12 @@ pub fn expand(value: &str, keyword: bool) -> Vec<(String, String)> {
         let mut repeat: Vec<&str> = Vec::new();
         let mut boxes: Vec<&str> = Vec::new();
         let mut after_slash = false;
-        for part in paint::words(layer) {
-            let (part, slash) = match values::top_level(part).find(|&(_, ch)| ch == '/') {
-                Some((at, _)) => {
-                    let before = part[..at].trim();
-                    if !before.is_empty() {
-                        position.push(before);
-                    }
-                    after_slash = true;
-                    (part[at + 1..].trim(), true)
-                }
-                None => (part, false),
-            };
-            if part.is_empty() {
+        for part in values::words(layer) {
+            if part == "/" {
+                after_slash = true;
                 continue;
             }
-            if after_slash && (slash || size.len() < 2) && paint::size(part, units).is_some() {
+            if after_slash && size.len() < 2 && paint::size(part, units).is_some() {
                 size.push(part);
                 continue;
             }

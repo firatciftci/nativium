@@ -11,6 +11,9 @@
 <div class="box mixed"></div>
 <div class="box listed"></div>
 <div class="box trailing"></div>
+<div class="box type-not"></div>
+<div class="box type-not-off"></div>
+<div class="box type-not-and"></div>
 <div class="sized"><div class="box contained"></div></div>
 
 <style>
@@ -93,6 +96,24 @@
 
   @media not (hover: none) and (width >= 0) {
     .trailing {
+      width: 20px;
+    }
+  }
+
+  @media screen and not (width < 0) {
+    .type-not {
+      width: 20px;
+    }
+  }
+
+  @media screen and not (width >= 0) {
+    .type-not-off {
+      width: 20px;
+    }
+  }
+
+  @media screen and not (width < 0) and (width >= 0) {
+    .type-not-and {
       width: 20px;
     }
   }

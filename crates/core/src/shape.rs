@@ -1,7 +1,7 @@
 use std::fmt::Write;
 use std::rc::Rc;
 
-use crate::values::{Len, Units, serialize_number, split_top_level};
+use crate::values::{Len, Units, serialize_number, split_top_level, words};
 
 pub const BOXES: [&str; 7] = [
     "border-box",
@@ -243,7 +243,7 @@ fn polygon(inner: &str, units: &Units) -> Option<Shape> {
     let points = items[skip..]
         .iter()
         .map(|item| {
-            let words = split_top_level(item.trim(), ' ');
+            let words = words(item);
             let [x, y] = words.as_slice() else {
                 return None;
             };
@@ -276,8 +276,7 @@ fn path(inner: &str) -> Option<Shape> {
 fn shape(value: &str, units: &Units) -> Option<Shape> {
     let open = value.find('(')?;
     let inner = value[open + 1..].strip_suffix(')')?.trim();
-    let words = split_top_level(inner, ' ');
-    let words: Vec<&str> = words.into_iter().filter(|word| !word.is_empty()).collect();
+    let words = words(inner);
     match value[..open].trim().to_ascii_lowercase().as_str() {
         "inset" => inset(&words, units),
         "rect" => from_edges(&words, units, false),
@@ -296,10 +295,7 @@ pub fn parse(value: &str, units: &Units) -> Option<ClipShape> {
         reference: 0,
     };
     let mut boxed = false;
-    for word in split_top_level(value.trim(), ' ') {
-        if word.is_empty() {
-            continue;
-        }
+    for word in words(value) {
         if word.contains('(') {
             if out.shape.is_some() {
                 return None;

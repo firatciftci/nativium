@@ -2,12 +2,12 @@ use std::rc::Rc;
 
 use crate::layout::RenderNode;
 use crate::offset;
-use crate::paint::{self, Matrix, Paint, position, position_css, words};
+use crate::paint::{self, Matrix, Paint, position, position_css};
 use crate::shape::{self, BOXES, ClipShape, Shape};
 use crate::style::{ComputedStyle, Display, Position};
 use crate::svg_path::{self, P, Verb};
 use crate::tree::NodeId;
-use crate::values::{self, Len, Units, serialize_number};
+use crate::values::{self, Len, Units, serialize_number, words};
 
 const SIZES: [&str; 5] = [
     "closest-side",

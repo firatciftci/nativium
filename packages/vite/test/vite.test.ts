@@ -11,7 +11,7 @@ import {
   reportingEndpoints,
   securityPolicies,
 } from "#isolation";
-import { lowerCss, scoped } from "#plugins";
+import { scoped } from "#plugins";
 import { emitWorkers } from "#workers";
 
 it("runs a scoped plugin's environment config hook only for its environment", async () => {
@@ -271,18 +271,4 @@ it("declares the document policy from the config", () => {
     ),
   ).toBe("include-js-call-stacks-in-crash-reports");
   expect(documentPolicy(documentHeaders(config("serve", {}, {})))).toBe("");
-});
-
-it("keeps a font shorthand before the font longhands that follow it when lowering", () => {
-  const lowered = lowerCss(
-    ".a { font: 600 15px / 1.6 serif; font-variant-numeric: tabular-nums; & b { font: 12px serif; font-kerning: none; font-style: italic !important } }",
-    "a.css",
-  );
-  expect(lowered).not.toContain("nativium-font-order");
-  expect(lowered.indexOf("font: 600 15px / 1.6 serif")).toBeLessThan(
-    lowered.indexOf("font-variant-numeric"),
-  );
-  expect(lowered.indexOf("font: 12px serif")).toBeLessThan(
-    lowered.indexOf("font-kerning"),
-  );
 });

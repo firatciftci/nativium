@@ -19,7 +19,6 @@ import {
   transformSpec,
   versionProblem,
 } from "@nativium/core/internal/build";
-import { Features, transform } from "lightningcss";
 import MagicString from "magic-string";
 import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -57,7 +56,9 @@ import { lazyParts } from "./parts.ts";
 import { pinnedPackages } from "./pinned.ts";
 import { buildNative, topLevelAwait } from "./top-level-await.ts";
 import {
+  CUSTOM_MEDIA,
   UNSUPPORTED_CSS,
+  UNSUPPORTED_CUSTOM_MEDIA,
   UNSUPPORTED_HTML,
   unsupportedStylesheet,
 } from "./web-support.ts";
@@ -144,30 +145,27 @@ const NATIVE_CONDITIONS = [
   "default",
 ];
 
-const FONT_SHORTHAND =
-  /(?<![\w-])(font\s*:[^;{}!]*)(!\s*important\s*)?(?=[;}])/gi;
-const FONT_ORDER = " var(--nativium-font-order,)";
-const FONT_ORDER_PRINTED = / var\(--nativium-font-order,\s*\)/g;
+const CSS_OPAQUE = [
+  String.raw`/\*[\s\S]*?(?:\*/|$)`,
+  String.raw`\\[\s\S]`,
+  String.raw`"[^"\\\n]*(?:\\[\s\S][^"\\\n]*)*"?`,
+  String.raw`'[^'\\\n]*(?:\\[\s\S][^'\\\n]*)*'?`,
+  String.raw`(?<![\w-])url\(\s*(?!["'\s])[^\\)]*(?:\\[\s\S][^\\)]*)*\)?`,
+].join("|");
+const CSS_TOKEN = new RegExp(CSS_OPAQUE, "gi");
+const CSS_PRELUDE = new RegExp(
+  String.raw`${CSS_OPAQUE}|@(?:media|import)(?![\w-])(?:${CSS_OPAQUE}|[^{};"'\\])*`,
+  "gi",
+);
+const PLATFORM_MEDIA = new RegExp(
+  String.raw`${CSS_OPAQUE}|\(\s*--(\w+)\s*\)`,
+  "gi",
+);
 
-export function lowerCss(code: string, filename: string): string {
-  const marked = code.replaceAll(
-    FONT_SHORTHAND,
-    (_, declaration: string, important = "") =>
-      `${declaration}${FONT_ORDER}${important}`,
+export function withoutComments(css: string): string {
+  return css.replaceAll(CSS_TOKEN, (token) =>
+    token.startsWith("/*") && !token.startsWith("/*!") ? "/**/" : token,
   );
-  const print = (include: number): string =>
-    new TextDecoder().decode(
-      transform({
-        filename,
-        code: new TextEncoder().encode(marked),
-        include,
-        minify: false,
-      }).code,
-    );
-  const lowered = print(Features.Nesting | Features.MediaQueries);
-  return lowered === print(0)
-    ? code
-    : lowered.replaceAll(FONT_ORDER_PRINTED, "");
 }
 
 function sheetSource(css: string, id: string, isBuilt: boolean): string {
@@ -183,9 +181,11 @@ export function nativeSheet(
   id: string,
   isBuilt: boolean,
 ): { code: string; meta: { nativium: { sheet: string } } } {
+  const compiled = withPlatformMedia(css, true);
+  const sheet = isBuilt ? withoutComments(compiled) : compiled;
   return {
-    code: sheetSource(JSON.stringify(css), id, isBuilt),
-    meta: { nativium: { sheet: css } },
+    code: sheetSource(JSON.stringify(sheet), id, isBuilt),
+    meta: { nativium: { sheet } },
   };
 }
 
@@ -363,10 +363,12 @@ export function warnUnsupported(
 ): void {
   for (const { kind, feature, start } of found)
     context.warn(
-      (kind === "css" ? UNSUPPORTED_CSS : UNSUPPORTED_HTML).replaceAll(
-        "{feature}",
-        () => feature,
-      ),
+      feature === CUSTOM_MEDIA
+        ? UNSUPPORTED_CUSTOM_MEDIA
+        : (kind === "css" ? UNSUPPORTED_CSS : UNSUPPORTED_HTML).replaceAll(
+            "{feature}",
+            () => feature,
+          ),
       start,
     );
 }
@@ -731,14 +733,16 @@ function inlineCss(): Plugin {
     enforce: "post",
     transform(code, id) {
       if (!isInlineCss(id)) return null;
-      const [file = id] = id.split("?", 1);
-      const match = INLINE_CSS.exec(code);
-      if (match?.[1] == null) return null;
-      const source = JSON.parse(match[1]) as string;
-      if (!file.includes("/node_modules/"))
-        warnUnsupported(this, unsupportedStylesheet(source));
-      const css = lowerCss(source, file);
-      return { code: `export default ${JSON.stringify(css)};`, map: null };
+      const literal = INLINE_CSS.exec(code)?.[1];
+      if (literal == null) return null;
+      const css = JSON.parse(literal) as string;
+      if (!id.includes("/node_modules/"))
+        warnUnsupported(this, unsupportedStylesheet(css));
+      if (this.environment.config.command !== "build") return null;
+      return {
+        code: `export default ${JSON.stringify(withoutComments(css))};`,
+        map: null,
+      };
     },
   };
 }
@@ -910,6 +914,7 @@ function native(source: Source, api: NativeApi, workers: WorkerFiles): Plugin {
               cssTarget: CSS_TARGET,
               emptyOutDir: true,
               minify: true,
+              cssMinify: false,
               sourcemap: true,
               ...(workerEntry == null
                 ? { license: { fileName: LICENSES } }
@@ -1009,38 +1014,29 @@ function platformEnv(): Plugin {
   };
 }
 
-const PLATFORM_MEDIA = /\(\s*--(?:ios|android|native|web)\s*\)/;
 const ALWAYS = "(width >= 0)";
 const NEVER = "(width < 0)";
+const NATIVE_MEDIA = new Map([
+  ["ios", "(-nativium-platform: ios)"],
+  ["android", "(-nativium-platform: android)"],
+  ["native", ALWAYS],
+  ["web", NEVER],
+]);
+const WEB_MEDIA = new Map([
+  ["ios", NEVER],
+  ["android", NEVER],
+  ["native", NEVER],
+  ["web", ALWAYS],
+]);
 
-function platformMedia(isNative: boolean): string {
-  const media = isNative
-    ? {
-        ios: "(-nativium-platform: ios)",
-        android: "(-nativium-platform: android)",
-        native: ALWAYS,
-        web: NEVER,
-      }
-    : { ios: NEVER, android: NEVER, native: NEVER, web: ALWAYS };
-  return Object.entries(media)
-    .map(([name, query]) => `@custom-media --${name} ${query};\n`)
-    .join("");
-}
-
-export function withPlatformMedia(
-  code: string,
-  filename: string,
-  isNative: boolean,
-): string {
-  if (!PLATFORM_MEDIA.test(code)) return code;
-  return new TextDecoder().decode(
-    transform({
-      filename,
-      code: new TextEncoder().encode(platformMedia(isNative) + code),
-      drafts: { customMedia: true },
-      include: Features.CustomMediaQueries,
-      minify: false,
-    }).code,
+export function withPlatformMedia(code: string, isNative: boolean): string {
+  const media = isNative ? NATIVE_MEDIA : WEB_MEDIA;
+  return code.replaceAll(CSS_PRELUDE, (token) =>
+    token.startsWith("@")
+      ? token.replaceAll(PLATFORM_MEDIA, (part, name?: string) =>
+          name == null ? part : (media.get(name) ?? part),
+        )
+      : token,
   );
 }
 
@@ -1052,12 +1048,10 @@ function platformCss(): Plugin {
       mode = config.mode;
     },
     transform(code, id) {
-      if (!isCSSRequest(id) || !PLATFORM_MEDIA.test(code)) return null;
+      if (!isCSSRequest(id)) return null;
       const isNative = isInScope(NATIVE, this.environment.name, mode);
-      return {
-        code: withPlatformMedia(code, id.split("?", 1)[0] ?? id, isNative),
-        map: null,
-      };
+      const compiled = withPlatformMedia(code, isNative);
+      return compiled === code ? null : { code: compiled, map: null };
     },
   };
 }

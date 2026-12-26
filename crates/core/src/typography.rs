@@ -81,7 +81,7 @@ impl TextFit {
 }
 
 fn text_fit(value: &str, units: &Units) -> Option<Option<TextFit>> {
-    let words: Vec<&str> = values::split_top_level(value.trim(), ' ')
+    let words: Vec<&str> = values::words(value)
         .into_iter()
         .filter(|word| !word.is_empty())
         .collect();

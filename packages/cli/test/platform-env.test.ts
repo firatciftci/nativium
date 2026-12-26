@@ -26,7 +26,7 @@ afterAll(() => {
 });
 
 const SHOWN =
-  'document.body.textContent + " " + getComputedStyle(document.body).color';
+  '[document.body.textContent, ...["color", "scale", "transform", "letterSpacing", "wordSpacing", "quotes"].map((name) => getComputedStyle(document.body)[name])].join(" ")';
 
 function webCode(directory: string, extension = ".js"): string {
   const assets = path.join(directory, "web", "assets");
@@ -83,6 +83,9 @@ it("replaces the platform with literals in a platform's release and on the web, 
   expect(native).not.toContain("only on Android");
   expect(native).not.toContain("only on the web");
   expect(native).toContain("textContent=`ios true`");
+  expect(native).toContain("Kept license");
+  expect(native).not.toContain("remark");
+  expect(native).not.toContain("Only on Android; ");
   const web = webCode(directory);
   expect(web).toContain("only on the web");
   expect(web).not.toContain("only on iOS");
@@ -92,7 +95,9 @@ it("replaces the platform with literals in a platform's release and on the web, 
   expect(css).toContain("(width>=0)");
   expect(css).not.toContain("--");
   expect(css).not.toContain("nativium-platform");
-  expect(await shown(app.bundle)).toBe("ios true rgb(0, 128, 0)");
+  expect(await shown(app.bundle)).toBe(
+    `ios true rgb(0, 128, 0) 2 matrix(1, 0, 0, 1, 10, 0) 1px 0px "/* a string */" "'"`,
+  );
 }, 120_000);
 
 it("reads the platform from the host in a release built for no one platform", async () => {
@@ -103,7 +108,9 @@ it("reads the platform from the host in a release built for no one platform", as
   const native = readFileSync(path.join(app.bundle, "main.js"), "utf8");
   expect(native).toContain("only on iOS");
   expect(native).toContain("only on Android");
-  expect(await shown(app.bundle)).toBe("android true rgb(0, 128, 0)");
+  expect(await shown(app.bundle)).toBe(
+    `android true rgb(0, 128, 0) 2 matrix(1, 0, 0, 1, 10, 0) 1px 0px "/* a string */" "'"`,
+  );
 }, 120_000);
 
 it("leaves NODE_ENV as it found it, so a dev server started after a release bundles its dependencies for development", async () => {
@@ -146,7 +153,9 @@ it("reads the platform from the connected host in dev, and serves the web its ow
     await host.start();
     await vi.waitFor(
       () => {
-        expect(host.evaluate(SHOWN)).toBe("android true rgb(0, 128, 0)");
+        expect(host.evaluate(SHOWN)).toBe(
+          `android true rgb(0, 128, 0) 2 matrix(1, 0, 0, 1, 10, 0) 1px 0px "/* a string */" "'"`,
+        );
       },
       { timeout: 60_000, interval: 25 },
     );

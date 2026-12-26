@@ -2198,7 +2198,7 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
     if matches!(name, "font-variant" | "font-synthesis") {
         return Vec::new();
     }
-    let parts = values::split_top_level(value, ' ');
+    let parts = values::words(value);
     let keyword = matches!(
         value,
         "inherit" | "initial" | "unset" | "revert" | "revert-layer"
@@ -2522,7 +2522,7 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
             let horizontal = halves.next().unwrap_or(value);
             let vertical = halves.next();
             fn quad(text: &str) -> Option<[&str; 4]> {
-                four(&values::split_top_level(text.trim(), ' '))
+                four(&values::words(text))
             }
             let Some(across) = quad(horizontal) else {
                 return Vec::new();
@@ -2785,7 +2785,7 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
                 index += 1;
             }
             let family = tokens.get(index + 1..).unwrap_or_default().join(" ");
-            let Some(size) = tokens.get(index).filter(|_| !family.is_empty()) else {
+            let Some(size) = tokens.get(index).filter(|_| is_family_list(&family)) else {
                 return Vec::new();
             };
             let (size, line) = match values::split_top_level(size, '/')[..] {
@@ -3628,7 +3628,7 @@ impl ComputedStyle {
             return anchored::set(Rc::make_mut(&mut self.anchoring), name, value);
         }
         if let Some(i) = corner_index(name) {
-            let parts = values::split_top_level(value, ' ');
+            let parts = values::words(value);
             let radius = match parts[..] {
                 [both] => len(both)
                     .filter(|l| l.px >= 0.0 && l.pct >= 0.0)
@@ -3668,8 +3668,7 @@ impl ComputedStyle {
 
         match name {
             "display" => {
-                let Some(canonical) = canonical_display(&values::split_top_level(value, ' '))
-                else {
+                let Some(canonical) = canonical_display(&values::words(value)) else {
                     return false;
                 };
                 let parts: Vec<&str> = canonical.split(' ').collect();
@@ -4090,7 +4089,7 @@ impl ComputedStyle {
                 weight.map(|v| self.font_weight = v).is_some()
             }
             "font-style" => {
-                let words = paint::words(value);
+                let words = values::words(value);
                 (self.italic, self.oblique) = match words.as_slice() {
                     ["normal"] => (false, None),
                     ["italic"] => (true, None),
@@ -4156,7 +4155,7 @@ impl ComputedStyle {
                 _ => false,
             },
             "border-spacing" => {
-                let parts: Vec<Option<f32>> = values::split_top_level(value, ' ')
+                let parts: Vec<Option<f32>> = values::words(value)
                     .into_iter()
                     .map(|part| {
                         len(part)
@@ -5485,7 +5484,7 @@ fn in_range(name: &str, value: &str) -> bool {
         return (1.0..=1000.0).contains(&weight);
     }
     !is_non_negative(name)
-        || values::split_top_level(value, ' ').iter().all(|part| {
+        || values::words(value).iter().all(|part| {
             part.trim().strip_prefix('-').is_none_or(|rest| {
                 let end = rest
                     .find(|ch: char| !ch.is_ascii_digit() && ch != '.')
@@ -6036,12 +6035,22 @@ fn media_query(input: &mut Parser, env: &Env, agent: bool) -> Result<bool, Parse
         "screen" => !env.print,
         _ => false,
     });
-    while input.try_parse(|i| i.expect_ident_matching("and")).is_ok() {
-        result = match (media_in_parens(input, env, agent)?, result) {
-            (Some(false), _) | (_, Some(false)) => Some(false),
-            (Some(true), Some(true)) => Some(true),
-            _ => None,
-        };
+    let both = |a: Option<bool>, b: Option<bool>| match (a, b) {
+        (Some(false), _) | (_, Some(false)) => Some(false),
+        (Some(true), Some(true)) => Some(true),
+        _ => None,
+    };
+    let and_not = input.try_parse(|i| {
+        i.expect_ident_matching("and")?;
+        i.expect_ident_matching("not")
+    });
+    if and_not.is_ok() {
+        let excluded = media_in_parens(input, env, agent)?;
+        result = both(result, excluded.map(|excluded| !excluded));
+    } else {
+        while input.try_parse(|i| i.expect_ident_matching("and")).is_ok() {
+            result = both(result, media_in_parens(input, env, agent)?);
+        }
     }
     Ok(result.is_some_and(|result| result != negate))
 }
