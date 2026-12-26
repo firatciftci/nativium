@@ -12,6 +12,6 @@ Object.assign(globalThis, {
         ? await import("./first.ts")
         : await import("./second.ts");
     out.textContent = module.text;
-    return module.text;
+    return module;
   },
 });

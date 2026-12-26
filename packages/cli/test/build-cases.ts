@@ -174,18 +174,19 @@ it("splits a release bundle into chunks that load when the app imports them", as
         return "";
       };
       alert("Before the import");
-      splitLoad("first").then((text) => { globalThis.splitFirst = text; });
+      splitLoad("first").then((module) => { globalThis.splitFirst = module.text; globalThis.splitTag = module[Symbol.toStringTag]; });
     `);
     await vi.waitFor(() => {
       expect(host.evaluate("globalThis.splitFirst")).toBe(
         "lazyalpha chunk 101",
       );
     });
+    expect(host.evaluate("globalThis.splitTag")).toBe("Module");
     expect(
       host.evaluate('getComputedStyle(document.querySelector("p")).color'),
     ).toBe("rgb(0, 128, 0)");
     host.evaluate(
-      'splitLoad("second").then((text) => { globalThis.splitSecond = text; })',
+      'splitLoad("second").then((module) => { globalThis.splitSecond = module.text; })',
     );
     await vi.waitFor(() => {
       expect(host.evaluate("globalThis.splitSecond")).toBe(

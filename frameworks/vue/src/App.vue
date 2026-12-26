@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { defineAsyncComponent, ref } from "vue";
+
+const Title = defineAsyncComponent(async () => import("./Title.vue"));
 
 const count = ref(0);
 const name = ref("");
@@ -13,7 +15,7 @@ function send(event: Event) {
 
 <template>
   <main>
-    <h1>Vue</h1>
+    <Title />
     <button class="count" @click="count++">Count: {{ count }}</button>
     <input v-model="name" class="name" />
     <p class="echo">Hello, {{ name === "" ? "nobody" : name }}</p>

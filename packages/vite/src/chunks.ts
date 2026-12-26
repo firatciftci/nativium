@@ -11,6 +11,9 @@ const DEFINE = "__nativiumChunk";
 const RUNTIME = String.raw`var chunks = Object.create(null);
 var loaded = Object.create(null);
 Object.defineProperty(globalThis, "${DEFINE}", { configurable: true, value: function (file, factory) { chunks[file] = factory; } });
+function namespace() {
+  return Object.create(null, { [Symbol.toStringTag]: { value: "Module" } });
+}
 function resolve(directory, id) {
   var parts = directory === "" ? [] : directory.split("/");
   for (var part of id.split("/")) {
@@ -30,7 +33,7 @@ function requireFrom(directory) {
       var url = (origin == null ? "" : origin[0]) + "/" + file;
       if (host?.load?.(url) !== true || !(file in chunks)) throw new TypeError("Failed to fetch dynamically imported module: " + url);
     }
-    var exports = (loaded[file] = {});
+    var exports = (loaded[file] = namespace());
     var factory = chunks[file];
     delete chunks[file];
     factory(exports, requireFrom(file.slice(0, Math.max(0, file.lastIndexOf("/")))));
@@ -88,7 +91,7 @@ export function nativeChunks(): Plugin {
             `"use strict";(function () {\n${RUNTIME}(function (exports, require) {\n`,
           )
           .append(
-            `\n})((loaded[${JSON.stringify(chunk.fileName)}] = {}), requireFrom(""));\n})();`,
+            `\n})((loaded[${JSON.stringify(chunk.fileName)}] = namespace()), requireFrom(""));\n})();`,
           );
       else
         code
