@@ -22,7 +22,7 @@ it("records what a release is built from, and nothing else, both when it builds 
   syncBuiltinESMExports();
   const takeReads = (): Array<string> => {
     const files = stat.mock.calls.map(([file]) =>
-      path.relative(root, String(file)),
+      path.relative(root, String(file)).replaceAll("\\", "/"),
     );
     stat.mockClear();
     return files.filter((file) => /^(?:frameworks|packages)\//.test(file));

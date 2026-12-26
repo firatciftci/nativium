@@ -211,7 +211,9 @@ const FRAMEWORKS = Object.keys(READERS) as Array<Framework>;
 
 export function plant(copy: string, name: Framework, more = ""): void {
   const reader = path.join(copy, READERS[name]);
-  const planted = path.relative(path.dirname(reader), copy);
+  const planted = path
+    .relative(path.dirname(reader), copy)
+    .replaceAll("\\", "/");
   writeFileSync(
     reader,
     readFileSync(reader, "utf8").replace(
