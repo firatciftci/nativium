@@ -87,6 +87,23 @@ export function setPolicies(
   lists.set(owner, create(owner, [...policies], self));
 }
 
+export function servePolicies(served: Array<Policy>): void {
+  const declared = declaredPolicies(state.declared);
+  const isDeclared = ({ text, disposition }: Policy): boolean =>
+    declared.some(
+      (policy) => policy.text === text && policy.disposition === disposition,
+    );
+  lists.set(
+    document,
+    create(
+      document,
+      [...declared, ...served.filter((policy) => !isDeclared(policy))],
+      null,
+    ),
+  );
+  publishLoadPolicy();
+}
+
 export function sourceOf(owner: SNDocument): Source {
   const { policies, self } = policiesOf(owner);
   const sandbox = sandboxOf(owner);
@@ -125,9 +142,8 @@ export function setDeclaredPolicies(declared: Array<DeclaredPolicy>): void {
 }
 
 function applyMeta(meta: SNElement): void {
-  const parent = nodeTree.parent(meta);
+  if (applied.has(meta)) return;
   const owner = ownerOf(meta);
-  if (parent == null || parent !== headOf(owner) || applied.has(meta)) return;
   const equiv = readAttribute(meta, "http-equiv")?.toLowerCase();
   const content = readAttribute(meta, "content");
   if (equiv !== "content-security-policy" || content == null) return;
@@ -154,8 +170,11 @@ export function hideNonce(element: SNElement): void {
   setNonce(element, value);
 }
 
-export function canLoad(directive: string, url: string): boolean {
-  return isAllowedURL(policiesOf(document), directive, url, { location: null });
+export function canLoad(directive: string, url: string, nonce = ""): boolean {
+  return isAllowedURL(policiesOf(document), directive, url, {
+    nonce,
+    location: null,
+  });
 }
 
 const REQUIRED_SCRIPT = "This document requires 'TrustedScript' assignment.";
@@ -225,9 +244,13 @@ export function installPolicies(): void {
   policyHooks.inserted = () => {
     const queued = inserted.isRescan ? metas : inserted.metas;
     inserted.isRescan = false;
-    for (const meta of queued) applyMeta(meta);
+    for (const meta of queued) {
+      const parent = nodeTree.parent(meta);
+      if (parent != null && parent === headOf(ownerOf(meta))) applyMeta(meta);
+    }
     inserted.metas.clear();
   };
+  policyHooks.parsedMeta = applyMeta;
   policyHooks.allowsURL = (element, directive, url) =>
     isAllowedURL(elementPolicies(element), directive, url);
   policyHooks.parentOf = (element) => parentOf(ownerOf(element));

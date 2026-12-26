@@ -414,7 +414,7 @@ function write(owner: SNDocument, method: string, text: string): void {
 export function renderDocument(
   owner: SNDocument,
   markup: string,
-  isDeclarative = false,
+  { isDeclarative = false, isScriptable = false } = {},
 ): void {
   const parsed = parse(markup);
   if (owner === document) {
@@ -425,7 +425,10 @@ export function renderDocument(
       if ("attrs" in root)
         for (const { name, value } of root.attrs)
           writeAttribute(html, name, value);
-      buildInto(html, root.childNodes, false);
+      buildInto(html, root.childNodes, {
+        isDeclarative: false,
+        isScriptable: false,
+      });
     }
     return;
   }
@@ -433,7 +436,9 @@ export function renderDocument(
   setDocumentMode(owner, parsed.mode);
   const holder = owner.createDocumentFragment();
   createdIn(owner, () =>
-    reacting(() => buildInto(holder, parsed.childNodes, isDeclarative)),
+    reacting(() =>
+      buildInto(holder, parsed.childNodes, { isDeclarative, isScriptable }),
+    ),
   );
   const doctype = parsed.childNodes.find(
     (node) => node.nodeName === "#documentType",

@@ -27,7 +27,7 @@
   "crates/webp": ["cargo", "headless", "oracle"],
   "documentation": ["gap docs s4-gap-documentation"],
   "frameworks/angular": ["headless"],
-  "frameworks/astro": ["headless"],
+  "frameworks/astro": ["headless", "oracle"],
   "frameworks/astro-static": ["headless"],
   "frameworks/lit": ["headless"],
   "frameworks/next": ["headless"],
@@ -67,7 +67,7 @@
     "device windows",
     "headless"
   ],
-  "packages/astro": ["headless"],
+  "packages/astro": ["headless", "oracle"],
   "packages/cli": ["device apps", "headless", "oracle"],
   "packages/core": [
     "device a11y",

@@ -597,6 +597,7 @@ export function trustedAttribute(
 
 export const policyHooks = {
   inserted: (): void => {},
+  parsedMeta: (_meta: SNElement): void => {},
   allowsStyle: (_element: SNElement, _text: string): boolean => true,
   allowsURL: (_element: SNElement, _directive: string, _url: string): boolean =>
     true,
@@ -641,7 +642,7 @@ export const scriptHooks = {
   cloned: (_from: SNElement, _to: SNElement): void => {},
 };
 
-const insertion = { depth: 0, isScriptable: false, context: "" };
+const insertion = { depth: 0, context: "" };
 
 export function scriptContext(): string {
   return insertion.context;
@@ -660,7 +661,7 @@ export function during<T>(context: string, run: () => T): T {
   }
 }
 
-function inserting<T>(run: () => T): T {
+export function inserting<T>(run: () => T): T {
   return reacting(() => {
     insertion.depth += 1;
     try {
@@ -5624,16 +5625,6 @@ function creationOptions(
   return { customName: is == null ? null : String(is), registry };
 }
 
-export function scriptable<T>(run: () => T): T {
-  const previous = insertion.isScriptable;
-  insertion.isScriptable = true;
-  try {
-    return run();
-  } finally {
-    insertion.isScriptable = previous;
-  }
-}
-
 export function isMainDocumentNode(node: object): boolean {
   return ownerOf(node) === roots().document;
 }
@@ -5738,7 +5729,7 @@ selectionHooks.fragment = (start, markup) => {
         )
       : element;
   if (slots(owner).contentType === "text/html")
-    return scriptable(() => parseHTML(context, markup));
+    return parseHTML(context, markup, "body", false, context, true);
   return parseXMLFragment(
     context,
     markup,
@@ -5746,12 +5737,15 @@ selectionHooks.fragment = (start, markup) => {
   );
 };
 
+type Build = { isDeclarative: boolean; isScriptable: boolean };
+
 export function parseHTML(
   context: SNElement | null,
   markup: string,
   fallback = "body",
   isDeclarative = false,
   scope: SNElement | SNShadowRoot | null = context,
+  isScriptable = false,
 ): SNFragment {
   const parsed = parseFragment(
     defaultTreeAdapter.createElement(
@@ -5775,7 +5769,7 @@ export function parseHTML(
       reacting(() => {
         const fragment = createFragment();
         if (owner != null) setOwner(fragment, owner);
-        buildInto(fragment, parsed.childNodes, isDeclarative);
+        buildInto(fragment, parsed.childNodes, { isDeclarative, isScriptable });
         return fragment;
       }),
     ),
@@ -5829,14 +5823,14 @@ function parsedTag(name: string, namespace: string): string {
     : name;
 }
 
-function parsedScript(element: SNElement): void {
-  if (insertion.isScriptable) parserInserted.add(element);
+function parsedScript(element: SNElement, { isScriptable }: Build): void {
+  if (isScriptable) parserInserted.add(element);
   else parserCreated(element);
 }
 
 function fromParsed(
   node: DefaultTreeAdapterMap["childNode"],
-  isDeclarative = false,
+  build: Build,
 ): SNChild | null {
   if (defaultTreeAdapter.isTextNode(node)) return createText(node.value);
   if (defaultTreeAdapter.isCommentNode(node)) return createComment(node.data);
@@ -5850,16 +5844,18 @@ function fromParsed(
     customName,
     namespace === "" ? null : namespace,
   );
-  if (!insertion.isScriptable) watched.get("script")?.delete(element);
-  if (node.tagName === "script") parsedScript(element);
+  if (!build.isScriptable) watched.get("script")?.delete(element);
+  if (node.tagName === "script") parsedScript(element, build);
   parsedAttributes(element, node.attrs);
   const children =
     "content" in node ? node.content.childNodes : node.childNodes;
   for (const child of children) {
-    const declared = isDeclarative ? declaredShadow(element, child) : null;
+    const declared = build.isDeclarative
+      ? declaredShadow(element, child)
+      : null;
     if (declared != null && "content" in child)
-      buildDeclared(element, declared, child.content.childNodes);
-    else buildChild(element, child, isDeclarative);
+      buildDeclared(element, declared, child.content.childNodes, build);
+    else buildChild(element, child, build);
   }
   return element;
 }
@@ -5868,25 +5864,26 @@ function buildDeclared(
   host: SNElement,
   declared: ShadowRootInit,
   nodes: Array<DefaultTreeAdapterMap["childNode"]>,
+  build: Build,
 ): void {
   const registry = declared.customElementRegistry === null ? null : undefined;
   const root = attachShadow(host, declared, registry);
   registeredIn(registry, () => {
-    buildInto(root, nodes, true);
+    buildInto(root, nodes, build);
   });
 }
 
 function buildChild(
   element: SNElement,
   child: DefaultTreeAdapterMap["childNode"],
-  isDeclarative: boolean,
+  build: Build,
 ): void {
   const content = templateContent(element);
-  if (content == null) buildInto(element, [child], isDeclarative);
+  if (content == null) buildInto(element, [child], build);
   else
     createdIn(ownerOf(content), () => {
       registeredIn(undefined, () => {
-        buildInto(content, [child], isDeclarative);
+        buildInto(content, [child], build);
       });
     });
 }
@@ -5894,11 +5891,19 @@ function buildChild(
 export function buildInto(
   parent: SNParent,
   nodes: Array<DefaultTreeAdapterMap["childNode"]>,
-  isDeclarative: boolean,
+  build: Build,
 ): void {
   for (const node of nodes) {
-    const built = fromParsed(node, isDeclarative);
-    if (built != null) insertNode(parent, built, null);
+    const built = fromParsed(node, build);
+    if (built == null) continue;
+    insertNode(parent, built, null);
+    if (
+      build.isScriptable &&
+      node.nodeName === "meta" &&
+      parent instanceof SNElement &&
+      slots(parent).tag === "head"
+    )
+      policyHooks.parsedMeta(built as SNElement);
   }
 }
 

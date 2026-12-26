@@ -6,6 +6,7 @@ import { defineConfig } from "astro/config";
 export default defineConfig({
   output: "server",
   adapter: node({ mode: "standalone" }),
+  security: { csp: true },
   integrations: [
     react(),
     nativium({ app: { origin: "http://localhost:5350" } }),

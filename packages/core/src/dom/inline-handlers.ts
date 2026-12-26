@@ -179,6 +179,12 @@ function compile(
   return handler;
 }
 
+function isAllowed(element: SNElement, text: string): boolean {
+  return isAllowedInline(elementPolicies(element), "script-src-attr", text, {
+    element,
+  });
+}
+
 function changed(element: SNElement, name: string, text: string | null): void {
   if (!NAMESPACES.has(slots(element).namespaceURI ?? "")) return;
   const isWindow =
@@ -188,13 +194,7 @@ function changed(element: SNElement, name: string, text: string | null): void {
   if (!isWindow && !isHandlerProperty(element, name)) return;
   const windowRealm = isWindow ? realmOf(element) : null;
   if (isWindow && windowRealm == null) return;
-  if (
-    text != null &&
-    !isAllowedInline(elementPolicies(element), "script-src-attr", text, {
-      element,
-    })
-  )
-    return;
+  if (text != null && !isAllowed(element, text)) return;
   setHandler(
     windowRealm ?? element,
     name,
@@ -202,7 +202,12 @@ function changed(element: SNElement, name: string, text: string | null): void {
       ? null
       : new LazyHandler((context) => {
           const realm = realmOf(element);
-          if (realm == null || !canRunScripts(ownerOf(element))) return null;
+          if (
+            realm == null ||
+            !canRunScripts(ownerOf(element)) ||
+            !isAllowed(element, text)
+          )
+            return null;
           const run = (): unknown =>
             compile(element, realm, name, text, isWindow);
           return context === "" ? run() : during(context, run);

@@ -1,3 +1,5 @@
+export { canLoad } from "./dom/csp.ts";
+export { showPage } from "./dom/page.ts";
 export {
   dropPrefetches,
   setPrefetchTarget,

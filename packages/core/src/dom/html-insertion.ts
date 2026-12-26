@@ -246,7 +246,7 @@ function parser(isSafe: boolean): (...args: Array<unknown>) => SNDocument {
       isSafe ? "SetHTMLOptions" : "ParseHTMLUnsafeOptions",
     );
     const created = newDocument("text/html", "about:blank");
-    renderDocument(created, markup, !isSafe);
+    renderDocument(created, markup, { isDeclarative: !isSafe });
     if (config != null) sanitize(config, created);
     return created;
   };

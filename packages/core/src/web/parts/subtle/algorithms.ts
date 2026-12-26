@@ -1,6 +1,6 @@
 import type { KeyHandle, SubtleArgument, SubtleBackend } from "#host";
-import { isArrayBuffer } from "#web/crypto";
 import { DOMException } from "#web/events";
+import { isArrayBuffer } from "#web/subtle-backend";
 import type { Curve, Rsa } from "./der.ts";
 import type { Jwk } from "./jwk.ts";
 import {

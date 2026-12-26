@@ -318,3 +318,17 @@ it.for(["box.append", "range.insertNode"])(
     `);
   },
 );
+
+it("doesn't run a script that comes from a document that can't run scripts, as in Chromium", async () => {
+  await compare(`
+    globalThis.heard = log;
+    const inert = document.implementation.createHTMLDocument("");
+    const script = document.createElement("script");
+    script.textContent = "heard.push('made')";
+    inert.body.append(script);
+    log.push("inert");
+    other.append(script);
+    log.push("moved");
+    other.append(new DOMParser().parseFromString("<script>heard.push('parsed')</scr" + "ipt>", "text/html").querySelector("script"));
+  `);
+});

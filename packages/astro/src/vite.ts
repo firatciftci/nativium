@@ -148,7 +148,7 @@ function entryPlugin(): Plugin {
     transform(code, id) {
       if (id.split("?", 1)[0] !== island()) return null;
       const out = new MagicString(code).prepend(
-        `import { load as __nativiumLoad } from ${JSON.stringify(ISLANDS)};\n`,
+        `import { loadIsland as __nativiumLoad } from ${JSON.stringify(ISLANDS)};\n`,
       );
       for (const { index } of code.matchAll(/\bimport\(/g))
         out.overwrite(index, index + 6, "__nativiumLoad");

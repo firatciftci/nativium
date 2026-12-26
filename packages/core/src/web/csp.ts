@@ -2,7 +2,7 @@ import type { EventInit } from "./events.ts";
 import { Event, missingArguments, trust } from "./events.ts";
 import { idl } from "./idl.ts";
 import { cspViolationBody, queueReport, reportingHooks } from "./reporting.ts";
-import { backends } from "./subtle-backend.ts";
+import { backends, isArrayBuffer } from "./subtle-backend.ts";
 import { ASCII_WHITESPACE, trimmed } from "./trim.ts";
 
 export type Disposition = "enforce" | "report";
@@ -394,7 +394,7 @@ function digestOf(algorithm: string, source: string): string {
   const name = `SHA-${algorithm.slice(3)}`;
   const data = new TextEncoder().encode(source);
   const [result] = backends.current?.("digest", [name, data.buffer]) ?? [];
-  if (!(result instanceof ArrayBuffer)) return "";
+  if (!isArrayBuffer(result)) return "";
   let binary = "";
   const bytes = new Uint8Array(result);
   for (const byte of bytes) binary += String.fromCodePoint(byte);

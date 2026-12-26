@@ -3,7 +3,7 @@ import type { SubtleCrypto } from "./parts/subtle.ts";
 import { DOMException, QuotaExceededError } from "./events.ts";
 import { idl, slotted } from "./idl.ts";
 import { part } from "./parts.ts";
-import { backends } from "./subtle-backend.ts";
+import { backends, isArrayBuffer } from "./subtle-backend.ts";
 
 const MAX_BYTES = 65_536;
 const PREFIX = "Failed to execute 'getRandomValues' on 'Crypto': ";
@@ -13,26 +13,6 @@ const NOT_INTEGER: Record<string, string> = {
   "[object Float64Array]": "Float64",
   "[object DataView]": "DataView",
 };
-
-const byteLength: unknown = Reflect.get(
-  Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength") ?? {},
-  "get",
-);
-
-export function isArrayBuffer(value: unknown): value is ArrayBuffer {
-  if (
-    typeof value !== "object" ||
-    value === null ||
-    typeof byteLength !== "function"
-  )
-    return false;
-  try {
-    Reflect.apply(byteLength, value, []);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 export function subtlePart(): ReturnType<typeof part<"subtle">> {
   const loaded = part("subtle");

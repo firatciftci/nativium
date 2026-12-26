@@ -35,6 +35,8 @@ import { delayLoad, documentRealms, inRealm } from "./realms.ts";
 import { canRunScripts } from "./sandbox.ts";
 import { addSpeculationRules } from "./speculation.ts";
 
+export type Replacement = (nonce: string) => void;
+
 const JAVASCRIPT = new Set([
   "application/ecmascript",
   "application/javascript",
@@ -60,10 +62,12 @@ const pending = watchElements("script");
 const moduleChains = new WeakMap<SNDocument, Promise<void>>();
 const classicChains = new WeakMap<SNDocument, Promise<void>>();
 const claimed = new Set<SNElement>();
-const state: { current: SNElement | null; isInstalled: boolean } = {
-  current: null,
-  isInstalled: false,
-};
+const replacements = new WeakMap<SNElement, Replacement>();
+const state: {
+  current: SNElement | null;
+  isHeld: boolean;
+  isInstalled: boolean;
+} = { current: null, isHeld: false, isInstalled: false };
 
 function fire(element: SNElement, type: string): void {
   const event = new Event(type);
@@ -267,14 +271,20 @@ function prepare(element: SNElement): void {
   if (source == null || (src == null && source === "")) return;
   const type = kind(element);
   if (type == null) return;
+  const owner = ownerOf(element);
   pending.delete(element);
-  if (!canRunScripts(ownerOf(element))) {
+  if (!canRunScripts(owner)) {
     logError(
-      `Blocked script execution in '${documentURL(ownerOf(element))}' because the document's frame is sandboxed and the 'allow-scripts' permission is not set.`,
+      `Blocked script execution in '${documentURL(owner)}' because the document's frame is sandboxed and the 'allow-scripts' permission is not set.`,
     );
     return;
   }
   if (!isAllowed(element, type, src, source)) return;
+  const replacement = replacements.get(element);
+  if (replacement != null) {
+    replacement(nonceOf(element));
+    return;
+  }
   if (!isMainDocumentNode(element)) {
     prepareInFrame(element, type, src, source);
     return;
@@ -394,7 +404,7 @@ function connectedScripts(): Array<SNElement> {
 }
 
 function runInserted(): void {
-  if (pending.size === 0) return;
+  if (state.isHeld || pending.size === 0) return;
   const batch = connectedScripts();
   for (const element of batch) claimed.add(element);
   try {
@@ -403,6 +413,19 @@ function runInserted(): void {
   } finally {
     for (const element of batch) claimed.delete(element);
   }
+}
+
+export function holdScripts(run: () => void): void {
+  state.isHeld = true;
+  try {
+    run();
+  } finally {
+    state.isHeld = false;
+  }
+}
+
+export function replaceScript(element: SNElement, run: Replacement): void {
+  replacements.set(element, run);
 }
 
 export function installScripts(): void {

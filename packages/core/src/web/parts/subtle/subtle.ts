@@ -1,8 +1,8 @@
 import type { KeyHandle } from "#host";
-import { isArrayBuffer } from "#web/crypto";
 import { DOMException } from "#web/events";
 import { registerHostType } from "#web/host-types";
 import { idl, slotted } from "#web/idl";
+import { isArrayBuffer } from "#web/subtle-backend";
 import type { Family, Format, KeyData, Pair, Params } from "./algorithms.ts";
 import type { Jwk } from "./jwk.ts";
 import {

@@ -1,0 +1,73 @@
+import type { DefaultTreeAdapterMap } from "parse5";
+import { parse } from "parse5";
+import type { EnginePage } from "#web/load";
+import {
+  buildInto,
+  document,
+  inserting,
+  replaceAll,
+  SNElement,
+  writeAttribute,
+} from "#renderer";
+import type { Replacement } from "./script.ts";
+import { servePolicies } from "./csp.ts";
+import { setSandbox } from "./sandbox.ts";
+import { holdScripts, replaceScript } from "./script.ts";
+
+type Parsed = DefaultTreeAdapterMap["element"];
+
+function childOf(parent: Parsed | undefined, name: string): Parsed | undefined {
+  return parent?.childNodes.find(
+    (node): node is Parsed => node.nodeName === name,
+  );
+}
+
+function empty(element: SNElement): void {
+  for (const name of element.getAttributeNames())
+    writeAttribute(element, name, null);
+}
+
+function writeAttributes(to: SNElement, from: Parsed | undefined): void {
+  if (from == null) return;
+  for (const { name, value } of from.attrs) writeAttribute(to, name, value);
+}
+
+function writePage(markup: string): void {
+  const { documentElement, head, body } = document;
+  for (const element of [documentElement, head, body]) empty(element);
+  for (const element of [head, body]) replaceAll(element, []);
+  const root = parse(markup).childNodes.find(
+    (node): node is Parsed => node.nodeName === "html",
+  );
+  writeAttributes(documentElement, root);
+  for (const element of [head, body]) {
+    const parsed = childOf(root, element.localName);
+    writeAttributes(element, parsed);
+    buildInto(element, parsed?.childNodes ?? [], {
+      isDeclarative: false,
+      isScriptable: true,
+    });
+  }
+}
+
+export function showPage(
+  {
+    markup,
+    policies,
+    sandbox,
+  }: Pick<EnginePage, "markup" | "policies" | "sandbox">,
+  replacementFor: (script: SNElement) => Replacement | null,
+): void {
+  setSandbox(document, sandbox);
+  servePolicies(policies);
+  inserting(() => {
+    holdScripts(() => {
+      writePage(markup);
+      for (const script of document.querySelectorAll("script")) {
+        if (!(script instanceof SNElement)) continue;
+        const replacement = replacementFor(script);
+        if (replacement != null) replaceScript(script, replacement);
+      }
+    });
+  });
+}
