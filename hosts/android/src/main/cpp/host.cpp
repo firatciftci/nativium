@@ -4754,6 +4754,15 @@ JNIEXPORT jstring JNICALL Java_dev_nativium_KeepaliveKt_keepaliveNext(JNIEnv* en
   return text.empty() ? nullptr : env->NewStringUTF(text.c_str());
 }
 
+JNIEXPORT jbyteArray JNICALL Java_dev_nativium_BundleUpdatesKt_updatesRun(JNIEnv* env, jclass, jbyteArray request) {
+  std::vector<uint8_t> bytes(env->GetArrayLength(request));
+  env->GetByteArrayRegion(request, 0, static_cast<jsize>(bytes.size()), reinterpret_cast<jbyte*>(bytes.data()));
+  SnStr answer = sn_updates_run(SnStr{bytes.data(), bytes.size()});
+  jbyteArray result = env->NewByteArray(static_cast<jsize>(answer.len));
+  env->SetByteArrayRegion(result, 0, static_cast<jsize>(answer.len), reinterpret_cast<const jbyte*>(answer.ptr));
+  return result;
+}
+
 JNIEXPORT jobjectArray JNICALL Java_dev_nativium_BlobsKt_blobRead(JNIEnv* env, jclass, jstring url) {
   const char* chars = env->GetStringUTFChars(url, nullptr);
   std::string address(chars);

@@ -1,5 +1,5 @@
 import type { License } from "@nativium/core/internal/output";
-import { LICENSES } from "@nativium/core/internal/output";
+import { byCodeUnit, LICENSES } from "@nativium/core/internal/output";
 import { spawnSync } from "cross-spawn";
 import {
   cpSync,
@@ -15,14 +15,18 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
-import { gzipSync } from "node:zlib";
 
 const SKIPPED = /^(?:main|intl)\.js$|^nativium\.json$|\.map$|^\.vite(?:\/|$)/;
 
 const OUTPUT_LIMIT = 512 * 1024 * 1024;
 
-export function isShipped(bundle: string, relative: string): boolean {
-  if (SKIPPED.test(relative)) return false;
+export function isShipped(
+  bundle: string,
+  relative: string,
+  platform: NativePlatform,
+): boolean {
+  const other = `intl/${platform === "ios" ? "android" : "ios"}.gaps`;
+  if (relative === other || SKIPPED.test(relative)) return false;
   const compiled = relative.replace(/\.m?js$/, ".hbc");
   return compiled === relative || !existsSync(path.join(bundle, compiled));
 }
@@ -297,13 +301,12 @@ export function stage(
   target: string,
   platform: NativePlatform,
 ): void {
-  const other = `intl/${platform === "ios" ? "android" : "ios"}.gaps`;
   rmSync(target, { recursive: true, force: true });
   cpSync(bundle, target, {
     recursive: true,
     filter: (file) => {
       const relative = path.relative(bundle, file).replaceAll("\\", "/");
-      return isShipped(bundle, relative) && relative !== other;
+      return isShipped(bundle, relative, platform);
     },
   });
 }
@@ -334,7 +337,7 @@ export function sourceLicense(
 ): License {
   const files = readdirSync(directory)
     .filter((file) => /^(?:licen[cs]e|copying|notice)/i.test(file))
-    .toSorted((a, b) => a.localeCompare(b));
+    .toSorted(byCodeUnit);
   const text = files
     .map((file) => readFileSync(path.join(directory, file), "utf8").trim())
     .join("\n\n");
@@ -366,9 +369,5 @@ export function stageLicenses(
   const unique = new Map(
     listed.map((license) => [JSON.stringify(license), license]),
   );
-  rmSync(path.join(target, LICENSES), { force: true });
-  write(
-    path.join(target, `${LICENSES}.gz`),
-    gzipSync(JSON.stringify([...unique.values()]), { level: 9 }),
-  );
+  write(path.join(target, LICENSES), JSON.stringify([...unique.values()]));
 }

@@ -318,7 +318,7 @@ export type AppOptions = {
   origin?: string;
   icon?: string;
   splash?: { image?: string; background?: string };
-  updates?: { url: string; publicKey: string };
+  updates?: { url: string; publicKeys: Array<string>; channel?: string };
 };
 ```
 

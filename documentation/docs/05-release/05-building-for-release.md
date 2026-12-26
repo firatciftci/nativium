@@ -100,7 +100,7 @@ Without `--mode`, a build uses `production` mode.
 
 Nuxt doesn't use Vite modes. With Nuxt, `--mode` sets the environment name and applies the corresponding `$env` overrides from `nuxt.config`.
 
-Build each variant's update with that variant's mode. Only apps with the same ID receive the update.
+Build each variant's update with that variant's mode. Only apps with the same ID receive the update. If two modes build apps with the same ID, give each mode its own `updates.channel` so that neither gets the other's updates.
 
 ## The web app manifest
 
@@ -284,7 +284,7 @@ The maps aren't part of the app. Don't publish them, because they contain your s
 
 ## Over-the-air updates
 
-An update replaces the app's code, styles, and files without a new store release. Set the URL that serves updates and the public key for verifying their signatures:
+An update replaces the app's code, styles, and files without a new store release. Set the URL that serves updates and the public keys for verifying their signatures:
 
 ```ts
 /// file: vite.config.ts
@@ -292,20 +292,25 @@ nativium({
   app: {
     updates: {
       url: "https://updates.example.com/todos/",
-      publicKey: "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE...",
+      publicKeys: [
+        "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE...",
+        "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAF...",
+      ],
     },
   },
 });
 ```
 
-Make the key pair with OpenSSL and keep the private key out of your repository. The second command prints the public key:
+Make each key pair with OpenSSL and keep the private keys out of your repository. The second command prints the public key:
 
 ```sh
 openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt -out update-key.pem
 openssl ec -in update-key.pem -pubout -outform der | openssl base64 -A
 ```
 
-To publish an update, build it and upload the contents of `dist/update` to the URL. Upload the `files` folder before `manifest.json` and `manifest.sig` so that all the files are available when a phone reads the manifest.
+Sign with the first key, and store the second one somewhere offline. If the first key is lost or stolen, sign the next update with the second. Once a phone installs that update, it never accepts the first key again. Put a new spare key at the end of the list in your next store release. An app only knows the keys it was built with, so list two before your first release.
+
+To publish an update, build it and upload the contents of `dist/update` to the URL. Each platform gets its own build and its own signed manifest, `ios.json` or `android.json`; add `ios` or `android` to the command to build only one. Upload the `files` folder before the manifests so that all the files are available when a phone reads one.
 
 ```sh
 pnpm nativium update --key update-key.pem
@@ -320,10 +325,29 @@ await updates.update();
 ```
 
 - `updates.active` describes the running version, and `updates.waiting` describes the version waiting for the next launch. Both give the version's `id` and `created` time.
-- If the new version fails before it draws its first frame, the app reverts to the previous version on the next launch.
-- The build records which native modules the app was built with. Updates that require different native code are refused. To change the native code, publish a new store release. The `name` in your `package.json` is part of the names of your own native modules, so renaming the app counts as a change too.
-- A store release replaces any update that was published before it.
-- On the web, `updates.supported` is `false` (a service worker does this job).
+- `update()` rejects, and the app keeps the version it has, when the update has a bad signature, belongs to another app, platform, or channel, needs something this build lacks, or has a file with the wrong size or hash.
+- An update can use only the native modules, API families, permissions, and Nativium version that the store release was built with. The error names what's missing. To add one, publish a new store release. The `name` in your `package.json` is part of the names of your own native modules, so renaming the app counts as a change too.
+- A file can have at most 256 MiB, and an update at most 1 GiB.
+
+### Going back
+
+If a new version crashes before its first frame, the next launch goes back to the version before it. The app also goes back after three launches in a row that end within 10 seconds of the first frame without going to the background, or that the user leaves before the first frame. It goes to the version before, and then to the one from the store.
+
+The app never installs a version it went back from. Data that version stored stays, so the older code must be able to read it.
+
+To withdraw an update yourself, publish the older code again. Each build gets a higher number than the last, and phones install only higher numbers, so nobody can send your users an old update. The number is the build's time in Unix seconds. `nativium update` stops if this computer's clock is more than a day ahead of the update server's or if the number isn't above the last one published for the platform; `--sequence` sets the number yourself.
+
+### Channels and store releases
+
+A store release replaces the updates that were published before it. To keep updating two store releases, or to test updates before everyone gets them, build each with its own `updates.url` and `updates.channel`. A phone refuses an update for another channel, even with the right signature.
+
+### What signing doesn't cover
+
+Updates don't expire. Someone who controls the update server can't change an update or bring back an old one, but can keep new ones from reaching phones. A store release always gets through.
+
+Both stores allow updates to interpreted code. Apple requires that they don't change the app's primary purpose, and Google Play requires that they follow its policies like the app itself.
+
+On the web, `updates.supported` is `false` (a service worker does this job).
 
 ## Native settings
 

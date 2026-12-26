@@ -11,7 +11,6 @@ import {
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { gunzipSync } from "node:zlib";
 import { afterAll, expect, it } from "vitest";
 import { bundleApp } from "nativium/internal/build";
 import {
@@ -32,11 +31,8 @@ afterAll(() => {
 });
 
 function listedIn(target: string): Array<License> {
-  expect(existsSync(path.join(target, "licenses.json"))).toBe(false);
   return JSON.parse(
-    gunzipSync(readFileSync(path.join(target, "licenses.json.gz"))).toString(
-      "utf8",
-    ),
+    readFileSync(path.join(target, "licenses.json"), "utf8"),
   ) as Array<License>;
 }
 

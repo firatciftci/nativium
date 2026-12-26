@@ -904,6 +904,11 @@ pub fn keepalive_next(state: String, status: u16, headers: String) -> Option<Str
     nativium_core::keepalive::next(&state, status, &headers)
 }
 
+#[napi]
+pub fn updates_run(request: String) -> String {
+    nativium_core::updates::run(&request)
+}
+
 #[napi(object)]
 pub struct Delivery {
     pub port: u32,

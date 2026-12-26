@@ -353,6 +353,22 @@ export const SUITES: Record<string, Suite> = {
     covers: ["packages/ui/**"],
     control: 'an extra button named "planted fault" in the navigation bar case',
   },
+  updates: {
+    script: "scripts/updates-device.ts",
+    minutes: 20,
+    guards:
+      "an over-the-air update is installed only when its signature, its files, and what it needs are right, and one that crashes goes back",
+    platforms: ["ios", "android"],
+    reads: { areas: ENGINE, files: ["scripts/updates-device.ts"] },
+    env: [],
+    covers: [
+      "crates/core/src/updates.rs",
+      "hosts/ios/Sources/Nativium/BundleUpdates.swift",
+      "hosts/android/src/main/kotlin/dev/nativium/BundleUpdates.kt",
+      "packages/cli/src/updates.ts",
+    ],
+    control: "an update whose text changed after it was signed",
+  },
   wasm: {
     script: "scripts/wasm-device.ts",
     minutes: 40,

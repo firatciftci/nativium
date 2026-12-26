@@ -41,6 +41,7 @@ import {
 } from "./hosts.ts";
 import { explain, hasCompose, kotlinModule, sourcesOf } from "./link.ts";
 import { writeHostSpecs } from "./specs.ts";
+import { writeBundleManifest } from "./updates.ts";
 import { precompileAndroidWasm } from "./wasm.ts";
 
 const ABIS =
@@ -326,6 +327,19 @@ export function androidProject(shell: Shell): AndroidProject {
     });
   shell.hooks?.android?.(project);
   return project;
+}
+
+export function androidNeeds(
+  { linked }: Shell,
+  { manifest }: AndroidProject,
+): Array<string> {
+  const blocked = new Set(linked.android.blockedPermissions);
+  return (manifest.permissions ?? [])
+    .map((permission) =>
+      typeof permission === "string" ? permission : permission.name,
+    )
+    .filter((name) => !blocked.has(name))
+    .map((name) => `permission:${name}`);
 }
 
 export function manifestOverlay(
@@ -795,6 +809,7 @@ function generate(
   android: Host,
   project: string,
   hasDebugKey = false,
+  model = androidProject(shell),
 ): Array<References> {
   if (android.checkout != null) {
     installHermes(android.checkout);
@@ -808,7 +823,6 @@ function generate(
     .filter((line) => !line.startsWith("hermesVersion="))
     .join("\n");
   const { packages } = shell.linked;
-  const model = androidProject(shell);
   const modules = modulesOf(shell);
   if (existsSync(project)) removeStale(project, modules);
   const plugins = new Map<string, string | undefined>();
@@ -901,7 +915,8 @@ function buildAndroidApp(
 ): Array<string> {
   const android = host("android");
   const project = path.join(app.root, ".nativium", "android");
-  const references = generate(app, android, project, debugKey);
+  const model = androidProject(app);
+  const references = generate(app, android, project, debugKey, model);
   const assets = path.join(project, "app", "src", "main", "assets", "app");
   stage(app.bundle, assets, "android");
   collectMavenLicenses(android, project);
@@ -914,6 +929,7 @@ function buildAndroidApp(
   );
   if (app.linked.families.includes("wasm"))
     precompileAndroidWasm(app.bundle, assets);
+  writeBundleManifest(app, "android", assets, androidNeeds(app, model));
   gradle(
     android,
     project,

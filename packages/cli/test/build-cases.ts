@@ -24,7 +24,7 @@ import {
 } from "nativium/internal/build";
 import { shardedIt } from "../../core/test/shard.ts";
 import { releaseBuild, releaseCopy } from "./frameworks/release.ts";
-import { updateKey } from "./update-key.ts";
+import { updateKeys } from "./update-key.ts";
 
 const it = shardedIt(3);
 
@@ -470,7 +470,7 @@ it("exits after printing its output when the app's build wraps process.stdout", 
     "data:text/javascript,const write = process.stdout.write.bind(process.stdout); process.stdout.write = (chunk) => write(chunk);";
   const keys = mkdtempSync(path.join(tmpdir(), "sn-update-key-"));
   const key = path.join(keys, "update-key.pem");
-  writeFileSync(key, updateKey());
+  writeFileSync(key, updateKeys()[0]);
   try {
     const result = spawnSync(
       process.execPath,
@@ -481,6 +481,8 @@ it("exits after printing its output when the app's build wraps process.stdout", 
         "update",
         "--key",
         key,
+        "--sequence",
+        "1",
       ],
       { cwd: updates, encoding: "utf8", timeout: 120_000 },
     );

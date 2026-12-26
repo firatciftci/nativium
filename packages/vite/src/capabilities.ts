@@ -12,6 +12,7 @@ import {
   SOURCE_ROOT,
   specModule,
 } from "@nativium/core/internal/build";
+import { byCodeUnit } from "@nativium/core/internal/output";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { normalizePath, parseSync } from "vite";
@@ -369,7 +370,7 @@ function bundleCapabilities(
       if (kept?.has(use.family) ?? true)
         (families[use.family] ??= []).push(use.location);
   }
-  return { families, specs: [...specs].toSorted((a, b) => a.localeCompare(b)) };
+  return { families, specs: [...specs].toSorted(byCodeUnit) };
 }
 
 export function capabilitiesPlugin({ app, config }: NativeApi): {
@@ -431,7 +432,7 @@ export function capabilitiesPlugin({ app, config }: NativeApi): {
         families,
         linked: [...new Set([...Object.keys(families), ...include])]
           .filter((name) => !exclude.has(name))
-          .toSorted((a, b) => a.localeCompare(b)),
+          .toSorted(byCodeUnit),
         specs,
       };
       const { hooks, ...data } = config;

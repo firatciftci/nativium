@@ -6,6 +6,7 @@ import type {
   Reference,
   Spec,
 } from "@nativium/core/internal/specs";
+import { byCodeUnit } from "@nativium/core/internal/output";
 import {
   COMPOSE_PACKAGE,
   FAMILIES,
@@ -87,7 +88,7 @@ function inPackage(directory: string, file: string): string {
 function specFiles(directory: string): Array<string> {
   if (!existsSync(directory)) return [];
   const out: Array<string> = [];
-  const entries = readdirSync(directory).toSorted((a, b) => a.localeCompare(b));
+  const entries = readdirSync(directory).toSorted(byCodeUnit);
   for (const entry of entries) {
     if (entry.startsWith(".") || SKIPPED.has(entry)) continue;
     const file = path.join(directory, entry);
@@ -99,7 +100,7 @@ function specFiles(directory: string): Array<string> {
 
 function filesIn(directory: string): Array<string> {
   const out: Array<string> = [];
-  const entries = readdirSync(directory).toSorted((a, b) => a.localeCompare(b));
+  const entries = readdirSync(directory).toSorted(byCodeUnit);
   for (const entry of entries) {
     const file = path.join(directory, entry);
     if (statSync(file).isDirectory()) out.push(...filesIn(file));

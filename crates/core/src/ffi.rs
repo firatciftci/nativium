@@ -3462,6 +3462,22 @@ pub unsafe extern "C" fn sn_keepalive_next(state: SnStr, status: u16, headers: S
     })
 }
 
+thread_local! {
+    static UPDATES: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+/// # Safety
+/// `request` must be valid. Runs one step of the over-the-air updates in `updates.rs` and returns
+/// its answer. Both are JSON. The result stays valid until the next call on this thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_updates_run(request: SnStr) -> SnStr {
+    let request = unsafe { request.to_string() };
+    UPDATES.with_borrow_mut(|answer| {
+        *answer = crate::updates::run(&request);
+        SnStr::of(answer)
+    })
+}
+
 /// # Safety
 /// `program` must be valid, `table` must point to `len` readable bytes, and `out` to `capacity`
 /// writable colors. Resolves a font palette program from the `*` font settings entry against the

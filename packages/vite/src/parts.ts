@@ -10,6 +10,7 @@ import {
   specOutput,
   transformSpec,
 } from "@nativium/core/internal/build";
+import { byCodeUnit } from "@nativium/core/internal/output";
 import path from "node:path";
 import { build } from "vite";
 import { WORKER_ENTRY } from "./workers.ts";
@@ -184,7 +185,7 @@ async function buildParts(target: string): Promise<Built> {
     }
   }
   const sorted = (ids: Set<string>): Array<string> =>
-    [...ids].toSorted((a, b) => a.localeCompare(b));
+    [...ids].toSorted(byCodeUnit);
   return { code, shared: sorted(shared), workerShared: sorted(workerShared) };
 }
 

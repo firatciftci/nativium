@@ -119,20 +119,21 @@ Options:
 - `--build-number <number>`: Gives the app this build number (`versionCode` on Android, `CFBundleVersion` on iOS) instead of `app.buildNumber` or the number derived from the version. Use it in CI, where each upload needs a higher number than the last.
 - `--driver`: Includes the driver so that `nativium drive` can test the release app. While `nativium dev` runs, launch the app with `-nativiumServer <url>` on iOS or `--es nativiumServer <url>` on Android. The URL is the dev server's address followed by `?token=` and the contents of `.nativium/private/token`.
 - `--mode <mode>`: Builds the app in this Vite mode instead of `production`, which picks the `.env.[mode]` file and what a config function sees as `mode` (with Nuxt, it sets the environment name).
+- `--sequence <number>`: Numbers the app's bundle or the update with this instead of the time of the build in Unix seconds. An app installs only updates with a higher number than what it has, so use it when the build says that this computer's clock or the last published update is ahead.
 
 ## nativium update
 
-Builds an over-the-air update from the app in the current directory, signed with the key you pass, and writes it to `dist/update`, which you upload to the URL in `updates.url`. If an app's native code differs, it refuses the update.
+Builds an over-the-air update from the app in the current directory, signed with the key you pass, and writes it to `dist/update`, which you upload to the URL in `updates.url`. It builds for iOS and Android, or only for the one you name. It asks that server for each platform's last published update and the time, and stops if the new update's number is too low or more than a day ahead. An app refuses an update that needs native code it doesn't have.
 
 ```sh
-nativium update
+nativium update [ios|android]
 ```
 
 Options:
 
-- `--key <file>`: `update` signs the update with the ECDSA P-256 private key in this PEM file, whose public key must match `updates.publicKey`. `submit ios` takes the App Store Connect API key file (`AuthKey_<key ID>.p8`). For Google Play, `submit android` takes the JSON key of a Google Cloud service account, which needs access to the app in Play Console.
-- `--driver`: Includes the driver so that `nativium drive` can test the release app. While `nativium dev` runs, launch the app with `-nativiumServer <url>` on iOS or `--es nativiumServer <url>` on Android. The URL is the dev server's address followed by `?token=` and the contents of `.nativium/private/token`.
+- `--key <file>`: `update` signs the update with the ECDSA P-256 private key in this PEM file, whose public key must be in `updates.publicKeys`. `submit ios` takes the App Store Connect API key file (`AuthKey_<key ID>.p8`). For Google Play, `submit android` takes the JSON key of a Google Cloud service account, which needs access to the app in Play Console.
 - `--mode <mode>`: Builds the app in this Vite mode instead of `production`, which picks the `.env.[mode]` file and what a config function sees as `mode` (with Nuxt, it sets the environment name).
+- `--sequence <number>`: Numbers the app's bundle or the update with this instead of the time of the build in Unix seconds. An app installs only updates with a higher number than what it has, so use it when the build says that this computer's clock or the last published update is ahead.
 
 ## nativium submit
 
@@ -144,7 +145,7 @@ nativium submit <ios|android> [file]
 
 Options:
 
-- `--key <file>`: `update` signs the update with the ECDSA P-256 private key in this PEM file, whose public key must match `updates.publicKey`. `submit ios` takes the App Store Connect API key file (`AuthKey_<key ID>.p8`). For Google Play, `submit android` takes the JSON key of a Google Cloud service account, which needs access to the app in Play Console.
+- `--key <file>`: `update` signs the update with the ECDSA P-256 private key in this PEM file, whose public key must be in `updates.publicKeys`. `submit ios` takes the App Store Connect API key file (`AuthKey_<key ID>.p8`). For Google Play, `submit android` takes the JSON key of a Google Cloud service account, which needs access to the app in Play Console.
 - `--issuer <id>`: The issuer ID of your App Store Connect API keys (shown above the list of keys in App Store Connect).
 
 ## nativium create

@@ -1835,7 +1835,7 @@ private let tapSlop: CGFloat = 10
 private let transactionGrace = 1.0
 
 @MainActor
-private final class BackgroundTask {
+final class BackgroundTask {
   private var id = UIBackgroundTaskIdentifier.invalid
 
   init(named name: String) {

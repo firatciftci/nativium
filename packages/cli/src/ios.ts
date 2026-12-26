@@ -43,6 +43,7 @@ import {
 import { explain, sourcesOf, swiftModule } from "./link.ts";
 import { DEV_SCHEME } from "./phones.ts";
 import { writeHostSpecs } from "./specs.ts";
+import { writeBundleManifest } from "./updates.ts";
 import { embedNativeWasm, precompileWasm } from "./wasm.ts";
 
 export const OPTIONAL_UNITS = new Set([
@@ -967,6 +968,19 @@ export function iosProject(
   return spec;
 }
 
+export function iosNeeds(
+  { product }: Shell,
+  { plists }: IosProject,
+): Array<string> {
+  const { info = {}, entitlements = {} } = plists[product] ?? {};
+  return [
+    ...Object.keys(info)
+      .filter((key) => key.endsWith("UsageDescription"))
+      .map((key) => `purpose:${key}`),
+    ...Object.keys(entitlements).map((key) => `entitlement:${key}`),
+  ];
+}
+
 function writeProject(shell: Shell, project: string, spec: IosProject): void {
   const generated = path.join(project, "Generated");
   for (const [name, { info, entitlements }] of Object.entries(spec.plists)) {
@@ -998,6 +1012,7 @@ export function generateIosProject(
   shell: Shell,
   ios: Host,
   project: string,
+  spec = iosProject(shell, ios, project),
 ): Array<References> {
   const { linked } = shell;
   catalog(shell, project);
@@ -1048,7 +1063,7 @@ export function generateIosProject(
       path.join(share, "ShareViewController.swift"),
       "import NativiumShareExtension\n\nfinal class ShareViewController: NativiumShareViewController {}\n",
     );
-  writeProject(shell, project, iosProject(shell, ios, project));
+  writeProject(shell, project, spec);
   return all;
 }
 
@@ -1153,9 +1168,10 @@ async function buildIosApp(
   const ios = host("ios");
   await prepare(ios, app);
   const project = path.join(app.root, ".nativium", "ios");
-  stage(app.bundle, path.join(project, BUNDLE_FOLDER), "ios");
+  const target = path.join(project, BUNDLE_FOLDER);
+  stage(app.bundle, target, "ios");
   if (app.linked.families.includes("wasm")) {
-    precompileWasm(app.bundle, path.join(project, BUNDLE_FOLDER));
+    precompileWasm(app.bundle, target);
     embedNativeWasm(
       app.bundle,
       project,
@@ -1166,14 +1182,13 @@ async function buildIosApp(
     path.join(project, "Sources", "main.swift"),
     "import Nativium\nimport UIKit\n\nregisterAppModules()\nUIApplicationMain(\n  CommandLine.argc, CommandLine.unsafeArgv, nil, NSStringFromClass(NativiumAppDelegate.self))\n",
   );
-  const references = generateIosProject(app, ios, project);
-  stageLicenses(
-    app.bundle,
-    path.join(project, BUNDLE_FOLDER),
-    "ios",
-    app.linked.units.ios,
-    [...swiftPackageLicenses(app, project), ...hostPackageLicenses(ios)],
-  );
+  const spec = iosProject(app, ios, project);
+  const references = generateIosProject(app, ios, project, spec);
+  stageLicenses(app.bundle, target, "ios", app.linked.units.ios, [
+    ...swiftPackageLicenses(app, project),
+    ...hostPackageLicenses(ios),
+  ]);
+  writeBundleManifest(app, "ios", target, iosNeeds(app, spec));
   const out = path.join(app.root, "dist", "ios");
   const derived = path.join(project, "build");
   if (team != null && !simulator) {
@@ -1216,10 +1231,10 @@ async function buildIosApp(
     "build",
   ]);
   const sdk = simulator ? "iphonesimulator" : "iphoneos";
-  const target = path.join(out, simulator ? "simulator" : "device");
-  const copy = path.join(target, `${app.product}.app`);
+  const folder = path.join(out, simulator ? "simulator" : "device");
+  const copy = path.join(folder, `${app.product}.app`);
   rmSync(copy, { recursive: true, force: true });
-  mkdirSync(target, { recursive: true });
+  mkdirSync(folder, { recursive: true });
   cpSync(
     path.join(
       derived,

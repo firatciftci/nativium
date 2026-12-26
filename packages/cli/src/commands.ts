@@ -18,6 +18,7 @@ export const OPTIONS = {
   on: { type: "string", multiple: true },
   out: { type: "string" },
   port: { type: "string" },
+  sequence: { type: "string" },
   json: { type: "boolean", default: false },
   help: { type: "boolean", short: "h", default: false },
 } as const;
@@ -52,7 +53,7 @@ export const FLAGS: Record<Flag, { value?: string; summary: string }> = {
   key: {
     value: "<file>",
     summary:
-      "`update` signs the update with the ECDSA P-256 private key in this PEM file, whose public key must match `updates.publicKey`. `submit ios` takes the App Store Connect API key file (`AuthKey_<key ID>.p8`). For Google Play, `submit android` takes the JSON key of a Google Cloud service account, which needs access to the app in Play Console.",
+      "`update` signs the update with the ECDSA P-256 private key in this PEM file, whose public key must be in `updates.publicKeys`. `submit ios` takes the App Store Connect API key file (`AuthKey_<key ID>.p8`). For Google Play, `submit android` takes the JSON key of a Google Cloud service account, which needs access to the app in Play Console.",
   },
   issuer: {
     value: "<id>",
@@ -78,6 +79,11 @@ export const FLAGS: Record<Flag, { value?: string; summary: string }> = {
     value: "<port>",
     summary:
       "Uses the dev server on this port instead of the one recorded in `.nativium/dev.json`.",
+  },
+  sequence: {
+    value: "<number>",
+    summary:
+      "Numbers the app's bundle or the update with this instead of the time of the build in Unix seconds. An app installs only updates with a higher number than what it has, so use it when the build says that this computer's clock or the last published update is ahead.",
   },
   json: { summary: "Prints the result as JSON, for scripts and agents." },
   help: { summary: "Prints this help." },
@@ -130,15 +136,23 @@ export const COMMANDS: Record<
   },
   build: {
     args: "<ios|android>",
-    flags: ["simulator", "team", "debug-key", "build-number", "driver", "mode"],
+    flags: [
+      "simulator",
+      "team",
+      "debug-key",
+      "build-number",
+      "driver",
+      "mode",
+      "sequence",
+    ],
     summary:
       "Builds a release app from the app in the current directory, with its code compiled to Hermes bytecode: an `.app` or `.ipa` in `dist/ios`, or an `.apk` and an `.aab` in `dist/android`.",
   },
   update: {
-    args: "",
-    flags: ["key", "driver", "mode"],
+    args: "[ios|android]",
+    flags: ["key", "mode", "sequence"],
     summary:
-      "Builds an over-the-air update from the app in the current directory, signed with the key you pass, and writes it to `dist/update`, which you upload to the URL in `updates.url`. If an app's native code differs, it refuses the update.",
+      "Builds an over-the-air update from the app in the current directory, signed with the key you pass, and writes it to `dist/update`, which you upload to the URL in `updates.url`. It builds for iOS and Android, or only for the one you name. It asks that server for each platform's last published update and the time, and stops if the new update's number is too low or more than a day ahead. An app refuses an update that needs native code it doesn't have.",
   },
   submit: {
     args: "<ios|android> [file]",

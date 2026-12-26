@@ -25,6 +25,7 @@ const OPTIONS = {
   debugKey: false,
   mode: undefined,
   buildNumber: undefined,
+  sequence: undefined,
 };
 
 afterEach(() => {

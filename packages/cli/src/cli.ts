@@ -752,19 +752,24 @@ async function main(): Promise<number> {
         buildNumber: values["build-number"],
         driver: values.driver,
         mode: values.mode,
+        sequence: values.sequence,
       });
       for (const output of outputs) print(output);
       return exit();
     }
     case "update": {
       if (values.key == null)
-        throw new Error("usage: nativium update --key <file>");
+        throw new Error("usage: nativium update [ios|android] --key <file>");
+      if (values.driver)
+        throw new Error(
+          "an update goes to your users, so it can't include the driver; leave out --driver, or pass it to `nativium build`",
+        );
       print(
-        await update(
-          readFileSync(values.key, "utf8"),
-          values.driver,
-          values.mode,
-        ),
+        await update(process.cwd(), readFileSync(values.key, "utf8"), {
+          platform: rest[0],
+          mode: values.mode,
+          sequence: values.sequence,
+        }),
       );
       return exit();
     }

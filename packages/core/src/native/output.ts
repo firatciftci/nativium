@@ -4,6 +4,11 @@ export const BUILD_MANIFEST = "nativium.json";
 
 export const LICENSES = "licenses.json";
 
+export function byCodeUnit(a: string, b: string): number {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
+}
+
 export type License = {
   name: string;
   version: string;
@@ -18,7 +23,7 @@ export type AppOptions = {
   origin?: string;
   icon?: string;
   splash?: { image?: string; background?: string };
-  updates?: { url: string; publicKey: string };
+  updates?: { url: string; publicKeys: Array<string>; channel?: string };
 };
 
 export type Location = { file: string; line: number; column: number };

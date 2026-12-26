@@ -9,7 +9,9 @@ export default defineConfig({
         origin: "https://app.example.com",
         updates: {
           url: "http://localhost:8765/",
-          publicKey: process.env.NATIVIUM_UPDATE_PUBLIC_KEY ?? "",
+          publicKeys: (process.env.NATIVIUM_UPDATE_PUBLIC_KEYS ?? "").split(
+            ",",
+          ),
         },
       },
     }),

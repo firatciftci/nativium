@@ -32,19 +32,21 @@ import type { NativePlatform } from "./hosts.ts";
 import type { Linked } from "./link.ts";
 import type { WebApp } from "./manifest.ts";
 import type { Updates } from "./updates.ts";
-import { buildAndroid } from "./android.ts";
+import { androidNeeds, androidProject, buildAndroid } from "./android.ts";
 import { appStarts, CODE_IDS_SETUP, codeId, registerCode } from "./callers.ts";
 import { hermesc, HERMESC_FLAGS } from "./engine.ts";
-import { DEV_APP, runExplained } from "./hosts.ts";
-import { buildIos } from "./ios.ts";
+import { DEV_APP, host, runExplained } from "./hosts.ts";
+import { buildIos, iosNeeds, iosProject } from "./ios.ts";
 import { hasNativeCode, hasSpecs, link } from "./link.ts";
 import { findManifest, webApp } from "./manifest.ts";
 import { prerender } from "./prerender.ts";
 import { writePrivacyDraft } from "./privacy.ts";
 import { devStamp } from "./stamp.ts";
 import {
+  checkSequence,
+  publicKeyOf,
   publishUpdate,
-  runtimeVersion,
+  updatesOf,
   writeBundleManifest,
 } from "./updates.ts";
 
@@ -67,7 +69,7 @@ export type Shell = {
   web: WebApp | null;
   updates: Updates | null;
 };
-export type App = Shell & { bundle: string };
+export type App = Shell & { bundle: string; sequence: number };
 
 const ICON = fileURLToPath(new URL("../assets/icon.png", import.meta.url));
 const SPLASH = fileURLToPath(new URL("../assets/splash.png", import.meta.url));
@@ -402,6 +404,7 @@ type BundleOptions = {
   platform?: NativePlatform;
   mode?: string | undefined;
   buildNumber?: number | undefined;
+  sequence?: number | undefined;
 };
 
 export async function bundleApp(
@@ -434,6 +437,7 @@ async function bundle(
     platform,
     mode,
     buildNumber: chosen,
+    sequence = Math.floor(Date.now() / 1000),
   }: BundleOptions,
 ): Promise<App> {
   Reflect.set(globalThis, RELEASE_DRIVER, hasDriver);
@@ -496,7 +500,6 @@ async function bundle(
   appendFileSync(main, '\n;globalThis[Symbol.for("nativium.started")]?.();\n');
   removeUnlinked(bundle, linked.families);
   if (hasBytecode) compile(bundle);
-  writeBundleManifest(bundle, runtimeVersion(linked));
   const name =
     options.name ?? web?.label ?? manifest.name ?? path.basename(root);
   const product = slug(name) === "" ? "App" : slug(name);
@@ -504,11 +507,13 @@ async function bundle(
     options.icon == null
       ? (web?.icon ?? ICON)
       : path.resolve(root, options.icon);
+  const id = options.id ?? `com.example.${idSegment(product)}`;
+  const updates = updatesOf(options.updates);
   return {
     root,
     name,
     product,
-    id: options.id ?? `com.example.${idSegment(product)}`,
+    id,
     origin,
     version,
     build,
@@ -528,19 +533,71 @@ async function bundle(
     linked,
     hooks: built.hooks,
     web,
-    updates: options.updates ?? null,
+    updates,
+    sequence,
   };
 }
 
+function flagSequence(text: string): number {
+  const sequence = Number(text);
+  if (!/^\d+$/.test(text) || sequence < 1 || !Number.isSafeInteger(sequence))
+    throw new Error("--sequence takes a whole number from 1 to 2^53 - 1");
+  return sequence;
+}
+
+export function describeBundle(app: App, platform: NativePlatform): void {
+  const project = path.join(app.root, ".nativium", platform);
+  const settings =
+    platform === "ios"
+      ? iosNeeds(app, iosProject(app, host("ios"), project))
+      : androidNeeds(app, androidProject(app));
+  writeBundleManifest(app, platform, app.bundle, settings);
+}
+
 export async function update(
+  root: string,
   privateKey: string,
-  hasDriver: boolean,
-  mode: string | undefined,
+  {
+    platform,
+    sequence: chosen,
+    ...options
+  }: Pick<BundleOptions, "hasBytecode" | "mode" | "outDir"> & {
+    platform: string | undefined;
+    sequence: string | undefined;
+  },
 ): Promise<string> {
-  const root = process.cwd();
-  const app = await bundleApp(root, { hasDriver, mode });
-  const out = path.join(root, "dist", "update");
-  publishUpdate(app.bundle, app.updates, privateKey, out);
+  if (platform != null && platform !== "ios" && platform !== "android")
+    throw new Error("usage: nativium update [ios|android] --key <file>");
+  const platforms: Array<NativePlatform> =
+    platform == null ? ["ios", "android"] : [platform];
+  const out = path.join(options.outDir ?? path.join(root, "dist"), "update");
+  rmSync(out, { recursive: true, force: true });
+  const sequence =
+    chosen == null ? Math.floor(Date.now() / 1000) : flagSequence(chosen);
+  try {
+    for (const target of platforms) {
+      const app = await bundleApp(root, {
+        ...options,
+        platform: target,
+        buildNumber: 1,
+        sequence,
+      });
+      if (app.updates != null)
+        await checkSequence(
+          app.updates,
+          { app: app.id, platform: target, sequence },
+          {
+            isSet: chosen != null,
+            signer: app.updates.publicKeys.indexOf(publicKeyOf(privateKey)),
+          },
+        );
+      describeBundle(app, target);
+      publishUpdate(app.bundle, app.updates, privateKey, out);
+    }
+  } catch (error) {
+    rmSync(out, { recursive: true, force: true });
+    throw error;
+  }
   return out;
 }
 
@@ -553,6 +610,7 @@ export async function build(
     driver: boolean;
     mode: string | undefined;
     buildNumber: string | undefined;
+    sequence: string | undefined;
   },
 ): Promise<Array<string>> {
   if (platform !== "ios" && platform !== "android")
@@ -563,6 +621,8 @@ export async function build(
       recursive: true,
       force: true,
     });
+  const sequence =
+    options.sequence == null ? undefined : flagSequence(options.sequence);
   const app = await bundleApp(root, {
     hasDriver: options.driver,
     platform,
@@ -571,7 +631,14 @@ export async function build(
       options.buildNumber == null
         ? undefined
         : flagNumber(options.buildNumber, platform),
+    sequence,
   });
+  if (app.updates != null)
+    await checkSequence(
+      app.updates,
+      { app: app.id, platform, sequence: app.sequence },
+      { isSet: sequence != null, signer: null },
+    );
   const outputs =
     platform === "ios"
       ? await buildIos(app, options)
