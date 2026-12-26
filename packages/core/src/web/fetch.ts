@@ -26,6 +26,7 @@ import {
   transformClass,
 } from "./form-data.ts";
 import { idl, slotted } from "./idl.ts";
+import { explainLocalFailure, noteLocalURL } from "./local-network.ts";
 import { isPartLoaded, part } from "./parts.ts";
 import {
   currentTime,
@@ -1845,7 +1846,10 @@ function fetchSync(
       hop.hasCredentials,
     );
     const reply = JSON.parse(json) as SyncWire;
-    if ("error" in reply) return reply.isTimeout === true ? "timeout" : "error";
+    if ("error" in reply) {
+      explainLocalFailure(hop.url);
+      return reply.isTimeout === true ? "timeout" : "error";
+    }
     bytes = new Uint8Array(data);
     step = steps.next({
       status: reply.status,
@@ -1959,6 +1963,7 @@ export function createFetch(
       return;
     }
     resources.watcher?.failed(entry.resource, error);
+    explainLocalFailure(entry.resource.name);
     if (entry.controller == null)
       entry.reject(new TypeError("Failed to fetch", { cause: error }));
     else
@@ -2088,6 +2093,7 @@ export function createFetch(
       throw failed(
         `Fetch API cannot load ${request.url}. Refused to connect because it violates the document's Content Security Policy.`,
       );
+    noteLocalURL(request.url, baseURL());
     const local = answeredLocally(input, request);
     const answered = local == null ? null : await local;
     if (answered != null) return followServiceRedirect(request, answered, hops);

@@ -148,7 +148,7 @@ internal object BackgroundFetches {
   private const val CHANNEL = "nativium.downloads"
   private val main = Handler(Looper.getMainLooper())
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-  private val client by lazy { OkHttpClient() }
+  private var client: OkHttpClient? = null
   private val records = mutableMapOf<String, FetchRecord>()
   private val running = mutableMapOf<String, Job>()
   private val calls = mutableMapOf<String, Call>()
@@ -369,8 +369,11 @@ internal object BackgroundFetches {
           .headers(headersOf(*request.headers.flatMap { it.take(2) }.toTypedArray()))
           .method(request.method, body ?: if (request.method == "GET" || request.method == "HEAD") null else ByteArray(0).toRequestBody())
           .build()
-      val call = client.newCall(outgoing)
-      synchronized(this) { calls[key] = call }
+      val call =
+        synchronized(this) {
+          val http = client ?: LocalNetwork.guard(OkHttpClient.Builder(), context).build().also { client = it }
+          http.newCall(outgoing).also { calls[key] = it }
+        }
       try {
         call.execute().use { response ->
           val outcome =

@@ -177,18 +177,23 @@ function purposeError(
 
 function purposeStrings(
   app: AppConfig,
-  purposes: Array<{ permission: string; key: string; family: string | null }>,
+  purposes: Array<{
+    permission: string;
+    key: string;
+    dev?: string;
+    family: string | null;
+  }>,
   declared: Record<string, string>,
   capabilities: Capabilities | null,
 ): Pick<Merged, "localized"> & { info: Record<string, PlistValue> } {
   const info: Record<string, PlistValue> = {};
   const localized: Merged["localized"] = {};
-  for (const { permission, key, family } of purposes) {
+  for (const { permission, key, dev, family } of purposes) {
     const text = app.permissions?.[permission] ?? declared[permission];
     if (text == null && family != null && capabilities != null)
       throw purposeError(family, permission, capabilities);
     info[key] = baseText(
-      text ?? `The app you're developing uses ${permission}.`,
+      text ?? dev ?? `The app you're developing uses ${permission}.`,
     );
     const translations = typeof text === "object" ? text : {};
     for (const [locale, value] of Object.entries(translations))

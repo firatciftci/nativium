@@ -32,7 +32,7 @@ internal class SocketsHost : SnSocketsSpec() {
         emitClosed(SocketClosed(id, 1006.0, "", false))
         return
       }
-    sockets[id] = client.newWebSocket(request, listener(id))
+    sockets[id] = client.newBuilder().followRedirects(false).followSslRedirects(false).build().newWebSocket(request, listener(id))
   }
 
   override fun sendText(id: Double, text: String) {

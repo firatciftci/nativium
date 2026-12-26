@@ -63,7 +63,7 @@ internal class Network(shared: OkHttpClient, private val home: Handler, private 
       } catch (error: IllegalArgumentException) {
         return failure(error.message ?: error.toString(), false)
       }
-    val chosen = clientFor(credentials)
+    val chosen = LocalNetwork.withoutWaiting(clientFor(credentials))
     val timed = if (timeout > 0) chosen.newBuilder().callTimeout(timeout.toLong(), TimeUnit.MILLISECONDS).build() else chosen
     val done = CountDownLatch(1)
     var reply = failure("no response", false)

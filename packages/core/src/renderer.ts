@@ -184,6 +184,7 @@ import { FORM_DATA, FORM_ENTRIES } from "./web/form-symbols.ts";
 import Forms from "./web/forms.native.ts";
 import { DOMRect, rectList } from "./web/geometry.ts";
 import { canSendForm, post } from "./web/load.ts";
+import { explainLocalFailure } from "./web/local-network.ts";
 import MenuView from "./web/menu.native.ts";
 import { logError } from "./web/messaging.ts";
 import { isLocalURL } from "./web/page.ts";
@@ -12864,6 +12865,7 @@ export function hostFailed(id: number): void {
   slots(element).imageHeight = 0;
   slots(element).isImageComplete = true;
   slots(element).sourceURL = sourceOf(element);
+  explainLocalFailure(slots(element).sourceURL);
   bridge.keep(OP.setNaturalSize, id, NONE, NONE);
   fire(element, "error");
 }

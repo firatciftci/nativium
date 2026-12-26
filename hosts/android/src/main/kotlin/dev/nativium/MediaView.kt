@@ -80,7 +80,7 @@ internal class SnMediaView(
       context,
       ChromiumRenderers(context, failedDecoders, tap),
       DefaultMediaSourceFactory(
-        DataSource.Factory { BlobDataSource(DefaultDataSource.Factory(context).createDataSource()) },
+        DataSource.Factory { BlobDataSource(context, DefaultDataSource.Factory(context).createDataSource()) },
         ExtractorsFactory {
           arrayOf(
             FragmentedMp4Extractor(),

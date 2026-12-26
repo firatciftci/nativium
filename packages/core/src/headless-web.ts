@@ -576,6 +576,10 @@ export class HeadlessWeb {
       "sn.device": this.device.stubs(),
       "sn.sensors": this.sensors.stubs(),
       "sn.geolocation": this.geolocation.stubs(),
+      "sn.permissions": {
+        permissionState: async () => "prompt",
+        requestPermission: async () => "prompt",
+      },
       "sn.notifications": this.notifications.stubs(),
       "sn.push": this.push.stubs(),
       "sn.backgroundFetch": this.backgroundFetch.stubs(),

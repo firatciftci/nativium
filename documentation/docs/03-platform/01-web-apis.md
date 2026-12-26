@@ -232,3 +232,20 @@ nativium({ permissions: { geolocation: "Show stores near you" } });
 ```
 
 `navigator.permissions.query()` tells you the state, and its `change` event fires when the user changes it in the settings. The build adds a permission to the app only if your code uses it. See [native settings](building-for-release#native-settings).
+
+### Devices on the local network
+
+An app may reach a device on the phone's own network, such as a printer or a server at `http://192.168.1.20`, only if the user allows it. The build can't always tell from an address that a device is nearby, so declare it, and say why your app needs it:
+
+```ts
+nativium({
+  capabilities: { include: ["local-network"] },
+  permissions: { "local-network": "Find your printer" },
+});
+```
+
+On Android 17 and later, the system asks the user the first time the app connects to a nearby device. `fetch`, `WebSocket`, images, video, audio, and background fetch wait for the answer; a synchronous request doesn't. If the user refuses, or the app doesn't declare the local network, a request to a nearby device fails at once, and the `cause` of the error from `fetch` says why. The app doesn't ask again, and the user can change the answer in the app's settings.
+
+On iOS, the system asks by itself and doesn't tell the app the answer, so `navigator.permissions.query({ name: "local-network" })` always says `prompt`. A request can fail while the question is still on the screen, so try it again.
+
+An app that declares the local network can also use `http` and `ws` without encryption, but only with these devices: a request to any other server still has to use `https` or `wss`. On Android, a page in a web view, such as an `<iframe>` from another origin, isn't held to this and can load any `http` address.

@@ -17,7 +17,7 @@ import okio.Path.Companion.toOkioPath
 
 internal fun scriptCall(http: OkHttpClient, url: String): Call? {
   val request = runCatching { Request.Builder().url(url).build() }.getOrNull() ?: return null
-  val client = http.newBuilder().followRedirects(false).followSslRedirects(false).build()
+  val client = LocalNetwork.withoutWaiting(http).newBuilder().followRedirects(false).followSslRedirects(false).build()
   return client.newCall(request)
 }
 
@@ -43,6 +43,7 @@ public object Clients {
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .writeTimeout(0, TimeUnit.MILLISECONDS)
         .dispatcher(Dispatcher().apply { maxRequestsPerHost = 6 })
+        .let { LocalNetwork.guard(it, context) }
         .build()
         .also { http = it }
     }

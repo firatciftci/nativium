@@ -6,6 +6,7 @@ import {
   sourceState,
   watchPermissions,
 } from "#native/permissions";
+import "#native/permissions.native";
 import {
   DOMException,
   Event,

@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, expect, it } from "vitest";
 import type { App } from "nativium/internal/build";
-import { androidProject, manifestOverlay } from "#android";
+import { androidProject, appManifest, manifestOverlay } from "#android";
 import { iosProject, plist, privacyManifest, requiredReasons } from "#ios";
 import { privacyDraft } from "#privacy";
 import { bundleApp } from "nativium/internal/build";
@@ -205,6 +205,21 @@ it("asks for READ_CONTACTS only below Android 17 for an app that uses the Contac
   expect(merged).toContain(
     '<uses-permission android:name="android.permission.READ_CONTACTS" />',
   );
+}, 60_000);
+
+it("declares local network access, and lets plain http through, for an app that uses the local network", async () => {
+  const app = await build("local-network");
+  expect(app.linked.families).toEqual(["local-network"]);
+  const { info, manifest } = declarations(app);
+  expect(info).toContain(
+    '"NSLocalNetworkUsageDescription":"Find your printer"',
+  );
+  expect(manifest).toContain("android.permission.ACCESS_LOCAL_NETWORK");
+  expect(appManifest(app)).toContain('android:usesCleartextTraffic="true"');
+  const other = await build("contacts");
+  expect(declarations(other).info).not.toContain("NSLocalNetwork");
+  expect(declarations(other).manifest).not.toContain("ACCESS_LOCAL_NETWORK");
+  expect(appManifest(other)).not.toContain("usesCleartextTraffic");
 }, 60_000);
 
 it("links Sign in with Apple with its entitlement on iOS and its callback scheme on Android", async () => {

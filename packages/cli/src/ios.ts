@@ -674,10 +674,6 @@ function linkProperties(
     ...(schemes.length > 0 && {
       CFBundleURLTypes: [{ CFBundleURLName: id, CFBundleURLSchemes: schemes }],
     }),
-    ...(isDev && {
-      NSLocalNetworkUsageDescription:
-        "Nativium connects to the dev server on your computer over your local network.",
-    }),
   };
 }
 

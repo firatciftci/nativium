@@ -9,6 +9,7 @@ import {
 } from "./events.ts";
 import { Blob, blobBytes, bytesOfView, isBufferSource } from "./form-data.ts";
 import { idl, slotted } from "./idl.ts";
+import { explainLocalFailure, noteLocalURL } from "./local-network.ts";
 import { whenActivated } from "./prerender.ts";
 import Sockets from "./sockets.native.ts";
 
@@ -50,6 +51,7 @@ function parse(input: string): URL {
       `Failed to construct 'WebSocket': The URL contains a fragment identifier ('${url.hash.slice(1)}'). Fragment identifiers are not allowed in WebSocket URLs.`,
       "SyntaxError",
     );
+  noteLocalURL(url.href, baseURL());
   return url;
 }
 
@@ -249,7 +251,10 @@ function listen(module: typeof Sockets): void {
     slot.bufferedAmount = Math.max(0, slot.bufferedAmount - size);
   });
   module.on("failed", ({ id }) => {
-    sockets.get(id)?.socket.dispatchEvent(new Event("error"));
+    const slot = sockets.get(id);
+    if (slot == null) return;
+    explainLocalFailure(slot.url);
+    slot.socket.dispatchEvent(new Event("error"));
   });
   module.on("closed", ({ id, code, reason, wasClean }) => {
     const slot = sockets.get(id);

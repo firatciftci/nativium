@@ -1,5 +1,6 @@
 package dev.nativium
 
+import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.ByteArrayDataSource
@@ -15,6 +16,7 @@ import coil3.fetch.Fetcher
 import coil3.fetch.SourceFetchResult
 import coil3.request.Options
 import java.io.FileNotFoundException
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okio.Buffer
 
 internal class StoredBlob(val type: String, val bytes: ByteArray)
@@ -43,7 +45,7 @@ internal class BlobFetcher(private val url: String, private val options: Options
 }
 
 @OptIn(UnstableApi::class)
-internal class BlobDataSource(private val fallback: DataSource) : DataSource {
+internal class BlobDataSource(private val context: Context, private val fallback: DataSource) : DataSource {
   private var current: DataSource? = null
 
   override fun addTransferListener(transferListener: TransferListener) = fallback.addTransferListener(transferListener)
@@ -53,6 +55,7 @@ internal class BlobDataSource(private val fallback: DataSource) : DataSource {
       if (dataSpec.uri.scheme == "blob") {
         ByteArrayDataSource(readBlob(dataSpec.uri.toString())?.bytes ?: throw FileNotFoundException(dataSpec.uri.toString()))
       } else {
+        dataSpec.uri.toString().toHttpUrlOrNull()?.let { LocalNetwork.admit(context, it) }
         fallback
       }
     current = source

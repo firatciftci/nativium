@@ -7,7 +7,7 @@ export type Family = {
   contexts?: Array<string>;
   members?: Array<string>;
   keys?: Array<string>;
-  purposes: Array<{ permission: string; key: string }>;
+  purposes: Array<{ permission: string; key: string; dev?: string }>;
   native: NativeConfig;
   units?: {
     ios?: string | Array<string>;
@@ -422,6 +422,24 @@ export const FAMILIES: Array<Family> = [
     units: {
       ios: ["NativiumWebRTC", "NativiumSubtle"],
       android: ["webrtc", "subtle"],
+    },
+  },
+  {
+    name: "local-network",
+    globals: [],
+    keys: ["targetAddressSpace"],
+    elements: [],
+    purposes: [
+      {
+        permission: "local-network",
+        key: "NSLocalNetworkUsageDescription",
+        dev: "Nativium connects to the dev server on your computer over your local network.",
+      },
+    ],
+    native: {
+      android: {
+        manifest: { permissions: ["android.permission.ACCESS_LOCAL_NETWORK"] },
+      },
     },
   },
   {

@@ -12,6 +12,7 @@ import {
 import { Blob, blobBytes, bytesOfView } from "#web/form-data";
 import { registerHostType } from "#web/host-types";
 import { idl } from "#web/idl";
+import { askForLocalNetwork, hasLocalCandidate } from "#web/local-network";
 import {
   hasMediaAccess,
   hostTrack,
@@ -504,6 +505,7 @@ type PeerSlot = {
   iceConnectionState: IceConnectionState;
   connectionState: ConnectionState;
   isClosed: boolean;
+  hasLocalPeer: boolean;
   pendingLocal: Description;
   currentLocal: Description;
   pendingRemote: Description;
@@ -593,6 +595,12 @@ function applyState(
   changeSignalingState(peer, slot, signaling);
   fireTracks();
   updateIceConnectionState(peer, slot);
+}
+
+function noteCandidate(slot: PeerSlot, text: string): void {
+  if (slot.hasLocalPeer || !hasLocalCandidate(text)) return;
+  slot.hasLocalPeer = true;
+  void askForLocalNetwork();
 }
 
 function computeIceConnectionState(slot: PeerSlot): IceConnectionState {
@@ -906,6 +914,7 @@ export class RTCPeerConnection extends EventTarget {
       iceConnectionState: "new",
       connectionState: "new",
       isClosed: false,
+      hasLocalPeer: false,
       pendingLocal: null,
       currentLocal: null,
       pendingRemote: null,
@@ -1231,6 +1240,7 @@ export class RTCPeerConnection extends EventTarget {
           );
     if (slot.isClosed)
       throw new DOMException(`${prefix}${CLOSED_MESSAGE}`, "InvalidStateError");
+    noteCandidate(slot, sdp);
     return this.applyDescription(slot, false, type ?? "", sdp, false);
   }
 
@@ -1260,6 +1270,7 @@ export class RTCPeerConnection extends EventTarget {
       throw new TypeError(
         `${prefix}Candidate missing values for both sdpMid and sdpMLineIndex`,
       );
+    noteCandidate(slot, candidate);
     return new Promise((resolve, reject) => {
       const id = request({
         resolve: (reader) => {
