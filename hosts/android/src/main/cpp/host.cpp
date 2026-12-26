@@ -3523,8 +3523,10 @@ Host* hostOf(jlong handle) { return pageOf(handle)->host; }
 
 template <typename Body>
 auto inPage(jlong handle, Body&& body) {
-  return [page = pageOf(handle), body = std::forward<Body>(body)]() mutable -> std::invoke_result_t<std::decay_t<Body>&, Host*> {
-    if (page->isOpen) return body(page->host);
+  std::shared_ptr<Page> page = pageOf(handle);
+  if (!page->isOpen) page = nullptr;
+  return [page, body = std::forward<Body>(body)]() mutable -> std::invoke_result_t<std::decay_t<Body>&, Host*> {
+    if (page != nullptr && page->host != nullptr) return body(page->host);
     return std::invoke_result_t<std::decay_t<Body>&, Host*>();
   };
 }

@@ -1435,12 +1435,16 @@ export function installWindow(): void {
   if (!isPrerendering()) startVisible();
   host.visibility = (isHidden) => {
     if (isPrerendering()) return;
-    setHidden(isHidden);
-    fireOnWindow(
-      new PageTransitionEvent(isHidden ? "pagehide" : "pageshow", {
-        persisted: true,
-      }),
-    );
+    try {
+      setHidden(isHidden);
+    } finally {
+      fireOnWindow(
+        new PageTransitionEvent(isHidden ? "pagehide" : "pageshow", {
+          persisted: true,
+        }),
+      );
+      if (isHidden) persistPageState();
+    }
   };
 }
 
@@ -1463,16 +1467,17 @@ function familiesVisibility(isHidden: boolean): void {
 }
 
 function setHidden(isHidden: boolean): void {
-  familiesVisibility(isHidden);
-  if (isHidden) {
-    releaseWakeLocks();
-    persistPageState();
-  } else permissionsChanged(null);
-  slots(document).visibilityState = isHidden ? "hidden" : "visible";
-  visibilityChanged(isHidden ? "hidden" : "visible");
-  const event = new Event("visibilitychange", { bubbles: true });
-  trust(event);
-  dispatch(document, event);
+  try {
+    familiesVisibility(isHidden);
+    if (isHidden) releaseWakeLocks();
+    else permissionsChanged(null);
+  } finally {
+    slots(document).visibilityState = isHidden ? "hidden" : "visible";
+    visibilityChanged(isHidden ? "hidden" : "visible");
+    const event = new Event("visibilitychange", { bubbles: true });
+    trust(event);
+    dispatch(document, event);
+  }
 }
 
 function print(): void {

@@ -993,6 +993,35 @@ const recreatesWithWorkPosted = survives(
   },
 );
 
+const hearsBeforeClosing = survives(
+  "a page that is busy while its activity closes still hears the touch and the hide that came before",
+  async (target, id) => {
+    const app = activity();
+    await target.read(
+      'localStorage.removeItem("closing"), window.isOld = true, addEventListener("pointerdown", () => localStorage.setItem("closing", "touched")), document.addEventListener("visibilitychange", () => localStorage.setItem("closing", localStorage.getItem("closing") + " " + document.visibilityState)), addEventListener("pagehide", () => localStorage.setItem("closing", localStorage.getItem("closing") + " pagehide")), navigator.wakeLock.request("screen").then(() => { window.lock = "held"; }), 1',
+    );
+    if (!(await isShowing(target, "window.lock", "held"))) return false;
+    await target.read(
+      "setTimeout(() => { const end = performance.now() + 10000; while (performance.now() < end); }, 1), 1",
+    );
+    await delay(500);
+    deviceShell("input", "tap", "200", "900");
+    await delay(500);
+    deviceShell("input", "keyevent", "KEYCODE_HOME");
+    await delay(2000);
+    setLanguage(id, "--locales", "fr-FR");
+    deviceShell("am", "start", "-n", app);
+    const hasHeard = await isShowing(
+      target,
+      'window.isOld + " " + localStorage.getItem("closing")',
+      "undefined touched hidden pagehide",
+    );
+    setLanguage(id);
+    await delay(2000);
+    return hasHeard && isShowing(target, `${LATE_BUTTON} != null`, "true");
+  },
+);
+
 const HELD_FILE = `${ANSWER} + ", " + document.documentElement.dataset.heldFile`;
 
 async function hasAnsweredAtStart({ run: ask }: Target): Promise<boolean> {
@@ -2006,7 +2035,9 @@ const APPS: Record<string, App> = {
                   "Shaded and back",
                 )
               : closesMidFrame,
-            ...(platform === "android" ? [recreatesWithWorkPosted] : []),
+            ...(platform === "android"
+              ? [recreatesWithWorkPosted, hearsBeforeClosing]
+              : []),
             leavesNothing,
             playsAgain,
             holdsSocket,
