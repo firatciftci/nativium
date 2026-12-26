@@ -21,6 +21,8 @@ import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { afterAll, expect, onTestFailed, onTestFinished, vi } from "vitest";
 
+export { isAlive } from "./test-is-alive.ts";
+
 export type Run = {
   child: ChildProcess;
   output: () => string;
@@ -228,15 +230,6 @@ export async function freePort(): Promise<number> {
   const { port } = server.address() as { port: number };
   await new Promise((resolve) => server.close(resolve));
   return port;
-}
-
-export function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 async function follow(url: string, token: string, id: string): Promise<void> {

@@ -437,7 +437,12 @@ async function reclaimRun(
   );
   if (reclaimedNow().length > 0)
     await reached(
-      () => scheduler.status().includes("reclaimed build"),
+      () =>
+        scheduler
+          .status()
+          .includes(
+            `reclaimed build output from ${reclaimedNow().length} checkout`,
+          ),
       60_000,
       () => scheduler.status(),
     );

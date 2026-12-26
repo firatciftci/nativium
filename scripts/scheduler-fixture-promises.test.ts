@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -13,6 +13,7 @@ import { describe, it, onTestFinished } from "vitest";
 import {
   cluster,
   didHappen,
+  isAlive,
   mayRunOut,
   reached,
   ROOTS,
@@ -139,5 +140,33 @@ describe("the scheduler fixture", () => {
     );
     expect(existsSync(ended)).toBe(false);
     expect(kept.map((root) => existsSync(root))).toEqual([true, true]);
+  }, 60_000);
+
+  it("counts a process that has ended as gone though nobody has reaped it, which kill -0 doesn't, and its living parent as alive", async ({
+    expect,
+  }) => {
+    const parent = spawn("sh", ["-c", "true & echo $!; exec sleep 30"], {
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    onTestFinished(() => {
+      parent.kill("SIGKILL");
+    });
+    const said = { text: "" };
+    parent.stdout.on("data", (data) => {
+      said.text += String(data);
+    });
+    await reached(
+      () => said.text.endsWith("\n"),
+      20_000,
+      () => said.text,
+    );
+    const ended = Number(said.text);
+    await reached(
+      () => !isAlive(ended),
+      20_000,
+      () => `${ended} still counts as alive`,
+    );
+    expect(process.kill(ended, 0)).toBe(true);
+    expect(isAlive(parent.pid ?? 0)).toBe(true);
   }, 60_000);
 });

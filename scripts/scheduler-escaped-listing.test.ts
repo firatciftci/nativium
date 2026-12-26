@@ -54,7 +54,7 @@ async function stuckLauncher(
       readFileSync(path.join(scheduler.root, "w1.log"), "utf8");
     const isOver = await didHappen(
       () =>
-        log().includes("still there 30 s after SIGKILL") &&
+        log().includes("stay held until ps shows they are gone") &&
         !/^job 1 (?:running|stopping) /m.test(scheduler.status()),
       15_000,
     );

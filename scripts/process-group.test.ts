@@ -17,6 +17,7 @@ import { stopRunner } from "./a11y-snapshot.ts";
 import { runSuite } from "./device-run.ts";
 import { SUITES } from "./device-suites.ts";
 import { stopGroup } from "./process-group.ts";
+import { isAlive } from "./test-is-alive.ts";
 
 const spawned = vi.hoisted(() => [] as Array<ChildProcess>);
 const listings = vi.hoisted(() => [] as Array<string>);
@@ -76,14 +77,6 @@ function recycle(child: ChildProcess): void {
 async function isBystanderAlive(): Promise<boolean> {
   await delay(300);
   return bystander.exitCode == null && bystander.signalCode == null;
-}
-
-function isAlive(pid: number): boolean {
-  try {
-    return process.kill(pid, 0);
-  } catch {
-    return false;
-  }
 }
 
 async function suite(body: string): ReturnType<typeof runSuite> {

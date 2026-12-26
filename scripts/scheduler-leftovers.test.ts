@@ -45,7 +45,7 @@ async function budgetFreedEarly(plant: string): Promise<string> {
     "--",
     "sh",
     "-c",
-    `for pid in $(cat ${file}); do kill -0 $pid 2>/dev/null && echo "alive $pid"; done; echo checked`,
+    `for pid in $(cat ${file}); do case $(ps -o stat= -p $pid) in ""|Z*) ;; *) echo "alive $pid" ;; esac; done; echo checked`,
   ]);
   await within(waiter, 60_000);
   scheduler.stop();
