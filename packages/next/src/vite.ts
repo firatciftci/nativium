@@ -33,6 +33,24 @@ const WEB_ONLY = new Set([
 ]);
 const NAVIGATION =
   /\/vinext\/dist\/shims\/navigation(-errors|\.react-server)?\.js(?:\?|$)/;
+const PUBLIC_MODULES: Record<string, string> = {
+  "client/app-dir/link": "next/link",
+  "client/components/navigation": "next/navigation",
+  "client/legacy/image": "next/legacy/image",
+  "client/link": "next/link",
+  "client/router": "next/router",
+  "client/script": "next/script",
+  "server/request/cookies": "next/headers",
+  "server/request/headers": "next/headers",
+  "server/web/spec-extension/request": "next/server",
+  "server/web/spec-extension/response": "next/server",
+  "server/web/spec-extension/revalidate": "next/cache",
+  "shared/lib/app-dynamic": "next/dynamic",
+  "shared/lib/dynamic": "next/dynamic",
+  "shared/lib/head": "next/head",
+  "shared/lib/image-external": "next/image",
+};
+const INTERNAL_PATH = /^next\/dist\/(.+?)(?:\.js)?$/;
 const OWN_NAME = new Set(["vinext:rsc-client-reference-loaders"]);
 
 type Routers = { hasApp: boolean; hasPages: boolean };
@@ -204,6 +222,27 @@ function nextErrors(): Plugin {
   };
 }
 
+function publicModules(): Plugin {
+  const paths = Object.keys(PUBLIC_MODULES).flatMap((id) => [
+    `next/dist/${id}`,
+    `next/dist/${id}.js`,
+  ]);
+  return {
+    name: "nativium:next-public-modules",
+    enforce: "pre",
+    configEnvironment: () => ({ optimizeDeps: { exclude: paths } }),
+    resolveId: {
+      filter: { id: INTERNAL_PATH },
+      async handler(id, importer, options) {
+        const target = PUBLIC_MODULES[INTERNAL_PATH.exec(id)?.[1] ?? ""];
+        return target == null
+          ? null
+          : this.resolve(target, importer, { ...options, skipSelf: true });
+      },
+    },
+  };
+}
+
 function excludes(): Plugin {
   return {
     name: "nativium:next-excludes",
@@ -229,6 +268,7 @@ export function integration(): Array<Integration> {
         lifecycle(),
         settings(),
         nextErrors(),
+        publicModules(),
         excludes(),
         ...scoped([ownChunks(), entryPlugin()], NATIVE),
       ],

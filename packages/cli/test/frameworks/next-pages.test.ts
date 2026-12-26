@@ -119,6 +119,28 @@ function withFlags(page: string, flags: string): string {
     .replace(/,"__vinext":\{[^}]*\}/, "")
     .replace('"gsp":true', () => flags);
 }
+const INTERNAL_IMPORTS = {
+  "pages/inside.tsx": `
+import Link from "next/dist/client/link";
+import { useRouter } from "next/dist/client/router";
+import Head from "next/dist/shared/lib/head";
+export const getServerSideProps = async () => ({ props: {} });
+export default function Inside() {
+  return <main><Head><title>Inside</title></Head><h1>{useRouter().asPath}</h1><Link className="home" href="/">Home</Link></main>;
+}`,
+  "app/within/page.tsx": `
+import { cookies } from "next/dist/server/request/cookies";
+import { Path } from "./path";
+export default async function Within() {
+  return <main><h1><Path /> {(await cookies()).size}</h1></main>;
+}`,
+  "app/within/path.tsx": `
+"use client";
+import { usePathname } from "next/dist/client/components/navigation";
+export function Path() {
+  return usePathname();
+}`,
+};
 
 async function changed(
   upstream: string,
@@ -193,9 +215,10 @@ async function walk(
 }
 
 async function inDevelopment(
+  app: string,
   use: (run: Run, tapOn: (selector: string) => unknown) => Promise<void>,
 ): Promise<void> {
-  const { child, output, started } = devServer(root, ["headless"]);
+  const { child, output, started } = devServer(app, ["headless"]);
   let controller: Controller | null = null;
   try {
     const connected = await Controller.connect(await started);
@@ -213,11 +236,11 @@ async function inDevelopment(
 }
 
 it("runs a Pages Router app in development", async () => {
-  await inDevelopment(walk);
+  await inDevelopment(root, walk);
 }, 300_000);
 
 it("shows answers that aren't Next.js pages in development", async () => {
-  await inDevelopment(showServedPages);
+  await inDevelopment(root, showServedPages);
 }, 300_000);
 
 describe("a release build of a Pages Router app", () => {
@@ -699,87 +722,122 @@ describe("a release build of a Pages Router app", () => {
   );
 });
 
+async function withCopy(
+  base: string,
+  prepare: (app: string) => void,
+  use: (app: string, folder: string) => Promise<void>,
+): Promise<void> {
+  const scratch = fileURLToPath(new URL("../.scratch", import.meta.url));
+  mkdirSync(scratch, { recursive: true });
+  const folder = mkdtempSync(path.join(scratch, "next-copy-"));
+  const app = path.join(folder, "app");
+  try {
+    copyApp(path.join(path.dirname(root), base), app);
+    prepare(app);
+    await use(app, folder);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
 async function openCopy(
   base: string,
   prepare: (app: string) => void,
   run: (host: HeadlessHost) => Promise<void>,
   change: ((path: string, page: string) => Answer) | null = null,
 ): Promise<void> {
-  const scratch = fileURLToPath(new URL("../.scratch", import.meta.url));
-  mkdirSync(scratch, { recursive: true });
-  const out = mkdtempSync(path.join(scratch, "next-copy-"));
-  const app = path.join(out, "app");
-  const closing: Array<() => unknown> = [];
-  try {
-    copyApp(path.join(path.dirname(root), base), app);
-    prepare(app);
-    const bundler = new URL("../fixtures/vm/bundle.ts", import.meta.url);
-    const args = [fileURLToPath(bundler), app, path.join(out, "build")];
-    await promisify(execFile)(process.execPath, args, { cwd: app, env });
-    const { child, started } = webServer(app, ["start", "--port", "0"], {
-      script: path.join(app, "node_modules/vinext/dist/cli.js"),
-    });
-    closing.push(async () => stop(child));
-    const address = await started;
-    const server = address.replace("0.0.0.0", "localhost");
-    const front = change == null ? null : await changed(server, change);
-    closing.push(() => {
-      front?.close();
-    });
-    const host = new HeadlessHost(front?.origin ?? server, {
-      script: path.join(out, "build/native/main.js"),
-    });
-    closing.push(() => {
-      host.close();
-    });
-    await host.start();
-    await run(host);
-  } finally {
-    for (const close of closing) await close();
-    rmSync(out, { recursive: true, force: true });
+  await withCopy(base, prepare, async (app, folder) => {
+    const closing: Array<() => unknown> = [];
+    try {
+      const bundler = new URL("../fixtures/vm/bundle.ts", import.meta.url);
+      const args = [fileURLToPath(bundler), app, path.join(folder, "build")];
+      await promisify(execFile)(process.execPath, args, { cwd: app, env });
+      const { child, started } = webServer(app, ["start", "--port", "0"], {
+        script: path.join(app, "node_modules/vinext/dist/cli.js"),
+      });
+      closing.push(async () => stop(child));
+      const address = await started;
+      const server = address.replace("0.0.0.0", "localhost");
+      const front = change == null ? null : await changed(server, change);
+      closing.push(() => {
+        front?.close();
+      });
+      const host = new HeadlessHost(front?.origin ?? server, {
+        script: path.join(folder, "build/native/main.js"),
+      });
+      closing.push(() => {
+        host.close();
+      });
+      await host.start();
+      await run(host);
+    } finally {
+      for (const close of closing) await close();
+    }
+  });
+}
+
+function addPagesRouter(app: string): void {
+  rmSync(path.join(app, "app/page.tsx"));
+  for (const file of [
+    "pages/index.tsx",
+    "pages/_app.tsx",
+    "components",
+    "styles.css",
+  ])
+    cpSync(path.join(root, file), path.join(app, file), { recursive: true });
+  appendFileSync(
+    path.join(app, "pages/_app.tsx"),
+    'App.getInitialProps = async () => ({ user: "Ada" });',
+  );
+  for (const [file, code] of Object.entries(INTERNAL_IMPORTS)) {
+    mkdirSync(path.dirname(path.join(app, file)), { recursive: true });
+    writeFileSync(path.join(app, file), code.trimStart());
   }
 }
 
-it("goes between the pages of both routers in one app", async () => {
-  await openCopy(
-    "next",
-    (app) => {
-      rmSync(path.join(app, "app/page.tsx"));
-      for (const file of [
-        "pages/index.tsx",
-        "pages/_app.tsx",
-        "components",
-        "styles.css",
-      ])
-        cpSync(path.join(root, file), path.join(app, file), {
-          recursive: true,
-        });
-      appendFileSync(
-        path.join(app, "pages/_app.tsx"),
-        'App.getInitialProps = async () => ({ user: "Ada" });',
-      );
-    },
-    async (host) => {
-      const opens = async (router: string, title: string): Promise<void> =>
-        vi.waitFor(() => {
-          expect(
-            host.evaluate(
-              `[document.querySelector(".app") == null ? "app" : "pages", ${text("h1")}].join(" ")`,
-            ),
-          ).toBe(`${router} ${title}`);
+it("goes between the pages of both routers in one app, and runs code that imports Next.js's own files", async () => {
+  await openCopy("next", addPagesRouter, async (host) => {
+    const opens = async (router: string, title: string): Promise<void> =>
+      vi.waitFor(() => {
+        expect(
+          host.evaluate(
+            `[document.querySelector(".app") == null ? "app" : "pages", ${text("h1")}].join(" ")`,
+          ),
+        ).toBe(`${router} ${title}`);
+      }, SETTLE);
+    await opens("pages", "Next.js");
+    expect(host.evaluate("__NEXT_DATA__.props.user")).toBe("Ada");
+    await walkRoutes(
+      "Next.js",
+      (code) => host.evaluate(code),
+      (selector) => host.evaluate(tap(selector)),
+    );
+    host.evaluate(tap(".about"));
+    await opens("app", "About");
+    host.evaluate(tap(".home"));
+    await opens("pages", "Next.js");
+    host.evaluate('location.href = "/inside"');
+    await opens("pages", "/inside");
+    host.evaluate(tap(".home"));
+    await opens("pages", "Next.js");
+    host.evaluate('location.href = "/within"');
+    await opens("app", "/within 0");
+  });
+}, 300_000);
+
+it("runs code that imports Next.js's own files in development", async () => {
+  const pages = { "/inside": "/inside", "/within": "/within 0" };
+  await withCopy("next", addPagesRouter, async (app) =>
+    inDevelopment(app, async (run) => {
+      for (const [address, title] of Object.entries(pages)) {
+        await run(
+          `void setTimeout(() => { location.href = ${JSON.stringify(address)}; })`,
+        );
+        await vi.waitFor(async () => {
+          expect(await run(text("h1"))).toBe(title);
         }, SETTLE);
-      await opens("pages", "Next.js");
-      expect(host.evaluate("__NEXT_DATA__.props.user")).toBe("Ada");
-      await walkRoutes(
-        "Next.js",
-        (code) => host.evaluate(code),
-        (selector) => host.evaluate(tap(selector)),
-      );
-      host.evaluate(tap(".about"));
-      await opens("app", "About");
-      host.evaluate(tap(".home"));
-      await opens("pages", "Next.js");
-    },
+      }
+    }),
   );
 }, 300_000);
 
