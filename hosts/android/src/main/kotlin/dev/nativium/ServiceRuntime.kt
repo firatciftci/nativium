@@ -35,7 +35,7 @@ internal fun appOrigin(context: Context): String =
 
 private fun readCache(context: Context, origin: String): JSONObject? =
   try {
-    JSONObject(Storage.of(context, "$origin cache").load())
+    JSONObject(Storage.engine(context, origin).load())
   } catch (error: SQLException) {
     Log.e("Nativium", "reading the service workers' stored state failed", error)
     null
@@ -45,7 +45,7 @@ internal class ServiceRuntime(private val context: Context, private val origin: 
   private val files = AppFiles(BundleUpdates.peek(context, "app"), "$origin/")
   private val http = Clients.http(context).newBuilder().addInterceptor(files).build()
   private val network = Network(http, Handler(Looper.getMainLooper())) { this }
-  private val cache = Storage.of(context, "$origin cache")
+  private val cache = Storage.engine(context, origin)
   private val unread = ConcurrentHashMap.newKeySet<String>()
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private var handle = 0L

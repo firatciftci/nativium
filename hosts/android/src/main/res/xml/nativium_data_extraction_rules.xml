@@ -4,12 +4,16 @@
     <exclude domain="sharedpref" path="nativium-secure.xml" />
     <exclude domain="sharedpref" path="nativium-cookies.xml" />
     <exclude domain="sharedpref" path="nativium.permissions.xml" />
+    <exclude domain="sharedpref" path="nativium.notifications.xml" />
+    <exclude domain="sharedpref" path="nativium.notifications.triggers.xml" />
     <exclude domain="root" path="app_webview" />
   </cloud-backup>
   <device-transfer>
     <exclude domain="sharedpref" path="nativium-secure.xml" />
     <exclude domain="sharedpref" path="nativium-cookies.xml" />
     <exclude domain="sharedpref" path="nativium.permissions.xml" />
+    <exclude domain="sharedpref" path="nativium.notifications.xml" />
+    <exclude domain="sharedpref" path="nativium.notifications.triggers.xml" />
     <exclude domain="root" path="app_webview" />
   </device-transfer>
 </data-extraction-rules>

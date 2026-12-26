@@ -134,7 +134,7 @@ public class NativiumView @JvmOverloads public constructor(
   internal val accessibility = Accessibility(this, host::a11y, host::setReader, host::action, host::roleName, host::a11yFind, host::a11yFindKeys)
   private var refreshPosted = false
   internal val network = Network(http, Handler(Halves.looper)) { host }
-  private val stores = listOf(Storage.of(context, origin), Storage.of(context, "$origin cache"))
+  private val stores = listOf(Storage.of(context, origin), Storage.engine(context, origin))
   internal val data = DataStore.of(context, "$origin data")
   private val views = HashMap<Int, NodeView>()
   private val clipOffsets = HashMap<Int, PointF>()

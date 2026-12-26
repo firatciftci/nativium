@@ -79,7 +79,9 @@ final class BackgroundFetches: NSObject, URLSessionDownloadDelegate, URLSessionD
     let base =
       (try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true))
       ?? FileManager.default.temporaryDirectory
-    return base.appendingPathComponent("nativium-background-fetch", isDirectory: true)
+    let root = base.appendingPathComponent("nativium-background-fetch", isDirectory: true)
+    Backups.exclude(root)
+    return root
   }()
 
   private static func folder(_ key: String) -> URL { root.appendingPathComponent(key, isDirectory: true) }

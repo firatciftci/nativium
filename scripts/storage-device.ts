@@ -642,11 +642,10 @@ try {
     if (!(await didReload())) throw new Error("the app didn't reload");
     await evaluate("globalThis.isOld = true");
     await stop();
-    const caches = tool("ls", "databases")
+    const caches = tool("ls", "no_backup")
       .split(/\s+/)
       .filter((name) => /^nativium-[\da-f]{24}\.db$/.test(name))
-      .map((name) => `databases/${name}`)
-      .filter((file) => file !== files.local);
+      .map((name) => `no_backup/${name}`);
     if (caches.length < 2)
       throw new Error(
         "the page and the service workers should each have a cache database",

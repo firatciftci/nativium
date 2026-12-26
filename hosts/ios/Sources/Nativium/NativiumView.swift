@@ -149,7 +149,7 @@ final class Answer<Value>: @unchecked Sendable {
     Backups.excludeCookies()
     storageOrigin = origin
     windowId = window
-    stores = [Storage.of(origin: origin), Storage.of(origin: "\(origin) cache", isShared: true)]
+    stores = [Storage.of(origin: origin), Storage.engine(origin: origin)]
     data = DataStore.of(origin: "\(origin) data")
     BackgroundSync.pages += 1
     self.baseURL = baseURL

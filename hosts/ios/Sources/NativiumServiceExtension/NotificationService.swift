@@ -13,16 +13,20 @@ private let fetchesKey = "nativium:background-fetch"
 private let footprintKey = "nativium:extension-peak-footprint"
 private let runtimePath = "/__nativium/worker-runtime.js"
 
-struct SharedCache {
+public struct SharedCache: Sendable {
   let path: String
 
-  static func all() -> [SharedCache] {
+  public static var folder: URL? {
     let base =
       AppGroup.container
-      ?? (try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false))
-    guard let folder = base?.appending(path: "Nativium/Storage") else { return [] }
+      ?? (try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true))
+    return base?.appending(path: "Nativium/Engine", directoryHint: .isDirectory)
+  }
+
+  static func all() -> [SharedCache] {
+    guard let folder else { return [] }
     let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-    return names.filter { $0.hasSuffix("%20cache.sqlite") }.map { SharedCache(path: folder.appending(path: $0).path) }
+    return names.filter { $0.hasSuffix(".sqlite") }.map { SharedCache(path: folder.appending(path: $0).path) }
   }
 
   private func open() -> OpaquePointer? {

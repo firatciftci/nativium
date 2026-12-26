@@ -19,9 +19,13 @@ When a user backs up a phone or moves to a new one, the app's `localStorage`, In
 
 - `secureStorage` values, which only this phone's hardware can decrypt
 - cookies, and everything that pages in an `<iframe>` or a sign-in window stored
+- service worker registrations, push subscriptions, scheduled notifications, pending syncs, and background fetches
+- the server responses that the app keeps as [offline data](loading-data#offline-data)
 - downloaded [updates](building-for-release#over-the-air-updates)
 
 After restoring a backup, users sign in again. Plan for data that arrives without its token: when `secureStorage.get()` resolves with `null`, show the sign-in screen.
+
+The app has to set up the rest again. Register the service worker and subscribe to push on every start, and don't skip it because of a flag in `localStorage`: the flag is restored, but the subscription isn't. If the app schedules notifications, compare its own data at launch with `registration.getNotifications({ includeTriggered: true })` and schedule the missing ones.
 
 A restored phone can't read data that you encrypted with a key from `secureStorage`, or open a `CryptoKey` that you saved in IndexedDB. Keep such data out of `localStorage` and IndexedDB, or make sure that the app can fetch it again.
 

@@ -10,6 +10,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import android.os.StatFs
 import android.util.Log
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
@@ -74,7 +75,7 @@ private fun SQLiteDatabase.transact(body: () -> Unit) {
   endTransaction()
 }
 
-internal class Storage private constructor(context: Context, scope: String) {
+internal class Storage private constructor(context: Context, name: String) {
   private val context = context.applicationContext
 
   private class Writes(var isCleared: Boolean = false, var items: HashMap<String, String?> = HashMap()) {
@@ -98,7 +99,7 @@ internal class Storage private constructor(context: Context, scope: String) {
   }
 
   private val helper =
-    object : SQLiteOpenHelper(context.applicationContext, fileName(scope), null, 1, keepsDamagedFile) {
+    object : SQLiteOpenHelper(context.applicationContext, name, null, 1, keepsDamagedFile) {
       override fun onConfigure(db: SQLiteDatabase) {
         db.enableWriteAheadLogging()
       }
@@ -233,7 +234,13 @@ internal class Storage private constructor(context: Context, scope: String) {
     private val stores = HashMap<String, Storage>()
 
     fun of(context: Context, scope: String): Storage =
-      synchronized(stores) { stores.getOrPut(scope) { Storage(context, scope) } }
+      open(context, fileName(scope))
+
+    fun engine(context: Context, origin: String): Storage =
+      open(context, File(context.noBackupFilesDir, fileName("$origin cache")).path)
+
+    private fun open(context: Context, name: String): Storage =
+      synchronized(stores) { stores.getOrPut(name) { Storage(context, name) } }
 
     private fun fileName(scope: String): String {
       val digest = MessageDigest.getInstance("SHA-256").digest(scope.toByteArray())

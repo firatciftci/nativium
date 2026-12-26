@@ -50,7 +50,7 @@ function excluded(xml: string): Array<string> {
   );
 }
 
-it("keeps secrets, cookies, and permission answers out of Android backups", () => {
+it("keeps secrets, cookies, permission answers, and scheduled notifications out of Android backups", () => {
   const manifest = appManifest(app);
   for (const attribute of [
     'android:dataExtractionRules="@xml/nativium_data_extraction_rules"',
@@ -62,6 +62,8 @@ it("keeps secrets, cookies, and permission answers out of Android backups", () =
     "sharedpref/nativium-secure.xml",
     "sharedpref/nativium-cookies.xml",
     "sharedpref/nativium.permissions.xml",
+    "sharedpref/nativium.notifications.xml",
+    "sharedpref/nativium.notifications.triggers.xml",
     "root/app_webview",
   ];
   const modern = backupRules("nativium_data_extraction_rules.xml");

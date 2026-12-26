@@ -10,20 +10,26 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { createServer } from "node:http";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { devShell } from "#cli/build";
 import { withToken } from "#core/dev/token";
 import { adb } from "./adb.ts";
-import { isEventually, startDev, suiteExit, target } from "./device.ts";
+import { isEventually, listen, startDev, suiteExit, target } from "./device.ts";
 import { simctl } from "./simctl.ts";
 
 const root = path.resolve(import.meta.dirname, "..");
 const { platform, name: device, udid = "", serial = "" } = target();
 const isIos = platform === "ios";
 const PIN = "1111";
+const TOKEN = "planted-token";
 const results: Array<[string, boolean]> = [];
+const asked: Array<string> = [];
+const server = createServer((request) => {
+  asked.push(request.url ?? "");
+});
 
 function check(name: string, got: unknown, expected: unknown): void {
   const isPassing = got === expected;
@@ -45,9 +51,11 @@ function appFolder(): string {
       private: true,
       type: "module",
     }),
+    "public/worker.js": "skipWaiting();\n",
     "vite.config.ts":
       'import { nativium } from "@nativium/vite";\n\nexport default { plugins: [nativium({ entry: "/main.ts" })] };\n',
   };
+  mkdirSync(path.join(folder, "public"));
   for (const [name, text] of Object.entries(files))
     writeFileSync(path.join(folder, name), text);
   mkdirSync(path.join(folder, "node_modules/@nativium"), { recursive: true });
@@ -69,6 +77,13 @@ function isExcluded(file: string, container: string): boolean {
     )
       return true;
   return false;
+}
+
+function filesWith(text: string, folder: string): Array<string> {
+  return readdirSync(folder, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => path.join(entry.parentPath, entry.name))
+    .filter((file) => readFileSync(file).includes(text));
 }
 
 const app = appFolder();
@@ -187,25 +202,45 @@ try {
     await evaluate(
       'globalThis.isOld = true; localStorage.setItem("kept", "yes"); document.cookie = "session=planted-cookie; max-age=3600"; document.cookie',
     );
+    const port = await listen(server);
+    if (!isIos) adb(serial, ["reverse", `tcp:${port}`, `tcp:${port}`]);
+    check(
+      "a background fetch starts",
+      await settled(
+        `navigator.serviceWorker.register("/worker.js").then(() => navigator.serviceWorker.ready).then((worker) => worker.backgroundFetch.fetch("pending", new Request("http://localhost:${port}/pending", { headers: { authorization: "Bearer ${TOKEN}" } }))).then((fetch) => fetch.id)`,
+      ),
+      "pending",
+    );
+    await isEventually(() => asked.length > 0, 60_000);
+    check("the background fetch is sent", asked.length, 1);
+    await delay(2000);
     if (isIos) {
+      const kept = ["data", `group.${id}`].flatMap((name) => {
+        const container = simctl(["get_app_container", udid, id, name]).trim();
+        return filesWith(TOKEN, container).map((file) => ({ file, container }));
+      });
+      check("the phone keeps the pending request", kept.length > 0, true);
+      check(
+        "its headers are left out of a backup",
+        kept
+          .filter(({ file, container }) => !isExcluded(file, container))
+          .map(({ file }) => file)
+          .join(","),
+        "",
+      );
       const data = simctl(["get_app_container", udid, id, "data"]).trim();
       const library = path.join(data, "Library");
-      const holders = (): Array<string> =>
-        readdirSync(library, { recursive: true, withFileTypes: true })
-          .filter((entry) => entry.isFile())
-          .map((entry) => path.join(entry.parentPath, entry.name))
-          .filter((file) => readFileSync(file).includes("planted-cookie"));
       check(
         "the cookie is on the disk",
         await isEventually(async () => {
           await delay(1000);
-          return holders().length > 0;
+          return filesWith("planted-cookie", library).length > 0;
         }, 90_000),
         true,
       );
       check(
         "no file outside the excluded folders holds the cookie",
-        holders()
+        filesWith("planted-cookie", library)
           .filter((file) => !isExcluded(file, data))
           .map((file) => path.relative(library, file))
           .join(","),
@@ -248,6 +283,13 @@ try {
           "yes",
         );
         check("a restored app has no secure values", await get(), null);
+        check(
+          "a restored app has no request headers",
+          files(`grep -rl ${TOKEN} . || true`).trim(),
+          "",
+        );
+        await delay(5000);
+        check("a restored app sends no request again", asked.length, 1);
         check(
           "a restored app has no cookies",
           await evaluate("document.cookie"),
@@ -509,6 +551,8 @@ try {
     );
   } finally {
     await dev.close();
+    server.close();
+    server.closeAllConnections();
   }
 } finally {
   rmSync(app, { recursive: true, force: true });

@@ -135,7 +135,7 @@ internal object NotificationResources {
   }
 
   private fun folder(context: Context, key: String): File =
-    File(context.filesDir, "$FOLDER/${UUID.nameUUIDFromBytes(key.toByteArray())}")
+    File(context.noBackupFilesDir, "$FOLDER/${UUID.nameUUIDFromBytes(key.toByteArray())}")
 
   fun save(context: Context, key: String, pictures: NotificationPictures) {
     val folder = folder(context, key)

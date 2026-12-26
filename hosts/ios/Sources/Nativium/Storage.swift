@@ -32,13 +32,17 @@ private final class Database {
     sqlite3_close(handle)
   }
 
-  static func folder(isShared: Bool = false) -> URL? {
+  static func folder() -> URL? {
     let files = FileManager.default
-    let base =
-      (isShared ? AppGroup.container : nil)
-      ?? (try? files.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true))
+    let base = try? files.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
     let folder = base?.appending(path: "Nativium/Storage", directoryHint: .isDirectory)
     if let folder { try? files.createDirectory(at: folder, withIntermediateDirectories: true) }
+    return folder
+  }
+
+  static func engineFolder() -> URL? {
+    let folder = SharedCache.folder
+    if let folder { Backups.exclude(folder) }
     return folder
   }
 
@@ -151,19 +155,27 @@ final class Storage: @unchecked Sendable {
   private var isRetrying = false
   private(set) var version = 0.0
 
-  static func of(origin: String, isShared: Bool = false) -> Storage {
+  static func of(origin: String) -> Storage {
+    open(origin, in: Database.folder())
+  }
+
+  static func engine(origin: String) -> Storage {
+    open("\(origin) cache", in: Database.engineFolder())
+  }
+
+  private static func open(_ scope: String, in folder: URL?) -> Storage {
     lock.withLock {
-      if let store = stores[origin] { return store }
-      let store = Storage(origin: origin, isShared: isShared)
-      stores[origin] = store
+      if let store = stores[scope] { return store }
+      let store = Storage(scope, in: folder)
+      stores[scope] = store
       return store
     }
   }
 
-  private init(origin: String, isShared: Bool) {
-    let name = origin.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "default"
+  private init(_ scope: String, in folder: URL?) {
+    let name = scope.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "default"
     database = Database(
-      Database.folder(isShared: isShared)?.appending(path: "\(name).sqlite"),
+      folder?.appending(path: "\(name).sqlite"),
       schema: "items (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)")
   }
 

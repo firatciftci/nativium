@@ -159,7 +159,7 @@ internal object BackgroundFetches {
   private val progressed = Listeners<BackgroundFetchState>()
   private val clicked = Listeners<String>()
 
-  private fun root(context: Context) = File(context.filesDir, "nativium-background-fetch")
+  private fun root(context: Context) = File(context.noBackupFilesDir, "nativium-background-fetch")
 
   private fun folder(context: Context, key: String) = File(root(context), key)
 
