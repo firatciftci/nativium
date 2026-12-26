@@ -180,7 +180,7 @@ function isFramable(
 
 function lostBody(url: URL): Verdict {
   console.warn(
-    `A form wasn't sent to '${url.href}', because its data can't be carried to a page outside the app.`,
+    `A form wasn't sent to '${url.href}', because the app can't show another origin's answer to a form's data. Send the form to the app's own server, which can pass the data on and redirect with a 303, or send the data with fetch().`,
   );
   return { kind: "refused", url, isShown: false };
 }
@@ -323,13 +323,17 @@ export async function post(
   response: Response | null;
   isRedirected: boolean;
 } | null> {
+  if (!isSameOrigin(action.origin, appOrigin())) {
+    lostBody(action);
+    return null;
+  }
   const answer = await follow<"refused" | { url: URL }>(
     action,
     body,
     (url, kept) => {
       if (!canSendForm(form, action, url)) return "refused";
       if (url.origin === action.origin) return null;
-      if (kept == null || isSameOrigin(url.origin, appOrigin())) return { url };
+      if (kept == null) return { url };
       lostBody(url);
       return "refused";
     },

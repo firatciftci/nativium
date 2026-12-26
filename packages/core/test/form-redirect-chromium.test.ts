@@ -216,6 +216,38 @@ it.each(POSTS)(
   },
 );
 
+it("doesn't send the app's own form to another origin, whose answer it can't show", async () => {
+  const markup = `<form method="post" action="${other}/end"><input name="a" value="1"></form>`;
+  for (const isHandled of [false, true]) {
+    const app = launch(Counter, { url: `${origin}/app` });
+    const warnings = vi.spyOn(console, "warn").mockReturnValue();
+    const outside: Array<string> = [];
+    const answers: Array<string> = [];
+    Object.assign(nativeHost() ?? {}, {
+      openURL: (href: string) => {
+        outside.push(href);
+      },
+    });
+    if (isHandled) recordAnswers(answers);
+    try {
+      document.body.insertAdjacentHTML("beforeend", markup);
+      requests.length = 0;
+      document.forms[0]?.submit();
+      await vi.waitFor(() => {
+        expect(warnings).toHaveBeenCalledExactlyOnceWith(
+          expect.stringContaining(`A form wasn't sent to '${other}/end'`),
+        );
+        expect(answers).toEqual(isHandled ? ["refused"] : []);
+      }, 5000);
+      expect([requests, outside, location.pathname]).toEqual([[], [], "/app"]);
+    } finally {
+      handleFormPosts(() => null);
+      warnings.mockRestore();
+      await app.destroy();
+    }
+  }
+});
+
 it("never sends a share's data to another origin", async () => {
   const app = launch(Counter, { url: `${origin}/` });
   const outside: Array<string> = [];

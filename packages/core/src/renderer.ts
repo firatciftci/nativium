@@ -188,7 +188,7 @@ import {
 } from "./web/form-data.ts";
 import Forms from "./web/forms.native.ts";
 import { DOMRect, rectList } from "./web/geometry.ts";
-import { appOrigin, canSendForm, post } from "./web/load.ts";
+import { canSendForm, post } from "./web/load.ts";
 import MenuView from "./web/menu.native.ts";
 import { logError } from "./web/messaging.ts";
 import { isLocalURL } from "./web/page.ts";
@@ -8889,7 +8889,7 @@ async function postForm(
   const sent = await send();
   if (sent == null) return;
   const { url, response } = sent;
-  if (response != null || url.origin === appOrigin()) leave(url.href);
+  if (response != null) leave(url.href);
   else navigationHooks.leave?.(url.href, form);
 }
 
