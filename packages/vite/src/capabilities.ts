@@ -102,10 +102,19 @@ function calleeName(node: Node): string | null {
   return String(callee.property.name);
 }
 
+function isFunction(value: unknown): boolean {
+  return (
+    isNode(value) &&
+    (value.type === "ArrowFunctionExpression" ||
+      value.type === "FunctionExpression")
+  );
+}
+
 function isTagPosition(node: Node, parent: Node | null): boolean {
   if (parent?.type === "CallExpression")
     return (
       Array.isArray(parent.arguments) &&
+      !isFunction(parent.arguments[1]) &&
       (parent.arguments[0] === node ||
         (calleeName(parent) === "createElementNS" &&
           parent.arguments[1] === node))
