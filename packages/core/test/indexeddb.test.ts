@@ -230,6 +230,66 @@ it("keeps nothing from an aborted transaction or a failed upgrade", async () => 
   ).toEqual(["kept"]);
 });
 
+it("keeps the running transaction's writes when one that waits for the same store aborts", async () => {
+  const data = new HeadlessData();
+  const first = launch(data);
+  const db = await open(first, "waiting", 1, (connection) => {
+    connection.createObjectStore("items").put("old", 1);
+  });
+  const running = db.transaction("items", "readwrite");
+  const items = running.objectStore("items");
+  await done(items.put("new", 1));
+  const waiting = db.transaction("items", "readwrite");
+  waiting.objectStore("items").put("dropped", 1);
+  waiting.abort();
+  items.put("other", 2);
+  expect(await done(items.getAll())).toEqual(["new", "other"]);
+  await finished(running);
+  for (const globals of [first, launch(data)]) {
+    const again = await open(globals, "waiting");
+    expect(
+      await done(again.transaction("items").objectStore("items").getAll()),
+    ).toEqual(["new", "other"]);
+  }
+});
+
+it.each(["before it starts", "while it runs", "when its write fails"])(
+  "undoes an upgrade as a whole when it fails %s",
+  async (moment) => {
+    const data = new HeadlessData();
+    const first = launch(data);
+    const db = await open(first, "upgraded", 1, (connection) => {
+      connection.createObjectStore("items").put("kept", 1);
+    });
+    db.close();
+    const store = dataStore(data);
+    const upgrade = open(first, "upgraded", 2, (connection, transaction) => {
+      const items = transaction.objectStore("items");
+      items.createIndex("by_length", "length");
+      const written = items.put("dropped", 1);
+      connection.createObjectStore("extra").put("dropped", 1);
+      if (moment === "before it starts") transaction.abort();
+      else if (moment === "while it runs")
+        written.addEventListener("success", () => transaction.abort());
+      else
+        vi.spyOn(store, "write").mockImplementation(() => {
+          throw new Error("disk full");
+        });
+    });
+    await expect(upgrade).rejects.toThrow();
+    vi.restoreAllMocks();
+    for (const globals of [first, launch(data)]) {
+      const again = await open(globals, "upgraded");
+      expect(again.version).toBe(1);
+      expect([...again.objectStoreNames]).toEqual(["items"]);
+      const items = again.transaction("items").objectStore("items");
+      expect([...items.indexNames]).toEqual([]);
+      expect(await done(items.getAll())).toEqual(["kept"]);
+      again.close();
+    }
+  },
+);
+
 it("persists cursor updates, deletes, ranges, clears, renames, and dropped stores", async () => {
   const data = new HeadlessData();
   const first = launch(data);

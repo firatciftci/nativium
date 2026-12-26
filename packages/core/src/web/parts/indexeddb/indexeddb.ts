@@ -1460,7 +1460,8 @@ Object.assign(IDBTransaction.prototype, {
     const failure = failures.get(this);
     if (failure?.name === name && this.error?.message === "")
       this._error = failure;
-    persistence?.reset(this);
+    if (this._started || this.mode === "versionchange")
+      persistence?.reset(this);
   },
 });
 
