@@ -21,6 +21,7 @@ export default function nativium(
             plugins: [await loading],
             environments: {
               [NATIVE]: {
+                build: { copyPublicDir: true },
                 optimizeDeps: { entries: [`${src}/**/*.{jsx,tsx,vue,svelte}`] },
               },
             },

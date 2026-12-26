@@ -11,6 +11,7 @@ const items = ["Item 1", "Item 2"];
   </head>
   <body>
     <h1>Astro</h1>
+    <img src="/picture.svg" alt="" width="24" height="24" />
     <Counter client:load />
     <ul>{items.map((item) => <li>{item}</li>)}</ul>
     <a class="about" href="/about">About</a>

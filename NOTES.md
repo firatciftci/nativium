@@ -2796,6 +2796,7 @@ A staging build installs beside the production one when its app ID differs. The 
 - The bundled first page, its revalidation, and the refresh all go through `serverData`, so a release app shows its first page without a connection. A link to another page is a document navigation that reloads the app at the new URL, as for every multi-page app.
 - The workspace Vite moves to `^8.4.2`, which Astro 7.5.1 needs.
 - `frameworks/astro` (React islands on `@astrojs/node`) runs in development and in a release build on the headless host in `pnpm fast`. The app's release origin is Astro's preview server. In the device script, `astro preview` needs `--ignore-lock`, because Astro moves it to the background when it detects an agent.
+- Astro turns `build.copyPublicDir` off for the whole build and on for its own client environment, so the native build turns it on for itself. Without it, no file of the public folder was in the app.
 
 ### 2026-12-13: vertical-lr lines and vertical symbol markers
 
@@ -2956,6 +2957,7 @@ Prior art checked: the HTML standard's navigation, session history traversal, an
 - Because Nuxt's auto-import transform rewrote `setInterval` in `@nativium/core` when the package is a workspace link outside `node_modules`, the module excludes the core's folder.
 - Style requests with a query, such as Vue's `?vue&type=style&lang.css`, now become native style sheets like plain `.css` imports, instead of the `document.createElement("style")` that Vite injects in an IIFE build.
 - `frameworks/nuxt` runs in development and in a release build on the headless host in `pnpm fast`, with Nuxt's production server (`.output/server/index.mjs`) as the release origin.
+- Nuxt turns Vite's `publicDir` off, because Nitro serves the public files. `nativium:nuxt-public-files` copies what Nitro would serve into the app: the public folders of the app and its layers, and the ones that modules add. It leaves out folders inside `buildDir`, which hold the web build. `public-files.test.ts` checks all eight metaframework apps.
 
 ### 2026-12-13: TanStack Start on native
 

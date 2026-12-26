@@ -1,6 +1,8 @@
+import type { Nuxt } from "nuxt/schema";
 import type { Plugin } from "vite";
 import { nativium } from "@nativium/vite";
 import { CLIENT_TYPES, NATIVE } from "@nativium/vite/integration";
+import { cpSync, existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { defineNuxtModule, resolvePath } from "nuxt/kit";
@@ -45,6 +47,31 @@ function entryPlugin(entry: string, setup: () => string): Plugin {
   };
 }
 
+function publicFiles(nuxt: Nuxt): Plugin {
+  const folders: Array<{ dir: string; baseURL?: string }> = [];
+  nuxt.hook("nitro:init", (nitro) => {
+    folders.push(
+      ...nitro.options.publicAssets.filter(
+        ({ dir }) =>
+          !dir.startsWith(path.join(nuxt.options.buildDir, path.sep)),
+      ),
+    );
+  });
+  return {
+    name: "nativium:nuxt-public-files",
+    apply: "build",
+    applyToEnvironment: (environment) => environment.name === NATIVE,
+    writeBundle({ dir: out = "" }) {
+      for (const { dir, baseURL = "/" } of folders)
+        if (existsSync(dir))
+          cpSync(dir, path.join(out, baseURL), {
+            recursive: true,
+            force: false,
+          });
+    },
+  };
+}
+
 export default defineNuxtModule<Options>({
   meta: { name: "@nativium/nuxt", configKey: "nativium" },
   setup(options, nuxt) {
@@ -57,6 +84,7 @@ export default defineNuxtModule<Options>({
     nuxt.hook("prepare:types", ({ references }) => {
       references.push({ path: CLIENT_TYPES });
     });
+    const files = publicFiles(nuxt);
     nuxt.hook("vite:extend", async ({ config }) => {
       const entry = await resolvePath(path.join(nuxt.options.appDir, "entry"));
       const { app, runtimeConfig } = nuxt.options;
@@ -89,6 +117,7 @@ export default defineNuxtModule<Options>({
         ...(config.plugins ?? []),
         ...(await nativium(options)),
         entryPlugin(entry, setup),
+        files,
       ];
     });
   },
