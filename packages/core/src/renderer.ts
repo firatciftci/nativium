@@ -179,13 +179,8 @@ import {
   userActivation,
 } from "./web/events.ts";
 import Files from "./web/files.native.ts";
-import {
-  File,
-  FileList,
-  FORM_DATA,
-  FORM_ENTRIES,
-  FormData,
-} from "./web/form-data.ts";
+import { File, FileList, FormData } from "./web/form-data.ts";
+import { FORM_DATA, FORM_ENTRIES } from "./web/form-symbols.ts";
 import Forms from "./web/forms.native.ts";
 import { DOMRect, rectList } from "./web/geometry.ts";
 import { canSendForm, post } from "./web/load.ts";

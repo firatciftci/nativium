@@ -1,4 +1,5 @@
 import type { ReadableStream, TransformStream } from "web-streams-polyfill";
+import { FORM_DATA, FORM_ENTRIES } from "./form-symbols.ts";
 import { idl, slotted } from "./idl.ts";
 import { part } from "./parts.ts";
 
@@ -268,9 +269,6 @@ function entry(name: unknown, value: unknown, filename?: unknown): FormEntry {
     ),
   ];
 }
-
-export const FORM_ENTRIES = Symbol("formEntries");
-export const FORM_DATA = Symbol("formData");
 
 function isForm(
   value: unknown,

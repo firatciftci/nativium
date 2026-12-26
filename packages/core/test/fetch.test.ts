@@ -10,7 +10,8 @@ import {
   Request,
   Response,
 } from "#web/fetch";
-import { Blob, File, FORM_DATA, FORM_ENTRIES, FormData } from "#web/form-data";
+import { Blob, File, FormData } from "#web/form-data";
+import { FORM_DATA, FORM_ENTRIES } from "#web/form-symbols";
 import { TextDecoderStream } from "#web/streams";
 
 type Sent = {

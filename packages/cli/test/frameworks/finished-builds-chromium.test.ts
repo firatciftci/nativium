@@ -52,12 +52,6 @@ const WALKS: Record<string, Array<string>> = {
 };
 const KNOWN_DIFFERENCES: Record<string, Array<string>> = {
   "frameworks/next-web-build-error-page": ["next"],
-  "webapi/release-form-data": [
-    "own form",
-    "form",
-    "nuxt post",
-    "sveltekit post",
-  ],
   "webapi/form-answer-not-shown": ["astro post", "react-router post"],
   "webapi/navigation-asks-the-server": [
     "nuxt sign-in",
