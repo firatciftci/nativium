@@ -9,6 +9,7 @@ open class NativiumAppDelegate: UIResponder, UIApplicationDelegate {
   open func application(
     _ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil
   ) -> Bool {
+    _ = CookieCopy.shared
     NotificationResponses.shared.install()
     BackgroundSync.register()
     return true

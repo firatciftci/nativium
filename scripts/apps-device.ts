@@ -3,6 +3,7 @@ import type { Duplex } from "node:stream";
 import { Buffer } from "node:buffer";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import {
   cpSync,
   existsSync,
@@ -2528,7 +2529,7 @@ function find(folder: string, pattern: RegExp): string {
   throw new Error(`no ${String(pattern)} in ${folder}`);
 }
 
-function launchIos(cwd: string, port: number): () => void {
+function builtIos(cwd: string): { bundle: string; id: string } {
   const bundle = find(path.join(cwd, "dist/ios"), /\.app$/);
   const id = run("plutil", [
     "-extract",
@@ -2536,6 +2537,11 @@ function launchIos(cwd: string, port: number): () => void {
     "raw",
     path.join(bundle, "Info.plist"),
   ]).trim();
+  return { bundle, id };
+}
+
+function launchIos(cwd: string, port: number): () => void {
+  const { bundle, id } = builtIos(cwd);
   simctl(["install", udid ?? "", bundle]);
   simctl([
     "launch",
@@ -2615,6 +2621,78 @@ async function isWorkingOnPhone(
   }
 }
 
+async function hasKeptCookies(cwd: string, port: number): Promise<boolean> {
+  const target = driven(port);
+  const { id } = builtIos(cwd);
+  const lasting = "; Max-Age=3600; Path=/";
+  const gone = "; Max-Age=0; Path=/";
+  const server = createServer(({ url = "/", headers }, response) => {
+    const answers: Record<string, Array<string>> = {
+      "/before": [`removed=old${lasting}`, `replaced=old${lasting}`],
+      "/redirect": [`redirected=new${lasting}`],
+      "/last": [
+        `kept=new${lasting}`,
+        `removed=${gone}`,
+        `replaced=new${lasting}`,
+        "session=new; Path=/",
+        "short=new; Max-Age=2; Path=/",
+      ],
+    };
+    response.setHeader("access-control-allow-origin", headers.origin ?? "*");
+    response.setHeader("access-control-allow-credentials", "true");
+    response.setHeader("cache-control", "no-store");
+    response.setHeader(
+      "set-cookie",
+      answers[url] ?? (url === "/" ? [] : [`count=${url.slice(1)}${lasting}`]),
+    );
+    if (url === "/redirect") response.writeHead(302, { location: "/" });
+    response.end(headers.cookie ?? "");
+    if (url === "/before" || url === "/last") server.emit("changed");
+  });
+  const origin = `http://localhost:${await listen(server, "127.0.0.1")}`;
+  const get = (address: string): string =>
+    `await fetch("${origin}" + ${address}, { credentials: "include" })`;
+  const isHolding = async (expected: string): Promise<boolean> =>
+    isShowing(
+      target,
+      `((async () => { const sent = await (${get('"/"')}).text(); globalThis.held = [...new Set([document.cookie, sent].map((list) => list.split("; ").sort().join(" ")))].join(" | "); })(), String(globalThis.held))`,
+      expected,
+    );
+  const change = async (work: string): Promise<void> => {
+    const changed = once(server, "changed");
+    await target.read(`((async () => { ${work} })(), 1)`);
+    await changed;
+  };
+  try {
+    await change(
+      `document.cookie = "unwritten=old${lasting}"; document.cookie = "unstored=old${lasting}"; ${get('"/before"')};`,
+    );
+    if (
+      !(await isHolding("removed=old replaced=old unstored=old unwritten=old"))
+    )
+      return false;
+    await delay(5000);
+    await change(
+      `document.cookie = "written=new${lasting}"; document.cookie = "unwritten=${gone}"; await cookieStore.set({ name: "stored", value: "new", expires: Date.now() + 3600000 }); await cookieStore.delete("unstored"); ${get('"/redirect"')}; for (let count = 1; count <= 20; count += 1) ${get('"/" + count')}; ${get('"/last"')};`,
+    );
+    simctl(["launch", udid ?? "", "com.apple.Preferences"]);
+    await delay(300);
+    terminate(id);
+    await delay(2000);
+    launchIos(cwd, port);
+    const isKept = await isHolding(
+      "count=20 kept=new redirected=new replaced=new stored=new written=new | count=20 kept=new redirected=new replaced=new written=new",
+    );
+    say(
+      `  the cookies set and deleted just before the app went to the background and ended are ${isKept ? "right" : "WRONG"} at the next start`,
+    );
+    return isKept;
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+}
+
 async function phoneRelease(
   name: string,
   app: App,
@@ -2643,8 +2721,20 @@ async function phoneRelease(
       throw error;
     }
   const results = [
-    await isWorkingOnPhone(cwd, server, `${name} release`, async (port) =>
-      isWorking(app, driven(port), `${name} release checks`, server.log),
+    await isWorkingOnPhone(
+      cwd,
+      server,
+      `${name} release`,
+      async (port) =>
+        (await isWorking(
+          app,
+          driven(port),
+          `${name} release checks`,
+          server.log,
+        )) &&
+        (name !== "counter" ||
+          platform !== "ios" ||
+          (await hasKeptCookies(cwd, port))),
     ),
   ];
   if (app.routes) {

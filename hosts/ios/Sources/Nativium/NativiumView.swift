@@ -147,6 +147,7 @@ final class Answer<Value>: @unchecked Sendable {
   ) {
     CrashMonitor.begin()
     Backups.excludeCookies()
+    _ = CookieCopy.shared
     storageOrigin = origin
     windowId = window
     stores = [Storage.of(origin: origin), Storage.engine(origin: origin)]
@@ -955,6 +956,7 @@ final class Answer<Value>: @unchecked Sendable {
 
   @objc private func flushStorage() {
     for store in stores { store.flush() }
+    CookieCopy.shared.save()
   }
 
   private static func saveState() {
