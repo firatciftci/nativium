@@ -102,41 +102,24 @@ const VITE_CLIENT = modulePath("dev/vite-client");
 const PACKAGE_ROOT = path.posix.dirname(SOURCE_ROOT);
 const TYPESCRIPT = /\.[cm]?tsx?$/;
 const CSS_FILE = /\.(?:css|pcss|postcss|scss|sass|less|styl|stylus)$/;
-const INLINE_CSS = /^export default (".*")\s*(?:;\s*)?$/s;
 const CSS_MODIFIERS = new Set(["inline", "raw", "url", "direct"]);
+const CSS_AS_FILE = /[?&](?:raw|url)(?![\w-])/;
 const BARE = /^(?![./\0]|[a-z][\w+.-]*:)/i;
 
-function inlineRequest(id: string): string | null {
+function isSheet(id: string): boolean {
   const [file = id, query] = id.split("?", 2);
-  if (query == null) return CSS_FILE.test(file) ? `${file}?inline` : null;
-  const params = query.split("&");
-  const lang = params.at(-1) ?? "";
-  if (!CSS_FILE.test(lang) || params.some((param) => CSS_MODIFIERS.has(param)))
-    return null;
-  return `${file}?${[...params.slice(0, -1), "inline", lang].join("&")}`;
-}
-
-function withoutInline(request: string): string {
-  const [file = request, query = ""] = request.split("?", 2);
-  const params = query
-    .split("&")
-    .filter((param) => param !== "inline" && param !== "");
-  return params.length === 0 ? file : `${file}?${params.join("&")}`;
-}
-
-function isInlineCss(id: string): boolean {
-  const [file = id, query = ""] = id.split("?", 2);
+  if (query == null) return CSS_FILE.test(file);
   const params = query.split("&");
   return (
-    params.includes("inline") &&
-    (CSS_FILE.test(file) || CSS_FILE.test(params.at(-1) ?? ""))
+    CSS_FILE.test(params.at(-1) ?? "") &&
+    params.every((param) => !CSS_MODIFIERS.has(param))
   );
 }
 const DOCUMENT_MODULE = "virtual:nativium/document";
 const PREAMBLE_MODULE = "virtual:nativium/preamble";
 const PREAMBLE_PART = `${PREAMBLE_MODULE}-`;
 const SERVED = "\0nativium-served:";
-const INLINE_CSS_MODULE = "\0nativium-css:";
+const SHEET_MODULE = "\0nativium-css:";
 const NATIVE_CONDITIONS = [
   "nativium",
   "browser",
@@ -169,14 +152,6 @@ export function withoutComments(css: string): string {
   );
 }
 
-function sheetSource(css: string, id: string, isBuilt: boolean): string {
-  const styles = JSON.stringify(IMPORTED_STYLES);
-  if (isBuilt)
-    return `import { addBuiltStyle as __sn_style } from ${styles}; __sn_style(${css}, ${JSON.stringify(SHEET_HREF)});`;
-  const key = JSON.stringify(id);
-  return `import { removeStyle as __sn_remove, updateStyle as __sn_update } from ${styles}; __sn_update(${key}, ${css}); if (import.meta.hot) import.meta.hot.prune(() => __sn_remove(${key}));`;
-}
-
 export function nativeSheet(
   css: string,
   id: string,
@@ -184,8 +159,13 @@ export function nativeSheet(
 ): { code: string; meta: { nativium: { sheet: string } } } {
   const compiled = withPlatformMedia(css, true);
   const sheet = isBuilt ? withoutComments(compiled) : compiled;
+  const source = JSON.stringify(sheet);
+  const styles = JSON.stringify(IMPORTED_STYLES);
+  const key = JSON.stringify(id);
   return {
-    code: sheetSource(JSON.stringify(sheet), id, isBuilt),
+    code: isBuilt
+      ? `import { addBuiltStyle as __sn_style } from ${styles}; __sn_style(${source}, ${JSON.stringify(SHEET_HREF)});`
+      : `import { removeStyle as __sn_remove, updateStyle as __sn_update } from ${styles}; __sn_update(${key}, ${source}); if (import.meta.hot) import.meta.hot.prune(() => __sn_remove(${key}));`,
     meta: { nativium: { sheet } },
   };
 }
@@ -646,21 +626,23 @@ function nativeModules(): Plugin {
   return {
     name: "nativium:native-modules",
     enforce: "pre",
-    async resolveId(id, importer, options) {
-      if (
-        importer == null ||
-        importer.includes("?") ||
-        (inlineRequest(id) == null && (id.includes("?") || !BARE.test(id)))
-      )
-        return null;
-      const resolved = await this.resolve(id, importer, {
-        ...options,
-        skipSelf: true,
-      });
-      const request = resolved == null ? null : inlineRequest(resolved.id);
-      if (request == null) return null;
-      const file = path.posix.basename(request.split("?", 1)[0] ?? request);
-      return `${INLINE_CSS_MODULE}${encodeURIComponent(request)}/${file}.js`;
+    resolveId: {
+      order: "pre",
+      async handler(id, importer, options) {
+        if (
+          importer == null ||
+          this.environment.config.command !== "build" ||
+          (!isSheet(id) && (id.includes("?") || !BARE.test(id)))
+        )
+          return null;
+        const resolved = await this.resolve(id, importer, {
+          ...options,
+          skipSelf: true,
+        });
+        if (resolved == null || !isSheet(resolved.id)) return null;
+        const [file = resolved.id] = resolved.id.split("?", 1);
+        return `${SHEET_MODULE}${encodeURIComponent(resolved.id)}/${path.posix.basename(file)}.js`;
+      },
     },
     async load(id) {
       if (id.endsWith("/vite/dist/client/client.mjs")) {
@@ -677,21 +659,15 @@ function nativeModules(): Plugin {
           `export * from ${JSON.stringify(VITE_CLIENT)};`,
         ].join("\n");
       }
-      if (!id.startsWith(INLINE_CSS_MODULE)) return null;
-      const request = decodeURIComponent(
-        id.slice(INLINE_CSS_MODULE.length, id.lastIndexOf("/")),
+      if (!id.startsWith(SHEET_MODULE)) return null;
+      const file = decodeURIComponent(
+        id.slice(SHEET_MODULE.length, id.lastIndexOf("/")),
       );
-      const key = withoutInline(request);
-      if (this.environment.config.command !== "build")
-        return [
-          `import css from ${JSON.stringify(request)};`,
-          "if (import.meta.hot) import.meta.hot.accept();",
-          sheetSource("css", key, false),
-        ].join("\n");
-      const { code } = await this.load({ id: request });
-      const literal = INLINE_CSS.exec(code ?? "")?.[1];
-      if (literal == null) this.error(`${request} did not load as CSS text`);
-      return nativeSheet(JSON.parse(literal) as string, key, true);
+      const { code, meta } = await this.load({ id: file });
+      const css = builtSheet(meta);
+      if (css == null) this.error(`${file} did not load as CSS`);
+      const sheet = nativeSheet(css, file, true);
+      return { ...sheet, code: `${sheet.code}\n${code ?? ""}` };
     },
     renderChunk(code, chunk) {
       if (!code.includes(SHEET_HREF)) return null;
@@ -716,9 +692,7 @@ function nativeModules(): Plugin {
     generateBundle(_, bundle) {
       for (const chunk of Object.values(bundle)) {
         if (chunk.type !== "chunk") continue;
-        const injected = chunk.moduleIds.find(
-          (id) => inlineRequest(id) != null,
-        );
+        const injected = chunk.moduleIds.find((id) => isSheet(id));
         if (injected != null)
           this.error(
             `${chunk.fileName} would inject ${injected} with a <style> element before the native document exists`,
@@ -728,20 +702,36 @@ function nativeModules(): Plugin {
   };
 }
 
-function inlineCss(): Plugin {
+function compiledCss(): Plugin {
   return {
-    name: "nativium:inline-css",
-    enforce: "post",
-    transform(code, id) {
-      if (!isInlineCss(id)) return null;
-      const literal = INLINE_CSS.exec(code)?.[1];
-      if (literal == null) return null;
-      const css = JSON.parse(literal) as string;
+    name: "nativium:compiled-css",
+    transform(css, id) {
+      if (!isCSSRequest(id) || CSS_AS_FILE.test(id)) return null;
       if (!id.includes("/node_modules/"))
         warnUnsupported(this, unsupportedStylesheet(css));
-      if (this.environment.config.command !== "build") return null;
+      const isBuilt = this.environment.config.command === "build";
+      const sheet = isBuilt ? withoutComments(css) : css;
       return {
-        code: `export default ${JSON.stringify(withoutComments(css))};`,
+        code: sheet,
+        map: null,
+        ...(isSheet(id) && { meta: { nativium: { sheet } } }),
+      };
+    },
+  };
+}
+
+function testedCss(): Plugin {
+  return {
+    name: "nativium:tested-css",
+    enforce: "post",
+    transform(code, id) {
+      const { command, consumer } = this.environment.config;
+      if (command === "build" || consumer === "client" || !isSheet(id))
+        return null;
+      const css = builtSheet(this.getModuleInfo(id)?.meta);
+      if (css == null) return null;
+      return {
+        code: `${nativeSheet(css, id, false).code}\n${code}`,
         map: null,
       };
     },
@@ -1118,7 +1108,8 @@ export async function transformPlugins(
         nativeModules(),
         ...nativeSource(source),
         ...workerPlugins(workers),
-        inlineCss(),
+        compiledCss(),
+        testedCss(),
         lowerSyntax(),
         servedModules(),
         topLevelAwait(),

@@ -65,6 +65,10 @@ it("runs Nuxt in a release build, with its first route in the bundle and server 
       (code) => created.evaluate(code),
       (selector) => created.evaluate(tap(selector)),
     );
+    expect(
+      created.evaluate('getComputedStyle(document.querySelector("h1")).color'),
+      "the CSS that a Nuxt module adds as a template",
+    ).toBe("rgb(20, 83, 45)");
   } catch (error) {
     throw new Error(`${String(error)}\n${output.join("")}`, { cause: error });
   } finally {

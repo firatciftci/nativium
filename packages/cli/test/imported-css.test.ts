@@ -32,8 +32,18 @@ const PROBE = String.raw`JSON.stringify({
   ]),
   first: getComputedStyle(document.querySelector(".first")).color,
   second: getComputedStyle(document.querySelector(".second")).color,
+  named: ["#third", "#dash"].map((selector) => {
+    const element = document.querySelector(selector);
+    const { color, fontWeight } = getComputedStyle(element);
+    return [element.className, color, fontWeight];
+  }),
   edited: globalThis.edited,
 })`;
+
+const NAMED = [
+  [expect.stringMatching(/^_third_\S+ _base_\S+$/), "rgb(1, 2, 3)", "700"],
+  [expect.stringMatching(/^_with-dash_\S+$/), "rgb(4, 5, 6)", "400"],
+];
 
 const REMOVAL = `JSON.stringify((() => {
   const color = (selector) => getComputedStyle(document.querySelector(selector)).color;
@@ -138,6 +148,11 @@ it("puts CSS that the app's JS imports into the head as style elements, in devel
       [
         "style",
         "type=text/css",
+        `data-vite-dev-id=${root.replaceAll("\\", "/")}/names.module.css`,
+      ],
+      [
+        "style",
+        "type=text/css",
         `data-vite-dev-id=${root.replaceAll("\\", "/")}/first.css`,
       ],
       [
@@ -148,17 +163,18 @@ it("puts CSS that the app's JS imports into the head as style elements, in devel
     ],
     first: "rgb(18, 52, 86)",
     second: "rgb(101, 67, 33)",
+    named: NAMED,
     edited: ["3px", "7px"],
   });
   expect(chromiumResult[1]).toEqual([
     "rgb(18, 52, 86)",
     "rgb(0, 0, 0)",
-    3,
+    4,
     "rgb(18, 52, 86)",
     "rgb(101, 67, 33)",
     "rgb(18, 52, 86)",
     "rgb(0, 0, 0)",
-    2,
+    3,
     "rgb(0, 0, 0)",
     "rgb(0, 0, 0)",
     0,
@@ -181,6 +197,7 @@ it("links the CSS that the app's JS imports from the head of a release build", a
         ["style", null, expect.any(Array)],
         ["link", "/assets/*.css", expect.any(Array)],
       ],
+      named: NAMED,
       edited: ["3px", "7px"],
     });
     expect(chromiumResult[1]).toEqual([

@@ -1,0 +1,12 @@
+.base {
+  font-weight: 700;
+}
+
+.third {
+  composes: base;
+  color: rgb(1, 2, 3);
+}
+
+.with-dash {
+  color: rgb(4, 5, 6);
+}
