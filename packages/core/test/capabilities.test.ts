@@ -1,4 +1,5 @@
 import { scanCapabilities } from "@nativium/vite/internal/capabilities";
+import { globSync, readFileSync } from "node:fs";
 import { afterEach, expect, it } from "vitest";
 import {
   FAMILY_REPORTER,
@@ -6,7 +7,7 @@ import {
   LINKED_FAMILIES,
   useFamily,
 } from "#native/linked";
-import { part } from "#web/part-loader";
+import { part, PART_FAMILIES } from "#web/part-loader";
 
 afterEach(() => {
   Reflect.deleteProperty(globalThis, LINKED_FAMILIES);
@@ -203,4 +204,44 @@ it("names the family when a release build left out a part it never linked", () =
     /add "canvas" to capabilities\.include in nativium\(\)/,
   );
   Reflect.deleteProperty(globalThis, "__nativium");
+});
+
+const WEB = new URL("../src/web/", import.meta.url);
+const CHOSEN_BY_THE_PAGE = new Set(["canvas webgl", "canvas webgpu"]);
+
+function unlinkedUses(file: string): Array<string> {
+  const code = readFileSync(new URL(file, WEB), "utf8");
+  const owner = file.replace(/^parts\//, "").split(/[/.-]/, 1)[0] ?? "";
+  const parts = Object.entries(PART_FAMILIES);
+  const own = parts.find(([name]) => name === owner)?.[1] ?? [owner];
+  const isLinked = (names: ReadonlyArray<string>): boolean =>
+    own.every((family) => names.includes(family));
+  const reached = [...code.matchAll(/\bpart\("(\w+)"\)/g)]
+    .map(([, name = ""]) => name)
+    .filter((name) => !CHOSEN_BY_THE_PAGE.has(`${owner} ${name}`))
+    .filter((name) =>
+      parts.some(([other, names]) => other === name && !isLinked(names)),
+    );
+  const named = scanCapabilities(code, file)
+    .map(({ family }) => family)
+    .filter((family) => !own.includes(family))
+    .filter((family) => {
+      const holders = parts.filter(([, names]) => names.includes(family));
+      return (
+        holders.length > 0 && holders.every(([, names]) => !isLinked(names))
+      );
+    });
+  return [...new Set([...reached, ...named])].map(
+    (name) => `${file} uses ${name}`,
+  );
+}
+
+it("links what the engine's optional parts use themselves", () => {
+  const files = globSync("parts/**/*.ts", { cwd: WEB });
+  expect(files).toContain("parts/capture.ts");
+  expect(
+    [...files, "push.ts", "push-objects.ts"].flatMap((file) =>
+      unlinkedUses(file.replaceAll("\\", "/")),
+    ),
+  ).toEqual([]);
 });
