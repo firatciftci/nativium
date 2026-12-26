@@ -84,3 +84,17 @@ it("takes a package that holds an empty jar", () => {
   execFileSync("tar", ["-czf", archive, "-C", path.dirname(target), "."]);
   expect(filesNaming(archive)).toEqual(["package/path.txt"]);
 });
+
+it("tells our own build on a GitHub runner from Dawn's, whose release was built in the same home folder", () => {
+  const target = path.join(directory, "runner", "package");
+  mkdirSync(target, { recursive: true });
+  const dawn = "/home/runner/work/dawn/dawn/src/dawn/native/Buffer.cpp\0";
+  writeFileSync(path.join(target, "dawn.so"), dawn.repeat(2));
+  writeFileSync(
+    path.join(target, "ours.so"),
+    `${dawn}/home/runner/work/nativium/nativium/crates/gpu/src/lib.rs\0`,
+  );
+  const archive = path.join(directory, "runner.tgz");
+  execFileSync("tar", ["-czf", archive, "-C", path.dirname(target), "."]);
+  expect(filesNaming(archive, "/home/runner")).toEqual(["package/ours.so"]);
+});

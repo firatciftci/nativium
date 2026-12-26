@@ -47,6 +47,18 @@ function isZip(file: string): boolean {
   return [".aar", ".jar"].includes(path.extname(file));
 }
 
+const DAWN_RELEASE = Buffer.from("/home/runner/work/dawn/dawn/");
+
+function isNamed(contents: Buffer, text: string): boolean {
+  let at = contents.indexOf(text);
+  while (
+    at !== -1 &&
+    contents.subarray(at, at + DAWN_RELEASE.length).equals(DAWN_RELEASE)
+  )
+    at = contents.indexOf(text, at + 1);
+  return at !== -1;
+}
+
 export function filesNaming(
   archive: string,
   text: string = homedir(),
@@ -72,7 +84,7 @@ export function filesNaming(
       if (isZip(file))
         for (const inner of filesNaming(file, text))
           found.push(`${name}/${inner}`);
-      else if (readFileSync(file).includes(Buffer.from(text))) found.push(name);
+      else if (isNamed(readFileSync(file), text)) found.push(name);
     }
     return found;
   } finally {
