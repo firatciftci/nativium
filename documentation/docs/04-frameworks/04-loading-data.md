@@ -14,6 +14,8 @@ The build sends no cookies, so if the first page depends on who's signed in, the
 
 A page with `export const prerender = true` doesn't wait for your server either, since the build bundles the page's data with the app.
 
+The build bundles only server `load` data. If a universal `load` on the first page fetches one of your own routes, such as `/api/items`, that request always goes to your server, so the page waits for it and doesn't open without a connection. To bundle the data, load it in `+page.server.ts` instead.
+
 ## Offline data
 
 Without a connection, a page with a server `load` shows `+error.svelte`. To keep it working, let the app store its data with a `cache-control` header:
@@ -32,13 +34,22 @@ export const load: PageServerLoad = async ({ setHeaders }) => {
 ```
 
 - The app asks the server first. If the request fails, it uses the data it stored last time.
-- With `stale-while-revalidate`, the first screen shows the stored data right away and updates when the server responds.
+- With `stale-while-revalidate`, the first screen shows the stored data right away and updates when the server responds. After the number of seconds you set, the first screen shows the bundled data instead.
 
-By default, SvelteKit sends `no-store`, so the app doesn't store any responses. Keep this default for data that someone shouldn't see after signing out.
+The app stores a page's data only if its `cache-control` has both `private` and `stale-while-revalidate`. By default, SvelteKit sends `no-store`, so the app keeps nothing from your server. Each start then uses the data that `nativium build` bundled for the first page until your server responds. The build sends no cookies, so if the first page depends on who's signed in, that's the signed-out version.
 
-The app never stores an error, a page where it expects data (such as a sign-in page), or a response that was redirected to another origin.
+If the response differs from the data on the screen, the app requests it once more to update the page. Data that depends on who's signed in therefore takes two requests at every start. If the app stores it, the second request happens only when the data has changed since the last start.
+
+The app never stores an error, a page where it expects data (such as a sign-in page), a response that was redirected to another origin, or the response to a request with an `Authorization` header.
 
 If you enable caching, the app stores the 50 most recent responses and deletes them when a new version of the app starts.
+
+### Signing out
+
+The app doesn't know when someone signs out. If you send the header for data that belongs to an account, that data stays on the phone, and the next start can show it to whoever opens the app, even after they sign out or switch accounts. Your app has to prevent that in one of these ways:
+
+- Send the header only for data that everyone may see, and leave `no-store` on the rest.
+- After sign-out, request each stored page's data again, and have your server answer with status 401, or with status 200 and `no-store`. The app then deletes what it stored for that page. Don't answer with a redirect to a sign-in page, because the app may keep what it stored.
 
 ## From other servers
 

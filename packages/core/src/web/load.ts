@@ -346,7 +346,7 @@ export async function post(
 }
 
 export function isAppAnswer(
-  { ok, type, headers }: Response,
+  { ok, type, headers }: Pick<Response, "ok" | "type" | "headers">,
   types: Array<string> = [],
 ): boolean {
   return (

@@ -18,6 +18,16 @@ const CORE = new RegExp(
     .replaceAll(/[$()*+.?[\\\]^{|}]/g, String.raw`\$&`)}/`,
 );
 const SETUP = "virtual:nativium/nuxt-setup";
+const PAGE_DATA_TEST = `const isPageData = () => {
+  try {
+    const { _asyncData, _asyncDataPromises } = window.useNuxtApp();
+    return Object.entries(_asyncData).some(
+      ([key, data]) => data?.status.value === "pending" && _asyncDataPromises[key] == null,
+    );
+  } catch {
+    return false;
+  }
+};`;
 
 function entryPlugin(entry: string, setup: () => string): Plugin {
   return {
@@ -60,7 +70,10 @@ export default defineNuxtModule<Options>({
           `const root = document.createElement(${JSON.stringify(app.rootTag)});`,
           `root.id = ${JSON.stringify(app.rootAttrs.id ?? "__nuxt")};`,
           "document.body.append(root);",
+          PAGE_DATA_TEST,
           "serverData({",
+          "  match: isPageData,",
+          '  types: ["application/json"],',
           '  refresh: () => root.__vue_app__?.$nuxt.hooks.callHookParallel("app:data:refresh"),',
           "});",
         ].join("\n");

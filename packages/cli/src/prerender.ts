@@ -1,6 +1,7 @@
 import type { Routes } from "@nativium/core/internal/build";
 import type { Build, Origin } from "@nativium/vite/integration";
 import type { IncomingMessage } from "node:http";
+import { PAGE_DATA } from "@nativium/core/internal/build";
 import { HeadlessHost } from "@nativium/core/internal/dev";
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
@@ -41,7 +42,8 @@ export async function prerender(
     .update(readFileSync(main))
     .digest("hex")
     .slice(0, 16);
-  const responses: Routes["responses"] = {};
+  const answers: Routes["responses"] = {};
+  const asked = new Set<string>();
   const origin = await start(build);
   const target = new URL(origin.url).origin;
   const traffic = { pending: 0, last: 0, own: "" };
@@ -77,7 +79,7 @@ export async function prerender(
           answer.status === 200 &&
           !BINARY.test(type)
         )
-          responses[route] = {
+          answers[route] = {
             status: 200,
             headers: kept,
             body: body.toString("utf8"),
@@ -112,6 +114,10 @@ export async function prerender(
       const next = performance.eventLoopUtilization();
       const isBusy =
         traffic.pending > 0 || traffic.last >= tick || host.pendingRequests > 0;
+      const keys = JSON.parse(
+        String(host.evaluate(`JSON.stringify(globalThis.${PAGE_DATA} ?? [])`)),
+      ) as Array<string>;
+      for (const key of keys) asked.add(key);
       quiet = isBusy ? 0 : quiet + next.idle - usage.idle;
       usage = next;
     }
@@ -121,5 +127,10 @@ export async function prerender(
     await new Promise((resolve) => proxy.close(resolve));
     await origin.close();
   }
-  return { id, responses };
+  return {
+    id,
+    responses: Object.fromEntries(
+      Object.entries(answers).filter(([key]) => asked.has(key)),
+    ),
+  };
 }

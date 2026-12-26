@@ -2,12 +2,29 @@ import { serverData } from "@nativium/core/integration";
 import { loadAppPage, showPage } from "@nativium/core/internal/navigation";
 import { hydrateAfter, load, register } from "./islands.ts";
 
+const pages = new Set<string>();
+const shown = { path: "" };
+
+function isPageData({ href }: URL): boolean {
+  return (
+    pages.has(href) ||
+    [...document.querySelectorAll("link")].some(
+      (link) => link.rel === "stylesheet" && link.href === href,
+    )
+  );
+}
+
 async function show(runtime: Array<string>): Promise<void> {
-  const page = await loadAppPage(new URL(location.href), fetch);
+  shown.path = location.pathname;
+  const page = await loadAppPage(new URL(location.href), async (url, init) => {
+    pages.add(new URL(url).href);
+    return fetch(url, init);
+  });
   if (page.kind === "outside") location.assign(page.url);
   if (page.kind !== "engine") return;
   if (page.url.href !== location.href)
     history.replaceState(history.state, "", page.url);
+  shown.path = page.url.pathname;
   const { promise, resolve } = Promise.withResolvers<string | null>();
   hydrateAfter(promise);
   const found = { own: 0, allowed: 0, nonce: "" };
@@ -34,6 +51,13 @@ export function start(
   register(table, fallback);
   Reflect.set(globalThis, "Astro", directives);
   const runtime = scripts.map((script) => script.trim());
-  serverData({ refresh: async () => show(runtime) });
+  serverData({
+    match: isPageData,
+    types: ["text/html", "text/css"],
+    refresh: async ({ pathname }) => {
+      if ([shown.path, pathname].includes(location.pathname))
+        await show(runtime);
+    },
+  });
   void show(runtime);
 }

@@ -3,7 +3,56 @@ import { StartClient } from "@tanstack/react-start/client";
 import { createElement } from "react";
 import { createRoot } from "react-dom/client";
 
-type Router = { invalidate: () => Promise<void> };
+type Run = (...args: Array<unknown>) => unknown;
+type RouteOptions = { beforeLoad?: Run; loader?: Run | { handler?: Run } };
+type Router = {
+  invalidate: () => Promise<void>;
+  routesById: Record<string, { options: RouteOptions }>;
+};
+type StartOptions = { serverFns?: { fetch?: typeof fetch } };
+
+const running = { loader: false, pageFetch: false };
+
+function during<Args extends Array<unknown>, Result>(
+  phase: keyof typeof running,
+  run: (...args: Args) => Result,
+): (...args: Args) => Result {
+  return (...args) => {
+    running[phase] = true;
+    try {
+      return run(...args);
+    } finally {
+      running[phase] = false;
+    }
+  };
+}
+
+function markLoaders({ routesById }: Router): void {
+  for (const { options } of Object.values(routesById)) {
+    const { beforeLoad, loader } = options;
+    if (beforeLoad != null) options.beforeLoad = during("loader", beforeLoad);
+    if (typeof loader === "function") options.loader = during("loader", loader);
+    else if (loader?.handler != null)
+      options.loader = { ...loader, handler: during("loader", loader.handler) };
+  }
+}
+
+function onGlobal<Value>(
+  name: string,
+  read: (value: Value | undefined) => Value | undefined,
+  written: (value: Value) => void,
+): void {
+  let current: Value | undefined;
+  Object.defineProperty(globalThis, name, {
+    configurable: true,
+    enumerable: true,
+    get: () => read(current),
+    set(value: Value) {
+      written(value);
+      current = value;
+    },
+  });
+}
 
 export function startTanStack(): void {
   Reflect.set(globalThis, "$_TSR", {
@@ -12,13 +61,30 @@ export function startTanStack(): void {
     initialized: false,
     h() {},
   });
-  serverData({
-    refresh: async () => {
-      const router = Reflect.get(globalThis, "__TSR_ROUTER__") as
-        | Router
-        | undefined;
-      await router?.invalidate();
+  let router: Router | null = null;
+  onGlobal<Router>(
+    "__TSR_ROUTER__",
+    (value) => value,
+    (value) => {
+      router = value;
+      markLoaders(value);
     },
+  );
+  onGlobal<StartOptions>(
+    "__TSS_START_OPTIONS__",
+    (options) => {
+      if (!running.loader) return options;
+      const { serverFns } = options ?? {};
+      const pageFetch = during("pageFetch", serverFns?.fetch ?? fetch);
+      return { ...options, serverFns: { ...serverFns, fetch: pageFetch } };
+    },
+    () => {},
+  );
+  serverData({
+    match: (_, headers) => running.pageFetch && headers.has("x-tsr-serverfn"),
+    types: ["application/json"],
+    headers: /^x-tss-/u,
+    refresh: async () => router?.invalidate(),
   });
   createRoot(document).render(createElement(StartClient));
 }

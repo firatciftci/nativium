@@ -137,7 +137,12 @@ export async function startReactRouter(
       },
     },
   });
-  serverData({ refresh: async () => router.revalidate() });
+  serverData({
+    match: ({ pathname }) => pathname.endsWith(".data"),
+    types: ["text/x-script"],
+    headers: /^x-remix-/u,
+    refresh: async () => router.revalidate(),
+  });
   router.initialize();
   if (!router.state.initialized)
     await new Promise<void>((resolve) => {

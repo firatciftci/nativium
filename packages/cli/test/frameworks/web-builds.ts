@@ -61,6 +61,24 @@ export const APPS: Record<
   vue: { title: "Vue" },
 };
 
+export function serveBuilt(
+  name: string,
+  app: string,
+): ReturnType<typeof webServer> {
+  const server = APPS[name]?.server;
+  return webServer(
+    app,
+    server?.args ?? [...PREVIEW, "--outDir", "."],
+    server?.script == null
+      ? {}
+      : {
+          script: path.join(app, server.script),
+          variables: { PORT: "0", HOST: "127.0.0.1" },
+          isAnnounced: true,
+        },
+  );
+}
+
 export async function serveWebBuild(
   name: string,
 ): Promise<{
@@ -72,17 +90,7 @@ export async function serveWebBuild(
   const server = APPS[name]?.server;
   const build = await releaseBuild(path.join(FRAMEWORKS, name));
   const app = path.join(build, server == null ? "web" : "app");
-  const { child, output, started } = webServer(
-    app,
-    server?.args ?? [...PREVIEW, "--outDir", "."],
-    server?.script == null
-      ? {}
-      : {
-          script: path.join(app, server.script),
-          variables: { PORT: "0", HOST: "127.0.0.1" },
-          isAnnounced: true,
-        },
-  );
+  const { child, output, started } = serveBuilt(name, app);
   try {
     const url = await started;
     const origin = url.replace("0.0.0.0", "127.0.0.1");

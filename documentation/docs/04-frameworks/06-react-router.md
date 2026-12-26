@@ -50,6 +50,18 @@ A release app shows its first page right away, even without a connection. It the
 
 When you run `nativium build`, Nativium opens the first page against your production build and bundles the page's `.data` responses with the app. The build sends no cookies, so if the first page depends on who's signed in, the app shows the signed-out version until your server responds.
 
+By default, the app keeps nothing from your server on the phone, so every start uses the bundled version until your server responds. If the response differs from the version on the screen, the app requests it once more to update the page, so a page that depends on who's signed in takes two requests at every start. To start with the last response instead, and to have it without a connection, send it with this header:
+
+```
+cache-control: private, max-age=0, stale-while-revalidate=86400
+```
+
+The second request then happens only when the response has changed since the last start.
+
+That response then stays on the phone after someone signs out, and the next start can show it to whoever opens the app. If it belongs to an account, your app [has to handle sign-out itself](loading-data#signing-out).
+
+Requests that your own code sends with `fetch` always go to your server.
+
 ## What's different on the phone
 
 - `app/entry.client.tsx` doesn't run on the phone, because the app starts from React Router's own client.

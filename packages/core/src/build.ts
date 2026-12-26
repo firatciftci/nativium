@@ -22,7 +22,7 @@ export { forwardSlashes, modulePath, SOURCE_ROOT } from "./modules.ts";
 export * from "./native/codegen.ts";
 export { transformSpec } from "./native/generate-js.ts";
 export * from "./native/output.ts";
-export { ROUTES, type Routes } from "./routes.ts";
+export { PAGE_DATA, ROUTES, type Routes } from "./routes.ts";
 export {
   buildScript,
   cached,

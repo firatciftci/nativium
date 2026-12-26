@@ -94,26 +94,30 @@ export function registerModules(
 
 ## serverData
 
-Serves the responses that the release build recorded for the app's first page and stores server data for offline use. The framework's native entry calls it before the framework sends its first request.
+Serves the page data that the release build recorded for the app's first page and stores page data for offline use. The framework's native entry calls it before the framework sends its first request.
 
-While the app is still on the page it launched on, the first request for a recorded URL gets the recorded response immediately. The app requests the same URL from the server in the background. If the response differs, the app stores the new response and calls `refresh` to reload the framework's data. The reload uses the new response without another request.
+While the app is still on the page it launched on, the first request for a recorded URL gets the recorded response immediately. The app requests the same URL from the server in the background. If the response differs, or is now a 401, 403, 404, or 410, the app calls `refresh` with the request's URL to reload the framework's data, even if the app has moved to another page. The reload requests the URL again. The background response is neither handed to it nor stored, because someone may have signed out since the app asked for it. If the reload doesn't request the same URL and the response may be stored, the app requests that URL once more, so that the next start has the new data.
 
-`match` selects which other same-origin `GET` requests to keep. The app stores their responses unless the server sends `no-store`. If the network fails, the app uses a stored response. At launch, it shows a stored response if it's still within its `stale-while-revalidate` window.
+`match` says which same-origin `GET` requests ask for the framework's page data. It gets the request's URL and headers. The build records only these requests, and the app stores only their responses. Requests that the app's own code sends must not match, because they always go to the server. So does a request with an `Authorization` header, whether it matches or not.
 
-The app doesn't store or show at launch a response with an error status, a response that was redirected to another origin, or a response of the wrong type. The right types are those in `types` and, for a recorded URL, the type of the recorded response. The code that sent the request still gets the response.
+The app stores a response only if its `cache-control` has `private` and `stale-while-revalidate`, and neither `public` nor `s-maxage`, because a server can pick one of several shared pages by cookie. `isForEveryone` names the URLs whose responses are the same for everyone, such as SvelteKit's `env.js`. The app stores those unless they have `no-store`, and uses them at the next launch without calling `refresh`. If the network fails, the app uses a stored response. At launch, it shows a stored response if it's still within its `stale-while-revalidate` window, and otherwise the recorded one. A 401, 403, 404, or 410 deletes the stored response. When a request to your server that isn't a `GET` ends, the app doesn't store responses to requests that it sent before that and that are still running. The app stores only the headers it needs to use the response again: the type, the `cache-control`, the security policies, and the ones that `headers` matches.
+
+Apart from those four, the app doesn't store or show at launch a response with an error status, a response that was redirected to another origin, or a response of the wrong type. The right types are those in `types` and, for a recorded URL, the type of the recorded response. The code that sent the request still gets the response.
 
 `version` identifies the build that the stored responses belong to. By default, the name changes with every build.
 
-SvelteKit's integration passes a test for `__data.json` requests as `match`, their two media types as `types`, and `invalidateAll` as `refresh`.
+SvelteKit's integration passes a test for the requests that SvelteKit's client sends as `match`, the two media types of `__data.json` as `types`, and `invalidateAll` as `refresh`.
 
 <!-- generated: integration-serverData -->
 
 ```ts
 export function serverData(options: {
-  match?: (url: URL) => boolean;
+  match: (url: URL, headers: Headers) => boolean;
+  isForEveryone?: (url: URL) => boolean;
   types?: Array<string>;
+  headers?: RegExp;
   version?: string;
-  refresh: () => Promise<void> | void;
+  refresh: (url: URL) => Promise<void> | void;
 }): void;
 ```
 

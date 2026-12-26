@@ -68,6 +68,18 @@ An app can use what vinext supports, including:
 
 vinext leaves some of Next.js out — webpack loaders and AMP, for example — and its support for Cache Components isn't complete. Run `vinext check` in your app to see what it uses that vinext doesn't support, or read [what vinext doesn't support](https://github.com/cloudflare/vinext#whats-not-supported-and-wont-be).
 
+By default, the app keeps nothing from your server on the phone, so every start uses the bundled version until your server responds. If the response differs from the version on the screen, the app requests it once more to update the page, so a page that depends on who's signed in takes two requests at every start. To start with the last response instead, and to have it without a connection, send it with this header:
+
+```
+cache-control: private, max-age=0, stale-while-revalidate=86400
+```
+
+If the response has changed since the last start, the app then makes three requests: one that finds the change, one that updates the page, and one that it stores for the next start. Otherwise, it makes one.
+
+That response then stays on the phone after someone signs out, and the next start can show it to whoever opens the app. If it belongs to an account, your app [has to handle sign-out itself](loading-data#signing-out).
+
+Requests that your own code sends with `fetch` always go to your server.
+
 ## What's different on the phone
 
 - The server renders no HTML for a phone, so the app renders every page itself, as a browser does after a client-side navigation.

@@ -167,7 +167,7 @@ const GENERATED = new Set([
   ".nativium",
 ]);
 
-const CACHES = new Set([".astro", ".cache", ".vite", ".vite-temp"]);
+const CACHES = new Set(["$app", ".astro", ".cache", ".vite", ".vite-temp"]);
 
 export function copyApp(app: string, copy: string): void {
   cpSync(app, copy, {

@@ -28,7 +28,7 @@ it("asks only the app's own server, whatever host a request path names", async (
   const outDir = mkdtempSync(path.join(os.tmpdir(), "nativium-prerender-"));
   writeFileSync(
     path.join(outDir, "main.js"),
-    'const own = __nativium.baseURL; __nativium.request(1, "GET", own + "start?" + own, [], null, false);',
+    'globalThis.__nativium_page_data = []; const own = __nativium.baseURL; __nativium.request(1, "GET", own + "start?" + own, [], null, false);',
   );
   const reached: Array<string> = [];
   const other = createServer((request, response) => {
@@ -74,7 +74,7 @@ it("asks only the app's own server, whatever host a request path names", async (
     expect(answers).toHaveLength(9);
     expect(reached).toEqual([]);
     expect(own).toContain(`//${host}/a`);
-    expect(responses[`//${host}/a`]?.body).toBe("own");
+    expect(responses).toEqual({});
     expect(answers.filter((answer) => answer.includes("other"))).toEqual([]);
   } finally {
     other.close();

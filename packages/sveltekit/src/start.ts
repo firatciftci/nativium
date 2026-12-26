@@ -167,8 +167,12 @@ async function submit(form: FormPost, kit: Kit): Promise<void> {
 export async function startKit(kit: Kit, payload: Payload): Promise<void> {
   servePrefetches();
   const ready = Promise.withResolvers<void>();
+  const folder = `${payload.base}/${payload.appDir}`;
+  const isEnv = ({ pathname }: URL): boolean => pathname === `${folder}/env.js`;
   serverData({
-    match: isData,
+    match: (url) =>
+      isData(url) || isEnv(url) || url.pathname.startsWith(`${folder}/remote/`),
+    isForEveryone: isEnv,
     types: DATA_TYPES,
     version: payload.version,
     refresh: async () => {

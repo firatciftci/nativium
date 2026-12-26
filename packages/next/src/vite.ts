@@ -107,7 +107,12 @@ function modulesOf(
     [DATA]: [
       'import { serverData } from "@nativium/core/integration";',
       'import { appRouterInstance } from "vinext/shims/app-router-navigation";',
-      "serverData({ refresh: () => appRouterInstance.refresh() });",
+      "serverData({",
+      '  match: (_, headers) => headers.get("rsc") === "1",',
+      '  types: ["text/x-component"],',
+      "  headers: /^x-(?:nextjs|vinext)-/iu,",
+      "  refresh: () => appRouterInstance.refresh(),",
+      "});",
     ],
     [PAGES]: [
       `import "${PAGES_ENTRY}";`,

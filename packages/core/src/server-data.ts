@@ -1,39 +1,80 @@
 import type { HostStorage } from "./host.ts";
 import type { Recorded, Routes } from "./routes.ts";
 import { nativeHost } from "./connection.ts";
-import { ROUTES } from "./routes.ts";
+import { PAGE_DATA, ROUTES } from "./routes.ts";
 import { redirectTargetOf } from "./web/fetch.ts";
 import { appOrigin, isAppAnswer } from "./web/load.ts";
 import { essenceOf } from "./web/page.ts";
 
 type Entry = Recorded & { version: string; time: number };
+type Verdict = "keep" | "drop" | "ignore";
+type Sent = {
+  response: Response;
+  verdict: Verdict;
+  isKept: boolean;
+  isLatest: () => boolean;
+  keep: (body: string) => void;
+};
 
 const LIMIT = 50;
+const DENIED = new Set([401, 403]);
+const GONE = new Set([404, 410]);
+const REPLAYED =
+  /^(?:cache-control|content-(?:type|security-policy(?:-report-only)?)|x-(?:content-type|frame)-options)$/iu;
 
-function bundledRoutes(): Routes {
-  const routes = Reflect.get(globalThis, ROUTES) as Routes | undefined;
-  return routes ?? { id: "", responses: {} };
+function bundledRoutes(): Routes | null {
+  return (Reflect.get(globalThis, ROUTES) as Routes | undefined) ?? null;
 }
 
-function load(store: HostStorage | null, version: string): Map<string, Entry> {
-  const entries = new Map<string, Entry>();
-  if (store == null) return entries;
+function parsed(store: HostStorage): Map<string, Entry | null> {
+  const entries = new Map<string, Entry | null>();
   let stored: Record<string, unknown> = {};
   try {
     stored = JSON.parse(store.load() || "{}") as Record<string, unknown>;
   } catch {}
   for (const [key, value] of Object.entries(stored)) {
     if (key.startsWith("nativium:")) continue;
+    entries.set(key, null);
     try {
       const entry = JSON.parse(String(value)) as Entry;
-      if (entry.version === version && Array.isArray(entry.headers)) {
-        entries.set(key, entry);
-        continue;
-      }
+      if (Array.isArray(entry.headers)) entries.set(key, entry);
     } catch {}
-    store.set(key, null);
   }
   return entries;
+}
+
+function storedAnswers(
+  store: HostStorage | null,
+  version: string,
+): {
+  entries: () => Map<string, Entry>;
+  write: (key: string, entry: Entry | null) => void;
+  writesElsewhere: () => number;
+} {
+  let known = new Map<string, Entry>();
+  let seen: number | null = null;
+  let writes = 0;
+  const count = (): number => store?.version?.() ?? writes;
+  const write = (key: string, entry: Entry | null): void => {
+    if (store == null) return;
+    const before = count();
+    writes += 1;
+    store.set(key, entry == null ? null : JSON.stringify(entry));
+    if (seen !== before) return;
+    seen += 1;
+    if (entry == null) known.delete(key);
+    else known.set(key, entry);
+  };
+  const entries = (): Map<string, Entry> => {
+    if (store == null || seen === count()) return known;
+    seen = count();
+    known = new Map();
+    for (const [key, entry] of parsed(store))
+      if (entry?.version === version) known.set(key, entry);
+      else write(key, null);
+    return known;
+  };
+  return { entries, write, writesElsewhere: () => count() - writes };
 }
 
 function control({ headers }: Recorded): string {
@@ -60,10 +101,17 @@ function isServableStale(entry: Entry): boolean {
   );
 }
 
-function isStorable(response: Response): boolean {
+function isStorable(
+  { status, headers }: Response,
+  isForEveryone: boolean,
+): boolean {
+  const value = headers.get("cache-control") ?? "";
+  if (status !== 200 || /\bno-store\b/i.test(value)) return false;
   return (
-    response.status === 200 &&
-    !/no-store/i.test(response.headers.get("cache-control") ?? "")
+    isForEveryone ||
+    (/\bprivate\b/i.test(value) &&
+      /\bstale-while-revalidate\b/i.test(value) &&
+      !/\b(?:public|s-maxage)\b/i.test(value))
   );
 }
 
@@ -72,24 +120,47 @@ function replay({ status, headers, body }: Recorded): Response {
 }
 
 export function serverData({
-  match = () => false,
+  match,
+  isForEveryone = () => false,
   types = [],
+  headers: replayed,
   version,
   refresh,
 }: {
-  match?: (url: URL) => boolean;
+  match: (url: URL, headers: Headers) => boolean;
+  isForEveryone?: (url: URL) => boolean;
   types?: Array<string>;
+  headers?: RegExp;
   version?: string;
-  refresh: () => Promise<void> | void;
+  refresh: (url: URL) => Promise<void> | void;
 }): void {
-  const { id, responses } = bundledRoutes();
+  const bundle = bundledRoutes();
+  const { id, responses } = bundle ?? { id: "", responses: {} };
+  const asked = (Reflect.get(globalThis, PAGE_DATA) ?? []) as Array<string>;
+  if (bundle == null) Reflect.set(globalThis, PAGE_DATA, asked);
   const store = nativeHost()?.cache ?? null;
   const network = fetch;
   const current = version ?? id;
-  const entries = load(store, current);
-  const fresh = new Map<string, Response>();
+  const { entries, write, writesElsewhere } = storedAnswers(store, current);
+  const atStart = new Map(entries());
   const served = new Set<string>();
+  const sent = new Map<string, number>();
+  const answered = new Map<string, number>();
   const launch = location.href;
+  let changes = 0;
+
+  const isShared = (key: string): boolean =>
+    isForEveryone(new URL(key, location.origin));
+
+  const canChangeServer = (
+    input: RequestInfo | URL,
+    init?: RequestInit,
+  ): boolean => {
+    const request = input instanceof Request ? input : null;
+    const method = init?.method ?? request?.method ?? "GET";
+    const url = URL.parse(request?.url ?? String(input), location.href);
+    return method.toUpperCase() !== "GET" && url?.origin === location.origin;
+  };
 
   const keyOf = (
     input: RequestInfo | URL,
@@ -100,116 +171,148 @@ export function serverData({
     if (method.toUpperCase() !== "GET") return null;
     const url = new URL(request?.url ?? String(input), location.href);
     if (url.origin !== location.origin) return null;
+    const headers = new Headers(init?.headers ?? request?.headers);
+    if (headers.has("authorization") || !match(url, headers)) return null;
     const key = url.pathname + url.search;
-    return responses[key] != null || match(url) ? key : null;
+    if (bundle == null) asked.push(key);
+    return key;
   };
 
-  const isExpected = (key: string, response: Response): boolean => {
-    const type = responses[key]?.headers.find(
+  const verdictOf = (key: string, response: Response): Verdict => {
+    const { ok: isOk, status, type, headers } = response;
+    const target = redirectTargetOf(response);
+    if (target != null)
+      return URL.parse(target.location, launch)?.origin === appOrigin()
+        ? "drop"
+        : "ignore";
+    const recorded = responses[key]?.headers.find(
       ([name]) => name.toLowerCase() === "content-type",
     )?.[1];
-    return isAppAnswer(
-      response,
-      type == null ? types : [...types, essenceOf(type)],
-    );
-  };
-
-  const forget = (key: string): void => {
-    entries.delete(key);
-    store?.set(key, null);
+    const allowed = recorded == null ? types : [...types, essenceOf(recorded)];
+    const isDenied = DENIED.has(status);
+    const isGone = isDenied || GONE.has(status);
+    if (
+      !isAppAnswer(
+        { ok: isOk || isGone, type, headers },
+        isDenied ? [] : allowed,
+      )
+    )
+      return "ignore";
+    return isGone ? "drop" : "keep";
   };
 
   const save = (key: string, response: Response, body: string): void => {
-    if (store == null) return;
-    if (!isStorable(response)) {
-      if (response.status === 200 && entries.has(key)) forget(key);
-      return;
-    }
-    const headers: Array<[string, string]> = [...response.headers];
+    const headers = [...response.headers].filter(
+      ([name]) => REPLAYED.test(name) || replayed?.test(name) === true,
+    );
     const entry = { version: current, status: 200, headers, body };
-    const stored = { ...entry, time: Date.now() };
-    entries.set(key, stored);
-    store.set(key, JSON.stringify(stored));
-    if (entries.size <= LIMIT) return;
+    write(key, { ...entry, time: Date.now() });
+    const all = entries();
+    if (all.size <= LIMIT) return;
     let oldest: [string, Entry] | null = null;
-    for (const item of entries)
+    for (const item of all)
       if (oldest == null || item[1].time < oldest[1].time) oldest = item;
-    if (oldest != null) forget(oldest[0]);
+    if (oldest != null) write(oldest[0], null);
   };
 
-  const revalidate = (
+  const send = async (
+    key: string,
+    input: RequestInfo | URL,
+    init?: RequestInit,
+  ): Promise<Sent> => {
+    const turn = (sent.get(key) ?? 0) + 1;
+    sent.set(key, turn);
+    const before = writesElsewhere();
+    const changesBefore = changes;
+    const response = await network(input, init);
+    const verdict = verdictOf(key, response);
+    const isKept = verdict === "keep" && isStorable(response, isShared(key));
+    if (turn > (answered.get(key) ?? 0)) {
+      answered.set(key, turn);
+      if (verdict !== "ignore" && !isKept) write(key, null);
+    }
+    return {
+      response,
+      verdict,
+      isKept,
+      isLatest: () => sent.get(key) === turn,
+      keep(body) {
+        if (
+          isKept &&
+          changesBefore === changes &&
+          answered.get(key) === turn &&
+          before === writesElsewhere()
+        )
+          save(key, response, body);
+      },
+    };
+  };
+
+  const revalidate = async (
     key: string,
     shown: Recorded,
-    request: Promise<Response>,
-  ): void => {
-    void (async () => {
-      const response = await request;
-      const target = redirectTargetOf(response);
-      const isMoved =
-        target != null &&
-        URL.parse(target.location, launch)?.origin === appOrigin();
-      if (!isMoved && !isExpected(key, response)) return;
-      const body = isMoved ? null : await response.text();
-      if (body != null) save(key, response, body);
-      if (body === shown.body || location.href !== launch) return;
-      fresh.set(
-        key,
-        body == null
-          ? response
-          : new Response(body, {
-              status: response.status,
-              statusText: response.statusText,
-              headers: response.headers,
-            }),
-      );
+    input: RequestInfo | URL,
+    init: RequestInit,
+  ): Promise<void> => {
+    const answer = await send(key, input, init);
+    if (answer.verdict === "ignore") return;
+    const body =
+      answer.verdict === "keep" ? await answer.response.text() : null;
+    if (body != null && (isShared(key) || body === shown.body))
+      answer.keep(body);
+    else if (!isShared(key))
       try {
-        await refresh();
+        await refresh(new URL(key, location.origin));
       } finally {
-        fresh.delete(key);
+        if (answer.isKept && answer.isLatest()) {
+          const { response, isKept, keep } = await send(key, input, init);
+          if (isKept) keep(await response.text());
+        }
       }
-    })().catch(() => {});
   };
 
   const launched = (key: string): Recorded | null => {
     if (location.href !== launch || served.has(key)) return null;
-    const entry = entries.get(key);
-    const bundled = responses[key];
-    if (entry != null && (bundled != null || isServableStale(entry)))
+    const entry = atStart.get(key);
+    if (
+      entry != null &&
+      entry.time === entries().get(key)?.time &&
+      (isShared(key) || isServableStale(entry))
+    )
       return entry;
-    return bundled ?? null;
+    return responses[key] ?? null;
   };
 
   const cached: typeof fetch = async (input, init) => {
+    if (canChangeServer(input, init)) {
+      changes += 1;
+      try {
+        return await network(input, init);
+      } finally {
+        changes += 1;
+      }
+    }
     const key = keyOf(input, init);
     if (key == null) return network(input, init);
-    const answer = fresh.get(key);
-    if (answer != null) {
-      fresh.delete(key);
-      return answer;
-    }
     const shown = launched(key);
     if (shown != null) {
       served.add(key);
-      revalidate(key, shown, network(input, init));
+      void revalidate(key, shown, input, { ...init, signal: null }).catch(
+        () => {},
+      );
       return replay(shown);
     }
     try {
-      const response = await network(input, init);
-      if (!isExpected(key, response)) return response;
-      if (!isStorable(response)) {
-        save(key, response, "");
-        return response;
-      }
-      const copy = response.clone();
-      void copy
+      const { response, isKept, keep } = await send(key, input, init);
+      if (!isKept) return response;
+      void response
+        .clone()
         .text()
-        .then((body) => {
-          save(key, copy, body);
-        })
+        .then(keep)
         .catch(() => {});
       return response;
     } catch (error) {
-      const fallback = entries.get(key) ?? responses[key];
+      const fallback = entries().get(key) ?? responses[key];
       if (
         fallback == null ||
         (error instanceof Error && error.name === "AbortError")

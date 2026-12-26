@@ -51,12 +51,8 @@ const CONTAINER = "__next";
 const FLIGHT = "text/x-component";
 const FLIGHT_QUERY = "_rsc";
 const NO_STORE = "no-store";
-const KEPT_HEADERS = [
-  "cache-control",
-  "content-security-policy",
-  "content-type",
-  "vary",
-];
+const KEPT_FOR_LAUNCH = "private, stale-while-revalidate=31536000";
+const KEPT_HEADERS = ["content-security-policy", "content-type", "vary"];
 const GENERATED =
   'script[type="module"], link[rel="modulepreload"], link[data-vite-dev-id], link[href*="/_next/static/"]';
 const SCRIPT_TYPES = new Set(["", "text/javascript", "application/javascript"]);
@@ -116,12 +112,18 @@ async function checked(response: Response): Promise<Response> {
   const data = dataOf(parsed(body));
   const isApp = isAppRouterPage(response, body);
   if (data == null && !isApp) throw new OtherAnswer(response);
+  const control = response.headers.get("cache-control") ?? "";
   const headers = new Headers();
   for (const name of KEPT_HEADERS) {
     const value = response.headers.get(name);
     if (value != null) headers.set(name, value);
   }
-  if (!isSameForEveryone(data)) headers.set("cache-control", NO_STORE);
+  headers.set(
+    "cache-control",
+    isSameForEveryone(data) && !/\bno-store\b/iu.test(control)
+      ? KEPT_FOR_LAUNCH
+      : NO_STORE,
+  );
   return new Response(isApp ? "" : body, { status, statusText, headers });
 }
 
@@ -133,7 +135,7 @@ function pageRequests(refresh: () => Promise<void>): {
   const next: typeof fetch = async (input, init) =>
     checked(await network(input, init));
   Object.assign(globalThis, { fetch: next });
-  serverData({ refresh });
+  serverData({ match: () => true, refresh });
   const first = fetch;
   Object.assign(globalThis, { fetch: network });
   return { first, next };

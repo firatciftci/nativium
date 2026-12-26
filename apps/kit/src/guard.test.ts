@@ -153,7 +153,7 @@ describe("the release bundle", () => {
     expect(read(".visits")).toBe(visits);
     server.isOffline = false;
     await reload();
-    await until(() => read(".visits") === String(Number(visits) + 1));
+    await until(() => read(".visits") === String(Number(visits) + 2));
   }, 30_000);
 
   it("learns that the server moved on and fails a removed route without reloading", async () => {

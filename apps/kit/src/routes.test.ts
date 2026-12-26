@@ -546,7 +546,7 @@ describe("the kit app on the headless host", { timeout: 30_000 }, () => {
       await reload();
       await shows(".visits", String(visits));
     });
-    await shows(".visits", String(visits + 1));
+    await shows(".visits", String(visits + 2));
     expect(await path()).toBe("/offline");
   });
 
