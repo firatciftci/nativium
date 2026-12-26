@@ -9301,7 +9301,8 @@ function showNativePicker(input: SNElement): void {
 function isMutable(element: SNElement): boolean {
   return !(
     isDisabledControl(element) ||
-    (TEXT_ENTRY.has(element.type) && slots(element).attributes.has("readonly"))
+    ((slots(element).tag === "textarea" || TEXT_ENTRY.has(element.type)) &&
+      slots(element).attributes.has("readonly"))
   );
 }
 
@@ -12487,15 +12488,18 @@ function editByKey(
   text: string,
   inputType: string,
 ): void {
-  if (!isMutable(element)) return;
-  const data = inputType === "insertText" ? text : null;
+  const isEditable = isMutable(element);
+  const isTyped = inputType === "insertText";
+  if (isDisabledControl(element) || !(isEditable || isTyped)) return;
+  const data = isTyped ? text : null;
   const before = fire(element, "beforeinput", {
     bubbles: true,
     cancelable: true,
     inputType,
     data,
   });
-  if (before.defaultPrevented || (from === to && text === "")) return;
+  if (!isEditable || before.defaultPrevented) return;
+  if (from === to && text === "") return;
   replaceControlText(element, from, to, text);
   fire(element, "input", { bubbles: true, inputType, data });
 }
@@ -12590,12 +12594,14 @@ function didEnterInControl(
     editByKey(element, [start, end], "\n", "insertLineBreak");
     return true;
   }
-  const before = fire(element, "beforeinput", {
-    bubbles: true,
-    cancelable: true,
-    inputType: "insertLineBreak",
-  });
-  if (!before.defaultPrevented && TEXT_ENTRY.has(element.type)) {
+  const isStopped =
+    isMutable(element) &&
+    fire(element, "beforeinput", {
+      bubbles: true,
+      cancelable: true,
+      inputType: "insertLineBreak",
+    }).defaultPrevented;
+  if (!isStopped && TEXT_ENTRY.has(element.type)) {
     commitChange(element);
     implicitSubmit(element);
   }
