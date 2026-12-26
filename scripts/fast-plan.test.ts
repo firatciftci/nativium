@@ -96,10 +96,10 @@ describe("the fast suite's plan", () => {
     expect(makespan(cold, 5)).toBeLessThan(450_000);
   });
 
-  it("limits the vitest step to 1.5 times its planned makespan, never under the 900 s it had before and never over 1800 s, and to 1800 s when nothing was planned, so job 1267's 982 s plan gets room to finish", () => {
+  it("limits the vitest step to 1.5 times its planned makespan, never under the 900 s it had before, and to 1800 s when nothing was planned, so job 1267's 982 s plan and job 6960's 2405 s plan on the 2 workers it was granted get room to finish", () => {
     expect(vitestStep("982000").limit).toBe(1473);
     expect(vitestStep("40000").limit).toBe(900);
-    expect(vitestStep("1500000").limit).toBe(1800);
+    expect(vitestStep("2405000").limit).toBe(3608);
     expect(vitestStep(undefined).limit).toBe(1800);
     expect(vitestStep("982000").args).toEqual(["scripts/test-cache.ts"]);
   });
@@ -226,7 +226,7 @@ describe("a fast part", () => {
     expect(long).toContain(
       `ran with 3 workers, planned ${makespan(repeated(300_000, 200), 3)}`,
     );
-    expect(long).toMatch(/^fast: .*, vitest limit 1800 s,/m);
+    expect(long).toMatch(/^fast: .*, vitest limit 30150 s,/m);
     const none = part(
       'console.error("no plan"); process.exit(1);\n',
       {},

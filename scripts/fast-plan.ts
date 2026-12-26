@@ -138,7 +138,7 @@ function plan(
 export function vitestLimit(planned: string | undefined): number {
   return planned == null
     ? 1800
-    : Math.min(1800, Math.max(900, Math.ceil((Number(planned) * 1.5) / 1000)));
+    : Math.max(900, Math.ceil((Number(planned) * 1.5) / 1000));
 }
 
 function refusal(): string | null {
