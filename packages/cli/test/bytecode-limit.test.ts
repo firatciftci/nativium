@@ -7,7 +7,7 @@ import { compile } from "nativium/internal/build";
 function compileFunctions(count: number): void {
   const bundle = mkdtempSync(path.join(tmpdir(), "sn-bytecode-limit-"));
   onTestFinished(() => rmSync(bundle, { recursive: true, force: true }));
-  let code = "(async function () {\nawait 0;\nglobalThis.all = () => [\n";
+  let code = "(function () {\nglobalThis.all = () => [\n";
   for (let index = 0; index < count; index++) code += `f${index},\n`;
   code += "];\n";
   for (let index = 0; index < count; index++)
@@ -16,9 +16,9 @@ function compileFunctions(count: number): void {
   compile(bundle);
 }
 
-it("explains why a file with too many functions beside a top-level await doesn't compile", () => {
+it("explains why a file with too many functions doesn't compile", () => {
   expect(() => compileFunctions(65_536)).not.toThrow();
   expect(() => compileFunctions(65_537)).toThrow(
-    /main\.js has a function that is too large to compile.*65,536 variables.*top-level `await`.*import\(\)/s,
+    /main\.js has a function that is too large to compile.*65,536 variables.*import\(\)/,
   );
 }, 120_000);

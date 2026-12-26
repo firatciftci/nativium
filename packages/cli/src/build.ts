@@ -186,7 +186,7 @@ function compileFile(
     (errors) =>
       errors.includes("Error encoding bytecode")
         ? [
-            `${path.basename(source)} has a function that is too large to compile, most likely one with more than 65,536 variables that its inner functions use. A top-level \`await\` puts all the code of the file in one function: remove it, or load part of the app with \`import()\``,
+            `${path.basename(source)} has a function that is too large to compile, most likely one with more than 65,536 variables that its inner functions use. All the code that the app doesn't load with \`import()\` is in one function, so load part of it with \`import()\``,
           ]
         : [],
   );
