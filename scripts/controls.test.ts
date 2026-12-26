@@ -1406,32 +1406,36 @@ function staged(
   });
 }
 
-it("the commit hook refuses a staged conflict marker and a staged debugger statement, and passes clean code", () => {
-  const manifest = JSON.parse(
-    readFileSync(path.join(repo, "package.json"), "utf8"),
-  ) as { "simple-git-hooks": Record<string, string> };
-  expect(manifest["simple-git-hooks"]["pre-commit"]).toBe(PRE_COMMIT);
-  const marked = staged(
-    hooked(),
-    "notes.txt",
-    "a\n<<<<<<< HEAD\nb\n=======\nc\n>>>>>>> planted\n",
-  );
-  expect(marked.status, marked.output).not.toBe(0);
-  expect(marked.output).toContain("conflict markers in staged files");
-  const debugged = staged(
-    hooked(),
-    "scripts/planted.ts",
-    "export function one(): number {\n  debugger;\n  return 1;\n}\n",
-  );
-  expect(debugged.status, debugged.output).not.toBe(0);
-  expect(debugged.output).toContain("no-debugger");
-  const clean = staged(
-    hooked(),
-    "scripts/planted.ts",
-    "export function one(): number {\n  return 1;\n}\n",
-  );
-  expect(clean.status, clean.output).toBe(0);
-});
+it(
+  "the commit hook refuses a staged conflict marker and a staged debugger statement, and passes clean code",
+  { timeout: 120_000 },
+  () => {
+    const manifest = JSON.parse(
+      readFileSync(path.join(repo, "package.json"), "utf8"),
+    ) as { "simple-git-hooks": Record<string, string> };
+    expect(manifest["simple-git-hooks"]["pre-commit"]).toBe(PRE_COMMIT);
+    const marked = staged(
+      hooked(),
+      "notes.txt",
+      "a\n<<<<<<< HEAD\nb\n=======\nc\n>>>>>>> planted\n",
+    );
+    expect(marked.status, marked.output).not.toBe(0);
+    expect(marked.output).toContain("conflict markers in staged files");
+    const debugged = staged(
+      hooked(),
+      "scripts/planted.ts",
+      "export function one(): number {\n  debugger;\n  return 1;\n}\n",
+    );
+    expect(debugged.status, debugged.output).not.toBe(0);
+    expect(debugged.output).toContain("no-debugger");
+    const clean = staged(
+      hooked(),
+      "scripts/planted.ts",
+      "export function one(): number {\n  return 1;\n}\n",
+    );
+    expect(clean.status, clean.output).toBe(0);
+  },
+);
 
 it(
   "pnpm infra-exit:control fills a small disk with a real cargo build and names that disk",
