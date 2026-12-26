@@ -1037,8 +1037,15 @@ control(
       ["apps/kit", "kit"],
       ["frameworks/sveltekit", "framework-sveltekit"],
     ];
+    const { packageManager } = JSON.parse(
+      readFileSync(path.join(repo, "package.json"), "utf8"),
+    ) as { packageManager: string };
     const files: Record<string, string> = {
-      "package.json": JSON.stringify({ name: "root", private: true }),
+      "package.json": JSON.stringify({
+        name: "root",
+        private: true,
+        packageManager,
+      }),
       "pnpm-workspace.yaml": `packages:\n${apps.map(([folder]) => `  - ${folder}\n`).join("")}`,
     };
     for (const [folder, name] of apps) {
