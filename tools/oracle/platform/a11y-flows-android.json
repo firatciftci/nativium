@@ -329,6 +329,17 @@
       "  said announce \"Saved\"",
       "  focusin button",
       "  click button"
+    ],
+    "blank": [
+      "read:",
+      "  > TextView \"Before\"",
+      "  > View \"One\" role=\"link\"",
+      "  > View \"Two\" role=\"link\"",
+      "  > Button \"Three\"",
+      "  > TextView \"Four\"",
+      "  > View \"•\"",
+      "  > Button \"\"",
+      "  > TextView \"After\""
     ]
   }
 }

@@ -523,6 +523,19 @@ export const a11yFlows: Record<string, A11yFlow> = {
   },
   aria: { html: a11yPages.aria?.html ?? "", steps: [{ action: "roles" }] },
   leaves: { html: a11yPages.leaves?.html ?? "", steps: [{ action: "roles" }] },
+  blank: {
+    html: `<p>Before</p>
+<a href="#one">One</a> <a href="#two">Two</a> <button>Three</button> <span>Four</span>
+<p>&nbsp;</p>
+<h2>&nbsp;</h2>
+<h2></h2>
+<blockquote>&nbsp;</blockquote>
+<pre>  </pre>
+<ul><li>&nbsp;</li></ul>
+<button style="white-space: pre"> </button>
+<p>After</p>`,
+    steps: [{ action: "read" }],
+  },
   collections: {
     html: `<ul><li>One</li><li>Two</li></ul>
 <ol><li>First</li><li>Second</li><li>Third</li></ol>

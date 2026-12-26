@@ -398,6 +398,11 @@ internal class Accessibility(
   private fun isLeaf(item: Item): Boolean =
     item.kind != 0 && !isOpen(item) || collapsedText(item) != null || item.flags and EDITABLE != 0 && item.children.isEmpty()
 
+  private fun isBlank(item: Item): Boolean =
+    item.actions and FOCUS == 0 && item.flags and EDITABLE == 0 &&
+      (item.kind == 0 || item.kind == TEXT || item.kind == HEADING || roleName(item.role) == "graphics-symbol") &&
+      (collapsedText(item) ?: item.label).isBlank()
+
   private fun isOpen(item: Item): Boolean =
     item.kind == HEADING && hasExposedChild(item) || item.kind == OPTION && item.actions and FOCUS == 0 && doesKeepChildren(item)
 
@@ -723,8 +728,7 @@ internal class Accessibility(
         if (item.kind == TEXT && item.label.isEmpty()) return
         into.add(id)
         out.parents[id] = parent
-        val unnamedSymbol = item.label.isBlank() && item.actions and FOCUS == 0 && roleName(item.role) == "graphics-symbol"
-        if (quiet || unnamedSymbol) out.quiet.add(id) else out.leaves.add(id)
+        if (quiet || isBlank(item)) out.quiet.add(id) else out.leaves.add(id)
         if (owner != HOST) out.owners[id] = owner
         if (item.kind == EMBEDDED) for (child in item.children) walk(child, into, parent, owner, hushed, linked)
         if (isOpenLeaf(item)) {
