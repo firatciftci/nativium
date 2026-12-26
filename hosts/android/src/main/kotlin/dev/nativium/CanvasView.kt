@@ -124,32 +124,31 @@ internal class SnCanvasView(
 
   private fun detachSurface() {
     val view = surface ?: return
-    releaseWindow()
-    view.surfaceTextureListener = null
     removeView(view)
     surface = null
   }
 
-  private fun releaseWindow() {
-    val current = window ?: return
-    CanvasBridge.setWindow(windowCanvas, null)
-    current.release()
-    window = null
-  }
-
   override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
     texture.setDefaultBufferSize(max(pixelWidth, 1), max(pixelHeight, 1))
+    val id = windowCanvas
     val next = Surface(texture)
     window = next
-    CanvasBridge.setWindow(windowCanvas, next)
+    Halves.toJs { CanvasBridge.setWindow(id, next) }
     placeSurface()
   }
 
   override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = placeSurface()
 
   override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
-    releaseWindow()
-    return true
+    val id = windowCanvas
+    val last = window ?: return true
+    window = null
+    Halves.toJs {
+      CanvasBridge.setWindow(id, null)
+      last.release()
+      texture.release()
+    }
+    return false
   }
 
   override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit

@@ -776,6 +776,25 @@ function* repeated(message: Buffer, count: number): Generator<Buffer> {
   for (let sent = 0; sent < count; sent += 1) yield message;
 }
 
+const drawsStraight: Step = {
+  name: "a WebGL canvas draws straight into its view",
+  check: async (target) => {
+    await target.read(
+      `setTimeout(() => { const stage = document.createElement("div"); stage.id = "stage"; stage.style.cssText = "position: fixed; inset: 0; background: white"; stage.innerHTML = '<canvas width="64" height="64" style="position: absolute; left: 0; top: 75%; width: 20%; height: 15%"></canvas>'; document.body.append(stage); const canvas = stage.firstChild; const gl = canvas.getContext("webgl"); let left = 60; const draw = () => { gl.clearColor(1, 0, 1, 1); gl.clear(gl.COLOR_BUFFER_BIT); left -= 1; if (left > 0) return requestAnimationFrame(draw); setTimeout(() => { const copy = document.createElement("canvas").getContext("2d"); copy.drawImage(canvas, 0, 0); stage.dataset.kept = copy.getImageData(32, 32, 1, 1).data.join(); }, 500); }; draw(); }, 0), 0`,
+    );
+    const isStraight = await isShowing(
+      target,
+      'document.querySelector("#stage")?.dataset.kept',
+      "0,0,0,0",
+    );
+    const shown = colorsAt(0.1, 0.5);
+    await target.read(`document.querySelector("#stage").remove(), 0`);
+    if (shown === "101 111") return isStraight;
+    say(`  wanted 101 111 on the screen, got ${shown}`);
+    return false;
+  },
+};
+
 const holdsSocket: Step = {
   name: "a WebSocket stops reading while a long task keeps its messages waiting",
   check: async (target) => {
@@ -1882,6 +1901,7 @@ const APPS: Record<string, App> = {
             ),
             settles,
             { name: "the sheet's backdrop shades the page", check: isShaded },
+            ...(platform === "android" ? [drawsStraight] : []),
           ]
         : []),
       ...(isPhone
