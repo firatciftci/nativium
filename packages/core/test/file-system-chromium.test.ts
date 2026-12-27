@@ -114,11 +114,27 @@ const TAKE = `(async (name) => {
   return JSON.stringify(out);
 })`;
 
-it("releases a closed window's writables at once, as Chromium does", async () => {
+const RELEASED = `(async (name) => {
+  const root = await navigator.storage.getDirectory();
+  const started = Date.now();
+  for (const each of [name, name + "2"])
+    for (;;)
+      try {
+        const file = await root.getFileHandle(each);
+        await (await file.createWritable({ mode: "exclusive" })).abort();
+        break;
+      } catch (error) {
+        if (Date.now() - started > 5000) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+})`;
+
+it("releases a closed window's writables at once, which takes Chromium a few milliseconds", async () => {
   const name = `leak-${String(Math.random()).slice(2)}`;
   const first = await open();
   await first.evaluate(`${LEAK}(${JSON.stringify(name)})`);
   await first.close();
+  await page.evaluate(`${RELEASED}(${JSON.stringify(name)})`);
   const expected: unknown = await page.evaluate(
     `${TAKE}(${JSON.stringify(name)})`,
   );

@@ -21,49 +21,47 @@ async (canWait) => {
       worker.onmessage = (event) => resolve(event.data);
       worker.postMessage(message);
     });
+  const nameOf = (promise) =>
+    promise.then(
+      () => "ok",
+      (error) => error.name,
+    );
   const root = await navigator.storage.getDirectory();
   const first = new Worker(url);
   out.push(["first", await ask(first, "write")]);
   out.push([
     "whileHeld",
-    await root
-      .getFileHandle(name)
-      .then((file) => file.createWritable())
-      .then(
-        () => "ok",
-        (error) => error.name,
-      ),
+    await nameOf(
+      root.getFileHandle(name).then((file) => file.createWritable()),
+    ),
   ]);
   first.terminate();
-  const reopen = async () => {
-    try {
-      const stream = await (
-        await root.getFileHandle(name)
-      ).createWritable({ keepExistingData: true });
-      await stream.close();
-      return "ok";
-    } catch (error) {
-      return error.name;
+  const released = async (attempt) => {
+    const started = Date.now();
+    let answer = await attempt();
+    while (
+      canWait &&
+      answer === "NoModificationAllowedError" &&
+      Date.now() - started < 5000
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      answer = await attempt();
     }
+    return answer;
   };
-  const released = Date.now();
-  let window = await reopen();
-  while (
-    canWait &&
-    window === "NoModificationAllowedError" &&
-    Date.now() - released < 5000
-  ) {
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    window = await reopen();
-  }
-  out.push(["window", window]);
+  const reopen = async () => {
+    const file = await root.getFileHandle(name);
+    const stream = await file.createWritable({ keepExistingData: true });
+    await stream.close();
+  };
+  out.push(["window", await released(() => nameOf(reopen()))]);
   const second = new Worker(url);
   out.push(["second", await ask(second, "")]);
   second.terminate();
   const third = new Worker(url);
-  out.push(["third", await ask(third, "")]);
+  out.push(["third", await released(() => ask(third, ""))]);
   third.terminate();
   out.push(["size", (await (await root.getFileHandle(name)).getFile()).size]);
-  await root.removeEntry(name);
+  out.push(["removed", await released(() => nameOf(root.removeEntry(name)))]);
   return out;
 };
