@@ -25,6 +25,7 @@ import {
   pairs,
   playVideo,
   receiveVideo,
+  recordCamera,
   recordCanvas,
   sendCanvas,
   sendVideo,
@@ -33,6 +34,7 @@ import {
   stopVideo,
   transceivers,
   transports,
+  turnCamera,
   validation,
 } from "../../packages/core/test/fixtures/webrtc-probes.ts";
 import { wptDifferences } from "../../packages/core/test/wasm-wpt.ts";
@@ -631,6 +633,41 @@ try {
                 })
               );
             });
+        if (platform === "android")
+          for (const type of ["video/webm;codecs=vp8", "video/mp4;codecs=avc1"])
+            await step(`portrait camera in ${type}`, async () => {
+              const played = (await call(
+                recordCamera,
+                isEmulator ? "environment" : "user",
+                type,
+              )) as { end: string; frames: number };
+              process.stdout.write(
+                `portrait camera in ${type}\n  ours ${JSON.stringify(played)}\n`,
+              );
+              const { end, frames, ...sizes } = played;
+              return (
+                end === "ended" &&
+                frames >= 20 &&
+                isDeepStrictEqual(sizes, {
+                  live: [480, 640],
+                  recorded: [480, 640],
+                })
+              );
+            });
+        if (platform === "android")
+          await step("camera while the display turns", async () => {
+            const turned = await call(
+              turnCamera,
+              isEmulator ? "environment" : "user",
+            );
+            process.stdout.write(
+              `camera while the display turns\n  ours ${JSON.stringify(turned)}\n`,
+            );
+            return isDeepStrictEqual(turned, {
+              portrait: { video: [480, 640], track: [480, 640] },
+              landscape: { video: [640, 480], track: [640, 480] },
+            });
+          });
         if (isEmulator) peer = await androidChrome();
         const browsers = new Set([reference, peer]);
         for (const { page } of browsers)

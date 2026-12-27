@@ -56,6 +56,7 @@ These are the ones you're most likely to see:
 - on Android, the `origin` in a passkey's `clientDataJSON` is `android:apk-key-hash:` followed by the hash of the app's signing key, not the page's origin. This is how Credential Manager reports the origin of a native app. Your server must also accept that origin
 - when an async function has resumed after an `await`, its stack traces leave out the `at async` lines that Chromium adds for the async functions awaiting it
 - on iPad, `screen.orientation.lock()` can't turn the screen, because iPadOS decides the orientation of apps that support multitasking. The promise rejects with a `NotSupportedError` unless the iPad is already in an orientation you ask for. In that case, the lock keeps the current orientation
+- when the picture changes size while `MediaRecorder` records H.264 into an MP4 (`avc1`), for example because the phone turns, the recording keeps the size of its first frame and fits later frames into it with black bars. Chromium's own recording stops playing at that point
 - on iOS, a `PictureInPictureWindow` starts with an estimated size because iOS doesn't initially report the window size to the app. The estimate uses 60 percent of the screen's short side and the video's aspect ratio. For Media Source Extensions and streams, the window fires `resize` with the actual size once the video has rendered and iOS reports the size. For other videos, the window keeps the estimate
 
 ## Intl

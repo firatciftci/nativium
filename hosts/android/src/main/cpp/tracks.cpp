@@ -147,9 +147,11 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_nativium_TrackBridge_frame(JNIEnv* en
   Surface& surface = *handle->surface;
   std::lock_guard<std::mutex> guard(surface.lock);
   if (surface.pixels.empty()) return 0;
-  jint dimensions[2] = {static_cast<jint>(surface.width), static_cast<jint>(surface.height)};
+  bool isTurned = surface.rotation == 90 || surface.rotation == 270;
+  jint dimensions[2] = {static_cast<jint>(isTurned ? surface.height : surface.width),
+                        static_cast<jint>(isTurned ? surface.width : surface.height)};
   env->SetIntArrayRegion(size, 0, 2, dimensions);
-  return static_cast<jint>(sn_canvas_put_image(static_cast<uint32_t>(id), surface.width, surface.height,
+  return static_cast<jint>(sn_canvas_put_frame(static_cast<uint32_t>(id), surface.width, surface.height, surface.rotation,
                                                surface.pixels.data(), static_cast<size_t>(surface.width) * 4));
 }
 

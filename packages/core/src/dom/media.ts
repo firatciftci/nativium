@@ -728,6 +728,7 @@ class Media {
     this.push();
     let isFirst = true;
     this.streamTimer = setInterval(() => {
+      if (video != null) this.sourceResized(dimensions(video));
       if (this.isMarching) this.queueEvent("timeupdate");
       if (isFirst) this.queueEvent("progress");
       isFirst = false;
@@ -834,11 +835,10 @@ class Media {
     if (this.seeking) {
       if (level >= CURRENT && this.hasNativeSeeked) this.seeked(NaN);
     } else this.setReadyState(level);
-    this.sourceResized(source, time);
+    this.sourceResized(sizeAt(source.videoSizes(), time));
   }
 
-  private sourceResized(source: SourceLink, time: number): void {
-    const size = sizeAt(source.videoSizes(), time);
+  private sourceResized(size: ReturnType<typeof sizeAt>): void {
     if (
       size == null ||
       slots(this.element).tag !== "video" ||

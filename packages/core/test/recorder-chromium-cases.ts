@@ -11,9 +11,12 @@ import * as recorder from "#web/parts/recorder";
 import {
   attempt,
   controls,
+  drawnCamera,
   playBytes,
+  playWhole,
   record,
   recordBytes,
+  recordTurned,
   sessions,
   slices,
   surface,
@@ -66,6 +69,14 @@ Reflect.set(
   },
 );
 
+Reflect.set(globalThis, "makeCamera", () => {
+  const id = trackBinding.trackFakeCapture(1, 640, 480, 30, 0, 0);
+  return {
+    stream: new mediastream.MediaStream([mediastream.trackFromHost(id)]),
+    turn: () => trackBinding.trackFakeReconfigure(id, 480, 640, 30),
+  };
+});
+
 const { args, context: PHONE } = inject("phone");
 const server = await chromium.launchServer({
   args: [
@@ -84,6 +95,7 @@ await page.route("http://localhost/recorder", async (route) =>
 await page.goto("http://localhost/recorder");
 await page.evaluate(
   `globalThis.attempt = ${String(attempt)}; globalThis.wait = ${String(wait)}; globalThis.record = ${String(record)}; globalThis.TYPES = ${JSON.stringify(TYPES)};
+  globalThis.makeCamera = ${String(drawnCamera)};
   globalThis.makeStream = async (audio, video) => navigator.mediaDevices.getUserMedia({ audio, video });`,
 );
 
@@ -155,4 +167,31 @@ describe("mediaRecorder against Chromium", { timeout: 60_000 }, () => {
       });
       expect(played).toEqual(theirs.played);
     });
+
+  for (const mimeType of [
+    "video/webm;codecs=vp8",
+    "video/webm;codecs=vp9",
+    "video/x-matroska;codecs=avc1",
+    "video/mp4;codecs=vp9",
+    "video/mp4;codecs=av01",
+    "video/mp4;codecs=avc3",
+  ])
+    it(`changes size in the middle of ${mimeType} when the camera turns, as Chromium does`, async () => {
+      const ours = await recordTurned(mimeType);
+      const theirs = await page.evaluate(recordTurned, mimeType);
+      const played = await page.evaluate(playWhole, [ours, mimeType] as const);
+      expect(played).toEqual(["ended", ["640x480", "480x640"]]);
+      expect(played).toEqual(
+        await page.evaluate(playWhole, [theirs, mimeType] as const),
+      );
+    });
+
+  it("plays to the end when the camera turns during video/mp4;codecs=avc1, which holds one size, where Chromium's own file breaks", async () => {
+    const mimeType = "video/mp4;codecs=avc1";
+    const ours = await recordTurned(mimeType);
+    expect(await page.evaluate(playWhole, [ours, mimeType] as const)).toEqual([
+      "ended",
+      ["640x480"],
+    ]);
+  });
 });

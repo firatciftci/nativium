@@ -338,6 +338,78 @@ export async function recordBytes([mimeType, timeslice]: readonly [
   return [...new Uint8Array(await whole.arrayBuffer())];
 }
 
+type MakeCamera = () => { stream: MediaStream; turn: () => void };
+
+export async function recordTurned(mimeType: string): Promise<Array<number>> {
+  const camera = Reflect.get(globalThis, "makeCamera") as MakeCamera;
+  const { stream, turn } = camera();
+  const { blobs } = await record(stream, { mimeType }, async (recorder) => {
+    const started = new Promise((resolve) => {
+      recorder.addEventListener("start", resolve, { once: true });
+    });
+    recorder.start();
+    await Promise.all([started, wait(700)]);
+    turn();
+    await wait(1000);
+    recorder.stop();
+  });
+  for (const track of stream.getTracks()) track.stop();
+  return [...new Uint8Array(await new Blob(blobs).arrayBuffer())];
+}
+
+export function drawnCamera(): ReturnType<MakeCamera> {
+  const canvas = document.createElement("canvas");
+  canvas.width = 640;
+  canvas.height = 480;
+  const context = canvas.getContext("2d");
+  let hue = 0;
+  const draw = (): void => {
+    if (context == null) return;
+    context.fillStyle = `hsl(${hue} 80% 50%)`;
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    hue += 3;
+    requestAnimationFrame(draw);
+  };
+  draw();
+  return {
+    stream: canvas.captureStream(30),
+    turn: () => {
+      canvas.width = 480;
+      canvas.height = 640;
+    },
+  };
+}
+
+export async function playWhole([bytes, type]: readonly [
+  Array<number>,
+  string,
+]): Promise<[string, Array<string>]> {
+  const video = document.createElement("video");
+  video.muted = true;
+  document.body.append(video);
+  const sizes: Array<string> = [];
+  const look = (): void => {
+    const size = `${video.videoWidth}x${video.videoHeight}`;
+    if (sizes.at(-1) !== size) sizes.push(size);
+    video.requestVideoFrameCallback(look);
+  };
+  video.requestVideoFrameCallback(look);
+  const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type }));
+  const ended = new Promise<string>((resolve) => {
+    video.addEventListener("ended", () => resolve("ended"));
+    video.addEventListener("error", () =>
+      resolve(`error ${video.error?.code}`),
+    );
+    setTimeout(resolve, 10_000, "stuck");
+  });
+  video.src = url;
+  await video.play().catch(() => {});
+  const how = await ended;
+  video.remove();
+  URL.revokeObjectURL(url);
+  return [how, sizes];
+}
+
 export async function playBytes([bytes, type]: readonly [
   Array<number>,
   string,

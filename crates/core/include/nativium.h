@@ -884,6 +884,13 @@ uint32_t sn_canvas_put_image(uint32_t id,
                              const uint8_t *pixels,
                              size_t stride);
 
+uint32_t sn_canvas_put_frame(uint32_t id,
+                             uint32_t width,
+                             uint32_t height,
+                             uint32_t rotation,
+                             const uint8_t *pixels,
+                             size_t stride);
+
 bool sn_svg_size(const uint8_t *data, size_t len, SnImageSize *out);
 
 bool sn_svg_render(const uint8_t *data,

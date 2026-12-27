@@ -1519,6 +1519,42 @@ pub fn read(id: u32, target: &mut [u8]) -> Option<Info> {
     })
 }
 
+const TILE: usize = 32;
+
+pub fn put_frame(
+    id: u32,
+    width: u32,
+    height: u32,
+    rotation: u32,
+    premultiplied: &[u8],
+    stride: usize,
+) -> u32 {
+    let (w, h) = (width as usize, height as usize);
+    if rotation == 0 || w == 0 || h == 0 || premultiplied.len() < (h - 1) * stride + w * 4 {
+        return put_image(id, width, height, premultiplied, stride);
+    }
+    let is_turned = rotation == 90 || rotation == 270;
+    let (across, down) = if is_turned { (h, w) } else { (w, h) };
+    let mut data = vec![0; across * down * 4];
+    for top in (0..down).step_by(TILE) {
+        for left in (0..across).step_by(TILE) {
+            for y in top..down.min(top + TILE) {
+                for x in left..across.min(left + TILE) {
+                    let (column, row) = match rotation {
+                        90 => (y, h - 1 - x),
+                        180 => (w - 1 - x, h - 1 - y),
+                        270 => (w - 1 - y, x),
+                        _ => (x, y),
+                    };
+                    let (to, from) = ((y * across + x) * 4, row * stride + column * 4);
+                    data[to..to + 4].copy_from_slice(&premultiplied[from..from + 4]);
+                }
+            }
+        }
+    }
+    put_image(id, across as u32, down as u32, &data, across * 4)
+}
+
 pub fn put_image(id: u32, width: u32, height: u32, premultiplied: &[u8], stride: usize) -> u32 {
     let Some(size) = IntSize::from_wh(width, height) else {
         return 0;

@@ -13,6 +13,7 @@ final class TrackRenderer: @unchecked Sendable {
   private var size = CGSize.zero
   private var rotation: UInt32 = 0
   private var last: CVPixelBuffer?
+  private var lastRotation: UInt32 = 0
   private var track: UInt32 = 0
   private var sink: UInt32 = 0
 
@@ -78,9 +79,10 @@ final class TrackRenderer: @unchecked Sendable {
       height: CGFloat(rotated ? frame.width : frame.height))
     let angle = frame.rotation
     lock.lock()
-    let isResized = next != size
+    let isResized = next != size || angle != lastRotation
     size = next
     last = buffer
+    lastRotation = angle
     lock.unlock()
     if renderer.status == .failed { renderer.flush() }
     renderer.enqueue(sample)
@@ -102,10 +104,10 @@ final class TrackRenderer: @unchecked Sendable {
     return status == kvImageNoError ? info : nil
   }()
 
-  var latest: CVPixelBuffer? {
+  var latest: (buffer: CVPixelBuffer?, rotation: UInt32) {
     lock.lock()
     defer { lock.unlock() }
-    return last
+    return (last, lastRotation)
   }
 
   private func pixelBuffer(_ frame: SnVideoFrame) -> CVPixelBuffer? {

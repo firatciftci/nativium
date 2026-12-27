@@ -15,6 +15,7 @@ import {
   dtmf,
   playVideo,
   receiveVideo,
+  resizeVideo,
   rtpExtras,
   sendCanvas,
   sendVideo,
@@ -282,6 +283,15 @@ describe.runIf(headlessWebRTC() != null)(
         isRed: true,
         isBlue: false,
       });
+    }, 30_000);
+
+    it("resizes a video with its live track like Chromium", async () => {
+      const expected = await page.evaluate(resizeVideo);
+      expect(expected).toEqual([
+        [80, 60],
+        [60, 80],
+      ]);
+      expect(await resizeVideo()).toEqual(expected);
     }, 30_000);
 
     it("plays remote audio only through a media element", async () => {

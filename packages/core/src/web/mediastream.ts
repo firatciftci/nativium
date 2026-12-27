@@ -75,7 +75,7 @@ export type CaptureRequest = {
 export type TrackInit = {
   id?: string;
   label?: string;
-  settings?: () => Record<string, unknown>;
+  settings?: (measured: TrackSettings) => Record<string, unknown>;
   capabilities?: () => Record<string, unknown>;
   cloned?: (copy: MediaStreamTrack) => TrackInit | undefined;
   apply?: (constraints: Record<string, unknown>) => Record<string, unknown>;
@@ -180,8 +180,8 @@ function refreshActive(stream: MediaStream): void {
 }
 
 function liveSettings(slot: TrackSlot): Record<string, unknown> {
-  const extra = slot.init.settings?.() ?? {};
   const settings = tracks().settings(slot.id);
+  const extra = slot.init.settings?.(settings) ?? {};
   const measured: Record<string, unknown> = {};
   if (slot.kind === "video") {
     if (settings.width > 0 && settings.height > 0) {

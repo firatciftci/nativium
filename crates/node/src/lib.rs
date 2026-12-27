@@ -1048,6 +1048,12 @@ pub fn canvas_run(commands: Float64Array, strings: Vec<String>, data: Option<Buf
     Buffer::from(nativium_core::canvas::run(&commands, &borrowed, data))
 }
 
+#[napi]
+pub fn canvas_put_frame(width: u32, height: u32, rotation: u32, pixels: Buffer) -> u32 {
+    let stride = width as usize * 4;
+    nativium_core::canvas::put_frame(0, width, height, rotation, &pixels, stride)
+}
+
 pub mod crypto {
     use napi::bindgen_prelude::Buffer;
     use napi_derive::napi;

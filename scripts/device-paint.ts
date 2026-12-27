@@ -44,6 +44,7 @@ type Shot = {
   panned?: [number, number];
   typed?: [number, number, number];
   cue?: Buffer;
+  turned?: number;
 };
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -345,6 +346,63 @@ const CUE = `(() => {
   video.addEventListener("loadedmetadata", () => { video.currentTime = 0.5; }, { once: true });
   video.src = "/media/clip.mp4";
   document.body.append(video);
+})()`;
+const portraitClip = (hasMirrored: boolean): string => `(async () => {
+  const clip = new Uint8Array(await (await fetch("/media/clip.mp4")).arrayBuffer());
+  const view = new DataView(clip.buffer);
+  const matrixOf = () => {
+    for (let at = 0; at < clip.length - 84; at += 1)
+      if (view.getUint32(at) === 0x746b6864 && view.getUint32(at + 80) !== 0) return at + 44;
+    throw new Error("the clip has no video track");
+  };
+  const look = async (matrix) => {
+    const at = matrixOf();
+    matrix?.forEach((value, index) => view.setInt32(at + index * 4, value));
+    const video = document.createElement("video");
+    const until = (name) => new Promise((done, fail) => {
+      video.addEventListener(name, done, { once: true });
+      video.addEventListener("error", () => fail(new Error(video.error?.message)), { once: true });
+    });
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = "auto";
+    video.style.cssText = "position: fixed; left: 0; top: 0; width: 160px; height: 160px";
+    document.body.append(video);
+    const loaded = until("loadeddata");
+    video.src = URL.createObjectURL(new Blob([clip], { type: "video/mp4" }));
+    await loaded;
+    const seeked = until("seeked");
+    video.currentTime = 2;
+    await seeked;
+    await new Promise((done) => setTimeout(done, 1500));
+    const canvas = document.createElement("canvas");
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const context = canvas.getContext("2d");
+    context.drawImage(video, 0, 0);
+    video.remove();
+    return { width: canvas.width, height: canvas.height, pixel: (x, y) => context.getImageData(x, y, 1, 1).data };
+  };
+  const flat = await look(null);
+  const wrong = async ([a, b, c, d, x], from) => {
+    const turned = await look([a, b, 0, c, d, 0, x, 0, 16384].map((value) => value * 65536));
+    let off = 0;
+    for (let down = 0; down < 8; down += 1)
+      for (let across = 0; across < 8; across += 1) {
+        const x = Math.floor(((across + 0.5) * turned.width) / 8);
+        const y = Math.floor(((down + 0.5) * turned.height) / 8);
+        const wanted = flat.pixel(...from(x, y));
+        if (turned.pixel(x, y).some((value, channel) => Math.abs(value - wanted[channel]) > 40)) off += 1;
+      }
+    return off;
+  };
+  const upright = await wrong([0, 1, -1, 0, 180], (x, y) => [y, 179 - x]);
+  if (!${hasMirrored}) return String(upright);
+  const mirrored = [
+    await wrong([-1, 0, 0, 1, 320], (x, y) => [319 - x, y]),
+    await wrong([0, 1, 1, 0, 0], (x, y) => [y, x]),
+  ];
+  return String(Math.max(upright, ...mirrored));
 })()`;
 const SETUP = `(() => {
   document.body.style.margin = "0";
@@ -815,6 +873,9 @@ async function native(): Promise<Shot> {
       await width("sn-field"),
       await width("sn-field-text"),
     ];
+    const turned = Number(
+      JSON.parse(await drive(dev, portraitClip(platform === "ios"))),
+    );
     await drive(dev, CUE);
     for (let attempt = 0; attempt < 20; attempt += 1) {
       await delay(500);
@@ -835,6 +896,7 @@ async function native(): Promise<Shot> {
       panned,
       typed,
       cue,
+      turned,
       ...(await composite(dev)),
     };
   } finally {
@@ -1101,6 +1163,10 @@ try {
     process.stdout.write(
       `control detected: ${planted}, with ${painted} more pixels in the planted color\n`,
     );
+  const turnedWrong = actual.turned ?? 64;
+  process.stdout.write(
+    `portrait video in a canvas: ${turnedWrong} of 64 places wrong\n`,
+  );
   const isCued =
     cued[0] > 100 && cued[1] > 1000 && cued[2] > 100 && cued[3] > 300;
   if (
@@ -1109,6 +1175,7 @@ try {
     !isGated ||
     !isSized ||
     !isCued ||
+    turnedWrong > 3 ||
     actual.hit !== "the second child" ||
     actual.toasted !== "the toast" ||
     (actual.promoted ?? 0) < (platform === "android" ? 2 : 0) ||

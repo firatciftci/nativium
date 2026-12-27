@@ -171,8 +171,6 @@ function listed(): Array<CaptureDevice> {
   return hasCapture() ? Capture.sources() : [];
 }
 
-const turned = new Set<number>();
-
 function whole(request: CaptureRequest): CaptureRequest {
   return {
     ...request,
@@ -189,15 +187,7 @@ function open(device: CaptureDevice, request: CaptureRequest): number {
   const found = tracks();
   if (found.isFakeCapture !== true || found.fakeCapture == null) {
     if (!hasCapture()) return 0;
-    const id = Capture.open(device.id, whole(request));
-    const { width, height } = found.settings(id);
-    if (
-      width !== height &&
-      width === request.height &&
-      height === request.width
-    )
-      turned.add(id);
-    return id;
+    return Capture.open(device.id, whole(request));
   }
   return found.fakeCapture(
     device.kind === "videoinput" ? 1 : 0,
@@ -917,10 +907,13 @@ function info(kind: string, device: Device | null): MediaDeviceInfo {
 function captureTrack(selected: Selected, id: number): MediaStreamTrack {
   const init = (current: Selected): TrackInit => ({
     label: current.device.label,
-    settings: () => {
+    settings: (measured) => {
       const settings = { ...current.device.settings, ...current.settings };
-      if (!turned.has(id)) return settings;
       const { width, height } = settings;
+      const isTurned =
+        (measured.width - measured.height) * (Number(width) - Number(height)) <
+        0;
+      if (!isTurned) return settings;
       return {
         ...settings,
         width: height,

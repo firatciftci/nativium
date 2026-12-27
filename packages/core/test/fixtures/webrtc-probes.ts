@@ -1394,3 +1394,112 @@ export async function recordCanvas(
     ),
   };
 }
+
+export async function recordCamera(
+  facingMode: string,
+  mimeType: string,
+): Promise<unknown> {
+  const stream = await navigator.mediaDevices.getUserMedia({
+    video: { facingMode, width: 640, height: 480 },
+  });
+  const live = document.createElement("video");
+  const video = document.createElement("video");
+  for (const element of [live, video]) {
+    element.muted = true;
+    element.playsInline = true;
+    element.style.cssText = "position: fixed; left: 0; top: 0; width: 160px";
+  }
+  document.body.append(live);
+  live.srcObject = stream;
+  await live.play();
+  const size = [live.videoWidth, live.videoHeight];
+  const recorder = new MediaRecorder(stream, { mimeType });
+  const blobs: Array<Blob> = [];
+  recorder.addEventListener("dataavailable", ({ data }) => blobs.push(data));
+  const stopped = new Promise((resolve) => {
+    recorder.addEventListener("stop", resolve);
+  });
+  recorder.start();
+  await new Promise((resolve) => setTimeout(resolve, 2000));
+  recorder.stop();
+  await stopped;
+  for (const track of stream.getTracks()) track.stop();
+  live.remove();
+  document.body.append(video);
+  const ended = new Promise<string>((resolve) => {
+    video.addEventListener("ended", () => resolve("ended"));
+    video.addEventListener("error", () =>
+      resolve(video.error?.message ?? "error"),
+    );
+    setTimeout(resolve, 15_000, "never ended");
+  });
+  video.src = URL.createObjectURL(new Blob(blobs, { type: mimeType }));
+  void video.play();
+  const end = await ended;
+  const recorded = [video.videoWidth, video.videoHeight];
+  const frames = video.getVideoPlaybackQuality().totalVideoFrames;
+  video.remove();
+  URL.revokeObjectURL(video.src);
+  return { end, frames, live: size, recorded };
+}
+
+export async function turnCamera(facingMode: string): Promise<unknown> {
+  await screen.orientation.lock("portrait");
+  const stream = await navigator.mediaDevices.getUserMedia({
+    video: { facingMode, width: 640, height: 480 },
+  });
+  const [track] = stream.getVideoTracks();
+  const video = document.createElement("video");
+  video.muted = true;
+  video.playsInline = true;
+  video.style.cssText = "position: fixed; left: 0; top: 0; width: 160px";
+  document.body.append(video);
+  video.srcObject = stream;
+  await video.play();
+  const sizes = (): Record<string, Array<number | undefined>> => {
+    const { width, height } = track!.getSettings();
+    return {
+      video: [video.videoWidth, video.videoHeight],
+      track: [width, height],
+    };
+  };
+  const portrait = sizes();
+  await screen.orientation.lock("landscape");
+  await new Promise((resolve) => setTimeout(resolve, 3000));
+  const landscape = sizes();
+  screen.orientation.unlock();
+  track!.stop();
+  video.remove();
+  return { portrait, landscape };
+}
+
+export async function resizeVideo(): Promise<Array<Array<number>>> {
+  const canvas = document.createElement("canvas");
+  canvas.width = 80;
+  canvas.height = 60;
+  const context = canvas.getContext("2d")!;
+  const timer = setInterval(() => {
+    context.fillStyle = "rgb(220 30 30)";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+  }, 33);
+  const video = document.createElement("video");
+  video.muted = true;
+  document.body.append(video);
+  video.srcObject = canvas.captureStream(30);
+  await video.play();
+  const sizes = [[video.videoWidth, video.videoHeight]];
+  const resized = new Promise((resolve) => {
+    video.addEventListener("resize", () => {
+      if (video.videoWidth !== 80) resolve(null);
+    });
+    setTimeout(resolve, 5000, null);
+  });
+  canvas.width = 60;
+  canvas.height = 80;
+  await resized;
+  sizes.push([video.videoWidth, video.videoHeight]);
+  clearInterval(timer);
+  for (const track of video.srcObject.getTracks()) track.stop();
+  video.remove();
+  return sizes;
+}

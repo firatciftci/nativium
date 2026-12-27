@@ -4384,6 +4384,25 @@ pub unsafe extern "C" fn sn_canvas_put_image(
     crate::canvas::put_image(id, width, height, bytes, stride)
 }
 
+/// # Safety
+/// `pixels` must point to `height` rows of `stride` bytes of premultiplied RGBA. `rotation` is
+/// how far the picture has to be turned clockwise to be upright: 0, 90, 180, or 270.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_canvas_put_frame(
+    id: u32,
+    width: u32,
+    height: u32,
+    rotation: u32,
+    pixels: *const u8,
+    stride: usize,
+) -> u32 {
+    if pixels.is_null() {
+        return 0;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(pixels, stride * height as usize) };
+    crate::canvas::put_frame(id, width, height, rotation, bytes, stride)
+}
+
 #[repr(C)]
 pub struct SnImageSize {
     pub natural_width: f32,

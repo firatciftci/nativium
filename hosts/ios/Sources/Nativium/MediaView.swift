@@ -27,6 +27,7 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
   private let clock = UILabel()
   private var output: AVPlayerItemVideoOutput?
   private var lastBuffer: CVPixelBuffer?
+  private var turn = (angle: UInt32(0), isMirrored: false)
   private var source = ""
   private var blobLoader: BlobResourceLoader?
   private var posterTask: URLSessionDataTask?
@@ -388,6 +389,7 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
     case .readyToPlay:
       guard !hasMetadata else { return }
       hasMetadata = true
+      turn = Self.turn(of: item)
       let duration = item.duration
       let size = item.presentationSize
       events.metadata(
@@ -528,11 +530,23 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
     }
   }
 
+  private static func turn(of item: AVPlayerItem) -> (angle: UInt32, isMirrored: Bool) {
+    let track = item.tracks.lazy.compactMap(\.assetTrack).first { $0.mediaType == .video }
+    guard let matrix = track?.value(forKey: "preferredTransform") as? CGAffineTransform else { return (0, false) }
+    let isMirrored = matrix.a * matrix.d < matrix.b * matrix.c
+    let side: CGFloat = isMirrored ? -1 : 1
+    let quarters = (atan2(side * matrix.b, side * matrix.a) / (.pi / 2)).rounded()
+    return (UInt32(quarters * 90 + 360) % 360, isMirrored)
+  }
+
   func frame(previous: Int) -> MediaFrame? {
     let id = UInt32(previous)
+    var rotation: UInt32 = 0
+    var isMirrored = false
     if stream.isAttached {
-      lastBuffer = stream.latest
+      (lastBuffer, rotation) = stream.latest
     } else if let output, let item = player.currentItem {
+      (rotation, isMirrored) = turn
       let time = item.currentTime()
       if output.hasNewPixelBuffer(forItemTime: time),
         let buffer = output.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: nil)
@@ -552,11 +566,16 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
       var source = vImage_Buffer(data: base, height: vImagePixelCount(height), width: vImagePixelCount(width), rowBytes: stride)
       var destination = vImage_Buffer(
         data: target.baseAddress, height: vImagePixelCount(height), width: vImagePixelCount(width), rowBytes: width * 4)
+      if isMirrored {
+        vImageHorizontalReflect_ARGB8888(&source, &destination, vImage_Flags(kvImageNoFlags))
+        source = destination
+      }
       let order: Array<UInt8> = [2, 1, 0, 3]
       vImagePermuteChannels_ARGB8888(&source, &destination, order, vImage_Flags(kvImageNoFlags))
-      return sn_canvas_put_image(id, UInt32(width), UInt32(height), target.baseAddress, width * 4)
+      return sn_canvas_put_frame(id, UInt32(width), UInt32(height), rotation, target.baseAddress, width * 4)
     }
-    return stored == 0 ? nil : MediaFrame(id: Int(stored), width: width, height: height)
+    let isTurned = rotation == 90 || rotation == 270
+    return stored == 0 ? nil : MediaFrame(id: Int(stored), width: isTurned ? height : width, height: isTurned ? width : height)
   }
 
   private func loadPoster() {

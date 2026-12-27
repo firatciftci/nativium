@@ -121,6 +121,8 @@ final class CaptureSession: NSObject, @unchecked Sendable, AVCaptureVideoDataOut
   private let queue = DispatchQueue(label: "dev.nativium.capture")
   private var source: UInt32 = 0
   private var rotation: AVCaptureDevice.RotationCoordinator?
+  private var wasTurned = false
+  private var angle: UInt32 { UInt32((rotation?.videoRotationAngleForHorizonLevelCapture ?? 0).rounded()) % 360 }
   private var samples: [Int16] = []
 
   init(device: AVCaptureDevice, request: CaptureRequest) {
@@ -164,14 +166,14 @@ final class CaptureSession: NSObject, @unchecked Sendable, AVCaptureVideoDataOut
           guard let context else { return }
           Unmanaged<CaptureSession>.fromOpaque(context).release()
         }))
-    publish(table)
+    publish(table, request)
     let track = table.pointee.track_create(source)
     queue.async { self.session.startRunning() }
     return track
   }
 
-  private func publish(_ table: UnsafePointer<SnMediaTracks>) {
-    let isTurned = Int((rotation?.videoRotationAngleForHorizonLevelCapture ?? 0).rounded()) % 180 != 0
+  private func publish(_ table: UnsafePointer<SnMediaTracks>, _ request: CaptureRequest) {
+    let isTurned = angle % 180 != 0
     table.pointee.source_set_settings(
       source,
       SnTrackSettings(
@@ -181,11 +183,13 @@ final class CaptureSession: NSObject, @unchecked Sendable, AVCaptureVideoDataOut
   }
 
   func reconfigure(_ next: CaptureRequest) {
+    guard let table = sn_media_tracks() else { return }
+    publish(table, next)
     queue.async {
       let previous = self.request
       self.request = next
       guard let table = sn_media_tracks() else { return }
-      self.publish(table)
+      self.publish(table, next)
       guard (previous.sourceWidth, previous.sourceHeight, previous.frameRate) != (next.sourceWidth, next.sourceHeight, next.frameRate)
       else { return }
       self.session.beginConfiguration()
@@ -223,7 +227,12 @@ final class CaptureSession: NSObject, @unchecked Sendable, AVCaptureVideoDataOut
     if let pixels = CMSampleBufferGetImageBuffer(buffer) {
       CVPixelBufferLockBaseAddress(pixels, .readOnly)
       defer { CVPixelBufferUnlockBaseAddress(pixels, .readOnly) }
-      let angle = UInt32((rotation?.videoRotationAngleForHorizonLevelCapture ?? 0).rounded()) % 360
+      let angle = angle
+      let isTurned = angle % 180 != 0
+      if isTurned != wasTurned {
+        wasTurned = isTurned
+        publish(table, request)
+      }
       guard let luma = CVPixelBufferGetBaseAddressOfPlane(pixels, 0), let chroma = CVPixelBufferGetBaseAddressOfPlane(pixels, 1)
       else { return }
       let width = CVPixelBufferGetWidth(pixels)

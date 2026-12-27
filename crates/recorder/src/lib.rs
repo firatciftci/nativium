@@ -105,7 +105,7 @@ pub trait AudioEncoder: Send {
     fn format(&self) -> AudioFormat;
 }
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Container {
     Webm,
@@ -449,17 +449,28 @@ impl Worker {
         *self.first_us.get_or_insert(timestamp)
     }
 
-    fn video(&mut self, image: I420, timestamp: i64) {
-        let Some(config) = self.config.video else {
+    fn video(&mut self, mut image: I420, timestamp: i64) {
+        let Some(mut config) = self.config.video else {
             return;
         };
+        config.in_band |= self.config.container != Container::Mp4;
         let origin = self.origin(timestamp);
+        if config.codec == VideoCodec::H264
+            && !config.in_band
+            && let Some((_, width, height)) = self.video.as_ref()
+        {
+            image = image.fitted(*width, *height);
+        }
         let size = (image.width, image.height);
         if self
             .video
             .as_ref()
             .is_none_or(|(_, width, height)| (*width, *height) != size)
         {
+            if let Some((encoder, _, _)) = self.video.as_mut() {
+                let result = encoder.flush();
+                self.deliver_video(result);
+            }
             match video_encoder(&config, size.0, size.1) {
                 Ok(encoder) => self.video = Some((encoder, size.0, size.1)),
                 Err(message) => return self.fail(message),

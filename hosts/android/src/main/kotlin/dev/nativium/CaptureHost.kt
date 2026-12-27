@@ -140,7 +140,7 @@ internal class CaptureHost : SnCaptureSpec() {
     }
     if (!isGranted(CapturePermission.Camera)) return 0
     val traits = runCatching { cameras.getCameraCharacteristics(id) }.getOrNull() ?: return 0
-    val stream = CameraStream(cameras, id, traits, request, rotation())
+    val stream = CameraStream(cameras, id, traits, request, ::rotation)
     val track = stream.start()
     if (track != 0) streams[track] = WeakReference(stream)
     return track
@@ -221,7 +221,7 @@ private class CameraStream(
   private val id: String,
   private val traits: CameraCharacteristics,
   @Volatile private var request: CaptureRequest,
-  private val display: Int,
+  private val display: () -> Int,
 ) : CaptureStream {
   private val thread = HandlerThread("nativium-camera").apply { start() }
   private val handler = Handler(thread.looper)
@@ -230,10 +230,11 @@ private class CameraStream(
   private var reader: ImageReader? = null
   @Volatile private var source = 0
   @Volatile private var isStopped = false
+  @Volatile private var isTurned = isTurned(rotation())
 
   @SuppressLint("MissingPermission")
   fun start(): Int {
-    val (width, height) = turned(request)
+    val (width, height) = size()
     source = CaptureBridge.open(1, this, width, height, request.frameRate, 0, 0)
     if (source == 0) return 0
     val track = CaptureBridge.track(source)
@@ -264,8 +265,15 @@ private class CameraStream(
     return track
   }
 
-  private fun turned(request: CaptureRequest): Pair<Int, Int> =
-    if (rotation() % 180 != 0) request.height to request.width else request.width to request.height
+  private fun isTurned(rotation: Int): Boolean = rotation % 180 != 0
+
+  private fun size(): Pair<Int, Int> =
+    if (isTurned) request.height to request.width else request.width to request.height
+
+  private fun publish() {
+    val (width, height) = size()
+    CaptureBridge.settings(source, width, height, request.frameRate)
+  }
 
   private fun sourceSize(request: CaptureRequest): Size =
     if (request.sourceWidth > 0 && request.sourceHeight > 0) Size(request.sourceWidth, request.sourceHeight)
@@ -282,8 +290,7 @@ private class CameraStream(
   override fun reconfigure(request: CaptureRequest) {
     val previous = this.request
     this.request = request
-    val (width, height) = turned(request)
-    CaptureBridge.settings(source, width, height, request.frameRate)
+    publish()
     if (sourceSize(previous) == sourceSize(request) && previous.frameRate == request.frameRate) return
     handler.post {
       val device = camera ?: return@post
@@ -333,7 +340,7 @@ private class CameraStream(
   private fun rotation(): Int {
     val sensor = traits.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
     val isFront = traits.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_FRONT
-    return if (isFront) (sensor + display) % 360 else (sensor - display + 360) % 360
+    return if (isFront) (sensor + display()) % 360 else (sensor - display() + 360) % 360
   }
 
   private fun push(reader: ImageReader) {
@@ -342,6 +349,11 @@ private class CameraStream(
       if (isStopped) return
       val planes = it.planes
       val target = request
+      val rotation = rotation()
+      if (isTurned(rotation) != isTurned) {
+        isTurned = !isTurned
+        publish()
+      }
       CaptureBridge.pushVideo(
         source,
         planes[0].buffer,
@@ -354,7 +366,7 @@ private class CameraStream(
         it.height,
         target.width,
         target.height,
-        rotation(),
+        rotation,
         it.timestamp / 1000,
       )
     }
