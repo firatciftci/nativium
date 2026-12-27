@@ -26,6 +26,7 @@ import {
 import { workerTransform } from "./host-types.ts";
 import { idl, slotted } from "./idl.ts";
 import { isCrossOriginIsolated } from "./isolation.ts";
+import { canStartWorker } from "./load.ts";
 import { notificationPermission } from "./notifications.ts";
 import { permissionAnswer } from "./permissions.ts";
 import { whenActivated } from "./prerender.ts";
@@ -449,15 +450,9 @@ function scriptURL(url: unknown, prefix: string): string {
 
 function checkOrigin(href: string, prefix: string): void {
   const location = Reflect.get(globalThis, "location") as Location | undefined;
-  const url = new URL(href);
-  if (location == null || url.protocol === "data:") return;
+  if (location == null) return;
   const here = new URL(location.href);
-  if (here.origin === "null" && url.protocol === "file:") return;
-  if (
-    url.origin === here.origin &&
-    (here.origin !== "null" || url.protocol === "blob:")
-  )
-    return;
+  if (canStartWorker(new URL(href), here)) return;
   throw new DOMException(
     `${prefix}Script at '${href}' cannot be accessed from origin '${here.origin}'.`,
     "SecurityError",

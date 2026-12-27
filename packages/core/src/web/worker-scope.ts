@@ -44,6 +44,7 @@ import {
   installCrossOriginIsolated,
   setCrossOriginIsolated,
 } from "./isolation.ts";
+import { canRedirectWorkerScript } from "./load.ts";
 import { connectLocks, deliverLocks, lockManager } from "./locks.ts";
 import {
   CONNECT,
@@ -210,14 +211,6 @@ export function installWorkerScope(): void {
     return new URL(url).pathname.includes("/__nativium/");
   }
 
-  function canFollow(target: URL, isFirst: boolean): boolean {
-    if (service != null) return false;
-    return (
-      /^https?:$/u.test(target.protocol) &&
-      (!isFirst || target.origin === href.origin)
-    );
-  }
-
   function didRunScript(url: string, context: string | null = null): boolean {
     const isModule = settings.type === "module";
     if (isModule && /^https?:/u.test(url) && !isBundled(url)) {
@@ -226,6 +219,7 @@ export function installWorkerScope(): void {
       );
       return true;
     }
+    const kind = context == null ? "main" : "import";
     let at = url;
     for (let hops = 0; hops <= MAX_REDIRECTS; hops++) {
       const source =
@@ -240,7 +234,15 @@ export function installWorkerScope(): void {
       const result = native.load?.(at);
       if (typeof result !== "string") return result === true;
       const target = URL.parse(result, at);
-      if (target == null || !canFollow(target, context == null)) return false;
+      if (
+        target == null ||
+        !canRedirectWorkerScript(
+          service == null ? kind : "service",
+          target,
+          href,
+        )
+      )
+        return false;
       at = target.href;
     }
     return false;

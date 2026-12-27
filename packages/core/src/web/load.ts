@@ -153,8 +153,27 @@ export function appOrigin(): string {
   return URL.parse(engine.address())?.origin ?? "null";
 }
 
-function isSameOrigin(one: string, other: string): boolean {
+export function isSameOrigin(one: string, other: string): boolean {
   return one !== "null" && one === other;
+}
+
+type Address = Pick<URL, "origin" | "protocol">;
+
+export function canStartWorker(script: Address, page: Address): boolean {
+  if (script.protocol === "data:") return true;
+  if (page.origin === "null" && script.origin === "null")
+    return script.protocol === "file:" || script.protocol === "blob:";
+  return isSameOrigin(script.origin, page.origin);
+}
+
+export function canRedirectWorkerScript(
+  kind: "main" | "import" | "service",
+  target: Address,
+  worker: Address,
+): boolean {
+  if (kind === "service" || !NETWORK_PROTOCOLS.has(target.protocol))
+    return false;
+  return kind === "import" || isSameOrigin(target.origin, worker.origin);
 }
 
 export function placeOf(

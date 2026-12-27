@@ -51,6 +51,7 @@ import {
   setResponse,
 } from "./fetch.ts";
 import { idl, slotted } from "./idl.ts";
+import { isSameOrigin } from "./load.ts";
 import {
   postService,
   SERVICE_WORKER,
@@ -528,7 +529,7 @@ function originOf(version: Version): string {
 
 function windowOpen(url: string): ClientInfo | null {
   const target = new URL(url, location.href);
-  if (target.origin !== location.origin) {
+  if (!isSameOrigin(target.origin, location.origin)) {
     nativeHost()?.openURL?.(target.href);
     return null;
   }
@@ -998,12 +999,12 @@ export class ServiceWorkerContainer extends EventTarget {
       throw new TypeError(
         `${prefix}The URL protocol of the script ('${script.href}') is not supported.`,
       );
-    if (script.origin !== location.origin)
+    if (!isSameOrigin(script.origin, location.origin))
       throw new DOMException(
         `${prefix}The origin of the provided scriptURL ('${script.origin}') does not match the current origin ('${location.origin}').`,
         "SecurityError",
       );
-    if (scope.origin !== location.origin)
+    if (!isSameOrigin(scope.origin, location.origin))
       throw new DOMException(
         `${prefix}The origin of the provided scope ('${scope.origin}') does not match the current origin ('${location.origin}').`,
         "SecurityError",
