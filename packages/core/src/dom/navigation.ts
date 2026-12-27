@@ -106,6 +106,7 @@ type Entry = {
   source?: string | undefined;
   referrer?: string | undefined;
   initiator?: Source | undefined;
+  isServed?: boolean | undefined;
 };
 type SavedEntry = Omit<
   Entry,
@@ -1891,6 +1892,7 @@ function commitUpdate(
     scrollRestoration: previous.scrollRestoration,
     source: previous.source,
     initiator: previous.initiator,
+    isServed: previous.isServed,
   };
   const disposed = owner.put(entry, type === "replace");
   updateEntries(view, type, from, disposed);
@@ -2092,6 +2094,7 @@ function depart(
   const from = owner.current;
   owner.pending = { type, from: savedEntry(from) };
   commit(url);
+  if (answer != null) owner.current.isServed = answer.isShown;
   owner.save();
   owner.pending = null;
   owner.hasLeft = true;
@@ -2112,7 +2115,7 @@ function depart(
     }),
   );
   carry("transition", carryTransition(viewTransition));
-  carry("answer", answers.isRead ? JSON.stringify(answer) : null);
+  carry("answer", answer?.isCarried === true ? JSON.stringify(answer) : null);
   hideLeaving(owner.host.document(), (event) => {
     owner.host.fire(event);
   });
@@ -2209,6 +2212,14 @@ type NavigateOptions = {
   initiator: Source | null;
 };
 
+function isSameAddress(
+  owner: SessionHistory,
+  url: URL,
+  link: LinkNavigation | undefined,
+): boolean {
+  return link?.formData == null && url.href === owner.current.url.href;
+}
+
 function navigateTo(
   owner: SessionHistory,
   url: URL,
@@ -2224,7 +2235,7 @@ function navigateTo(
     link == null;
   const type =
     options.handling === "auto"
-      ? isLoading || url.href === current.href || owner.host.isInitial()
+      ? isLoading || owner.host.isInitial() || isSameAddress(owner, url, link)
         ? "replace"
         : "push"
       : options.handling;
@@ -2839,6 +2850,17 @@ function restoreScroll(
 export function persistPageState(): void {
   session.current.scroll = scrollOf(session);
   session.current.formState = saveFormState();
+  session.save();
+}
+
+export function isServerEntry(): boolean {
+  return session.current.isServed === true;
+}
+
+export function settleServerEntry(url: URL, isShown: boolean): void {
+  if (url.href !== session.current.url.href)
+    history.replaceState(history.state, "", url);
+  session.current.isServed = isShown;
   session.save();
 }
 

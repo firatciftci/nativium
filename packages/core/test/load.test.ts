@@ -200,6 +200,8 @@ it("shows an answer that the page before carried only at its own address", async
       status: 200,
       headers: [],
       body: "carried",
+      isShown: false,
+      isCarried: true,
     };
     const given: Array<globalThis.Response | null> = [];
     await loadAppPage(new URL(href), async (_, __, answer) => {
@@ -247,3 +249,74 @@ it("stays on the page when the answer has no content", async () => {
     1,
   ]);
 });
+
+const MARK = "__web_build";
+const HTML = { "content-type": "text/html" };
+
+it.for<
+  [
+    title: string,
+    isShown: boolean,
+    given: {
+      status?: number;
+      body?: string;
+      headers?: Record<string, string>;
+      mark?: string | null;
+      page?: Page | null;
+      isServerPage?: boolean;
+      isSecure?: boolean;
+      sent?: string;
+    },
+  ]
+>([
+  ["a page that no route has", true, {}],
+  ["an error page that no route has", true, { status: 404 }],
+  ["the answer to a form", true, { page: "parametric", sent: "name=Ada" }],
+  ["a page that a route has", false, { page: "parametric" }],
+  ["the web build", false, { body: `<script>${MARK} = 1</script>` }],
+  [
+    "the web build as the answer to a form",
+    false,
+    { body: `<script>${MARK} = 1</script>`, sent: "name=Ada" },
+  ],
+  ["text", false, { headers: { "content-type": "text/plain" } }],
+  ["a page in an app without a framework", false, { mark: null }],
+  ["a page over http in a release build", false, { isSecure: false }],
+  ["an ok page after another one", true, { isServerPage: true }],
+  [
+    "an error page after another one",
+    false,
+    { status: 404, isServerPage: true },
+  ],
+])(
+  "decides whether the server's answer is a page of its own: %s",
+  async ([, isShown, given]) => {
+    const { status = 200, body = "<h1>Hi</h1>", headers = HTML } = given;
+    const { mark = MARK, page = null, isServerPage = false } = given;
+    const { isSecure = true, sent = null } = given;
+    const before = { ...engine };
+    const { isRead } = answers;
+    const { current } = browserFetch;
+    const warned = vi.spyOn(console, "warn").mockReturnValue();
+    vi.stubGlobal("isSecureContext", isSecure);
+    Object.assign(engine, { mark, isServerPage, pageAt: () => page });
+    answers.isRead = false;
+    browserFetch.current = async () => new Response(body, { status, headers });
+    try {
+      expect(
+        await ask({
+          url: new URL(`${APP}/page`),
+          initiator: sourceOf(document),
+          body: sent,
+          signal: new AbortController().signal,
+        }),
+      ).toMatchObject({ kind: "start", answer: { status, isShown } });
+    } finally {
+      Object.assign(engine, before);
+      answers.isRead = isRead;
+      browserFetch.current = current;
+      vi.unstubAllGlobals();
+      warned.mockRestore();
+    }
+  },
+);

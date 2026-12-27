@@ -9,8 +9,10 @@ import {
   SNElement,
   writeAttribute,
 } from "#renderer";
+import { answers, engine, loadServerPage } from "#web/load";
 import type { Replacement } from "./script.ts";
 import { servePolicies } from "./csp.ts";
+import { isServerEntry, settleServerEntry } from "./navigation.ts";
 import { setSandbox } from "./sandbox.ts";
 import { holdScripts, replaceScript } from "./script.ts";
 
@@ -48,7 +50,7 @@ function writePage(markup: string): void {
     const parsed = childOf(root, element.localName);
     writeAttributes(element, parsed);
     buildInto(element, parsed?.childNodes ?? [], {
-      isDeclarative: false,
+      isDeclarative: true,
       isScriptable: true,
     });
   }
@@ -74,4 +76,25 @@ export function showPage(
       }
     });
   });
+}
+
+export async function didShowServerPage(
+  mark: string,
+  { canReadForms = false }: { canReadForms?: boolean } = {},
+): Promise<boolean> {
+  engine.mark = mark;
+  answers.isFormRead = canReadForms;
+  if (!isServerEntry()) return false;
+  const { page, isShown } = await loadServerPage(new URL(location.href));
+  if (page.kind === "outside") location.assign(page.url);
+  if (page.kind !== "engine") {
+    settleServerEntry(new URL(location.href), false);
+    return false;
+  }
+  settleServerEntry(page.url, isShown);
+  if (!isShown) return false;
+  engine.isServerPage = true;
+  engine.pageAt = () => null;
+  showPage(page, () => null);
+  return true;
 }

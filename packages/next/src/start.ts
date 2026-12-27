@@ -1,5 +1,9 @@
 import { serverData } from "@nativium/core/integration";
-import { loadAppPage, showPage } from "@nativium/core/internal/navigation";
+import {
+  didShowServerPage,
+  loadAppPage,
+  showPage,
+} from "@nativium/core/internal/navigation";
 
 type Props = Record<string, unknown>;
 type NextData = {
@@ -371,6 +375,8 @@ export function showServedPages(isTrusted: boolean): void {
     if (!isStarting || new Headers(init?.headers).get("rsc") !== "1")
       return network(input, init);
     isStarting = false;
+    if (await didShowServerPage("vinext.navigationRuntime"))
+      return new Promise<never>(() => {});
     let response: Response;
     try {
       response = await network(input, init);

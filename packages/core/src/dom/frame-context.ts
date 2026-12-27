@@ -763,7 +763,10 @@ export class FrameContext {
     this.attach(next);
     this.document = next;
     setReadyState(next, "loading");
-    renderDocument(next, isRefused ? "" : shown.markup, { isScriptable: true });
+    renderDocument(next, isRefused ? "" : shown.markup, {
+      isDeclarative: true,
+      isScriptable: true,
+    });
     if (url.href === "about:srcdoc") setDocumentMode(next, "no-quirks");
     policyHooks.inserted();
     frameHooks.inserted();

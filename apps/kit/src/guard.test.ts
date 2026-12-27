@@ -16,6 +16,8 @@ type Handler = (
 ) => void;
 
 const root = appCopy("guard");
+const UNTRANSFORMED =
+  "data:text/javascript,export const untransformed = (url) => import(url);";
 const BUILD = 300_000;
 const script = fileURLToPath(new URL("../test/build.ts", import.meta.url));
 const imports = [
@@ -64,9 +66,12 @@ function read(selector: string): unknown {
 }
 
 async function serve(): Promise<string> {
-  const { handler } = (await import(
-    pathToFileURL(path.join(root, "build/handler.js")).href
-  )) as { handler: Handler };
+  const { untransformed } = (await import(UNTRANSFORMED)) as {
+    untransformed: (url: string) => Promise<{ handler: Handler }>;
+  };
+  const { handler } = await untransformed(
+    pathToFileURL(path.join(root, "build/handler.js")).href,
+  );
   const http = createServer((request, response) => {
     const { pathname } = new URL(request.url ?? "/", "http://localhost");
     if (server.isOffline && pathname.endsWith("/__data.json")) {

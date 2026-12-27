@@ -140,7 +140,12 @@ For any other address on your app's origin, the app first sends your server the 
 - A redirect to another origin opens that page, as a link to it would.
 - A file opens the platform's save dialog, and the app stays on the page.
 - With status 204 or 205, the app stays on the page.
-- Any other response starts the app at that address.
+- An HTML page of your server's own, such as a sign-in form that your server renders, is shown in the app, with the headers and status it came with. If a framework runs your app, the framework doesn't start on that page. The page's scripts and links work as usual, and a link to a page of your app starts the app there.
+- Any other response starts the app at that address. That includes the start page of your web build, which many servers send for every address they don't know.
+
+HTML that your origin serves runs with the app's rights, and that includes files that people upload. Serve uploads as downloads (`Content-Disposition: attachment`) or from another origin.
+
+An app without a framework's router can't tell its own addresses from your server's, so it always starts at the address. To show one of your server's pages there, load it in an [`<iframe>`](#iframes).
 
 This way, a sign-in address that sends people to a provider, the address they come back to, and a sign-out address work as they do on the web.
 

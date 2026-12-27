@@ -1,10 +1,12 @@
 import type { Sandbox } from "#dom/sandbox";
 import type { Recorded } from "#routes";
+import { isDevelopment } from "#dev/state";
 import { isOpaque, sandboxWithin } from "#dom/sandbox";
 import type { Policy, PolicyList } from "./csp.ts";
 import type { BodyInit as EngineBody } from "./fetch.ts";
 import type { Fetcher, ServedPage } from "./page.ts";
 import {
+  exempt,
   framingRefusal,
   internalFetch,
   isAllowedURL,
@@ -17,6 +19,7 @@ import {
   browserFetch,
   readableAnswer,
   receivedHeaders,
+  redirectTargetOf,
   Request,
   setBrowserInitiated,
   setEmbed,
@@ -106,10 +109,14 @@ export const engine: {
   address: () => string;
   pageAt: (url: URL) => Known | Promise<Known>;
   changed: () => void;
+  mark: string | null;
+  isServerPage: boolean;
 } = {
   address: () => "about:blank",
   pageAt: () => "parametric",
   changed: () => {},
+  mark: null,
+  isServerPage: false,
 };
 
 export function framedSchemes(): Array<string> {
@@ -324,7 +331,11 @@ export async function load(
   }
 }
 
-export type Answer = Recorded & { url: string };
+export type Answer = Recorded & {
+  url: string;
+  isShown: boolean;
+  isCarried: boolean;
+};
 
 export type Landing =
   | { kind: "start"; url: URL; answer: Answer | null; isAnswered: boolean }
@@ -343,14 +354,14 @@ export const elsewhere: Source = {
   sandbox: null,
 };
 
-export const answers: { isRead: boolean; carried: Answer | null } = {
-  isRead: false,
-  carried: null,
-};
+export const answers: {
+  isRead: boolean;
+  isFormRead: boolean;
+  carried: Answer | null;
+} = { isRead: false, isFormRead: false, carried: null };
 
 function takeAnswer(url: URL): Response | null {
   const { carried } = answers;
-  answers.isRead = true;
   answers.carried = null;
   if (carried?.url !== url.href) return null;
   const { status, headers, body } = carried;
@@ -411,10 +422,10 @@ function navigationFetch(
     );
     if (!isOwn && method === "POST")
       setUserAgentHeader(request, "origin", origin);
-    if (method === "GET") return send(request);
+    if (method === "GET") return exempt(async () => send(request));
     engine.changed();
     try {
-      return await send(request);
+      return await exempt(async () => send(request));
     } finally {
       engine.changed();
     }
@@ -445,9 +456,37 @@ async function read(
   return { headers, bytes, text, markup };
 }
 
+function canShowAnswers(): boolean {
+  return engine.mark != null && (isDevelopment() || isSecureContext);
+}
+
+function isServersOwn(
+  url: URL,
+  { ok, headers }: Response,
+  markup: string,
+  { isCertain, isPost }: { isCertain: boolean; isPost: boolean },
+): boolean {
+  const { mark } = engine;
+  if (mark == null || !canShowAnswers()) return false;
+  if (markup.includes(mark)) {
+    if (isPost && answers.isFormRead) return false;
+    console.warn(
+      `The app's server answered '${url.href}' with the app's web build ('${mark}' is in the page), so the app starts at that address instead.`,
+    );
+    return false;
+  }
+  const isPage = essenceOf(headers.get("content-type") ?? "") === "text/html";
+  if (isPost || (isPage && (ok || isCertain))) return true;
+  console.warn(
+    `The app's server answered '${url.href}' with something other than a page, so the app starts at that address instead.`,
+  );
+  return false;
+}
+
 async function landed(
   { url, response }: { url: URL; response: Response },
   known: Known,
+  isPost: boolean,
 ): Promise<Landing> {
   const { status } = response;
   if (status === 204 || status === 205) return DONE;
@@ -460,14 +499,24 @@ async function landed(
   }
   if (markup == null)
     return { kind: "start", url, answer: null, isAnswered: true };
-  if (known == null && !answers.isRead)
-    console.warn(
-      `The app's server answered '${url.href}' with a page of its own. Nativium can't show it yet, so the app started at that address instead.`,
-    );
+  const isShown =
+    !answers.isRead &&
+    (isPost || (await pageOf(url)) == null) &&
+    isServersOwn(url, response, markup, {
+      isCertain: !engine.isServerPage,
+      isPost,
+    });
   return {
     kind: "start",
     url,
-    answer: { url: url.href, status, headers: [...headers], body: text },
+    answer: {
+      url: url.href,
+      status,
+      headers: [...headers],
+      body: text,
+      isShown,
+      isCarried: answers.isRead || isShown || (isPost && answers.isFormRead),
+    },
     isAnswered: true,
   };
 }
@@ -492,7 +541,7 @@ export async function ask({
   const known = body == null ? await pageOf(url) : null;
   const start = { kind: "start" as const, answer: null };
   if (known === "fixed") return { ...start, url, isAnswered: false };
-  let isAnswered = false;
+  const sent = { isPost: body != null, isAnswered: false };
   const limited =
     known == null
       ? signal
@@ -501,11 +550,12 @@ export async function ask({
     next: URL,
     kept: BodyInit | null,
   ): Promise<Landing | null> => {
-    isAnswered = true;
+    sent.isAnswered = true;
+    sent.isPost = kept != null;
     if (!canSendForm(source.form ?? null, url, next)) return FAILED;
     if (next.origin === origin)
       return kept == null && (await pageOf(next)) === "fixed"
-        ? { ...start, url: next, isAnswered }
+        ? { ...start, url: next, isAnswered: true }
         : null;
     if (kept == null) return { kind: "leave", url: next };
     lostBody(next);
@@ -518,10 +568,12 @@ export async function ask({
       stopAt,
       navigationFetch(source, limited),
     );
-    return answer.kind === "stopped" ? answer.at : await landed(answer, known);
+    return answer.kind === "stopped"
+      ? answer.at
+      : await landed(answer, known, sent.isPost);
   } catch (error) {
     signal.throwIfAborted();
-    if (known != null) return { ...start, url, isAnswered };
+    if (known != null) return { ...start, url, isAnswered: sent.isAnswered };
     logError(
       `'${url.href}' didn't load: ${error instanceof Error ? error.message : String(error)}`,
     );
@@ -600,14 +652,13 @@ export async function loadSubresource({
   throw new Error(`${url} has the wrong type`);
 }
 
-export async function loadAppPage(
-  url: URL,
-  fetcher: (
-    url: string,
-    init: RequestInit,
-    answer: Response | null,
-  ) => Promise<Response>,
-): Promise<Verdict> {
+type AppFetcher = (
+  url: string,
+  init: RequestInit,
+  answer: Response | null,
+) => Promise<Response>;
+
+async function loadAt(url: URL, fetcher: AppFetcher): Promise<Verdict> {
   const address = engine.address();
   const carried = { answer: takeAnswer(url) };
   return load(
@@ -634,6 +685,43 @@ export async function loadAppPage(
       return fetcher(to, init, answer);
     },
   );
+}
+
+export function takeFormAnswer(): Response | null {
+  return takeAnswer(new URL(location.href));
+}
+
+export async function loadAppPage(
+  url: URL,
+  fetcher: AppFetcher,
+): Promise<Verdict> {
+  answers.isRead = true;
+  return loadAt(url, fetcher);
+}
+
+export async function loadServerPage(
+  url: URL,
+): Promise<{ page: Verdict; isShown: boolean }> {
+  const found = { isShown: false };
+  const send = navigationFetch(
+    { ...elsewhere, origin: appOrigin() },
+    AbortSignal.timeout(KNOWN_PAGE_LIMIT),
+  );
+  const page = await loadAt(url, async (to, init, answer) => {
+    found.isShown = answer != null;
+    if (answer != null) return answer;
+    const response = await send(to, init);
+    if (redirectTargetOf(response) != null) return response;
+    const { markup } = await read(response.clone());
+    found.isShown =
+      markup != null &&
+      isServersOwn(new URL(to), response, markup, {
+        isCertain: to === url.href,
+        isPost: false,
+      });
+    return response;
+  });
+  return { page, isShown: found.isShown };
 }
 
 export async function post(

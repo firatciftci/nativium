@@ -48,8 +48,13 @@ function entryPlugin(entry: string, setup: () => string): Plugin {
       if (id === `\0${SETUP}`) return setup();
       if (id !== `\0${ENTRY}`) return null;
       return [
-        `import ${JSON.stringify(SETUP)};`,
-        `import ${JSON.stringify(entry)};`,
+        'import { didShowServerPage } from "@nativium/core/internal/navigation";',
+        "async function start() {",
+        '  if (await didShowServerPage("__NUXT_")) return;',
+        `  await import(${JSON.stringify(SETUP)});`,
+        `  await import(${JSON.stringify(entry)});`,
+        "}",
+        "void start();",
       ].join("\n");
     },
   };

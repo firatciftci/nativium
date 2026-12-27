@@ -1,6 +1,7 @@
 import type { FormPost } from "@nativium/core/internal/navigation";
 import { serverData } from "@nativium/core/integration";
 import {
+  didShowServerPage,
   dropPrefetches,
   handleFormPosts,
   isAppAnswer,
@@ -169,6 +170,7 @@ async function submit(form: FormPost, kit: Kit): Promise<void> {
 }
 
 export async function startKit(kit: Kit, payload: Payload): Promise<void> {
+  if (await didShowServerPage("__sveltekit_")) return;
   servePrefetches();
   const ready = Promise.withResolvers<void>();
   const folder = `${payload.base}/${payload.appDir}`;

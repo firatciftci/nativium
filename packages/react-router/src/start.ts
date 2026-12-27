@@ -5,6 +5,10 @@ import type {
   UNSAFE_RouteModules as RouteModules,
 } from "react-router";
 import { registerModules, serverData } from "@nativium/core/integration";
+import {
+  didShowServerPage,
+  takeFormAnswer,
+} from "@nativium/core/internal/navigation";
 import { createElement, useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -12,26 +16,44 @@ import {
   UNSAFE_createClientRoutes as createClientRoutes,
   UNSAFE_createRouter as createRouter,
   UNSAFE_createClientRoutesWithHMRRevalidationOptOut as createRoutesForHMR,
+  UNSAFE_decodeViaTurboStream as decodeViaTurboStream,
   UNSAFE_defaultMapRouteProperties as defaultMapRouteProperties,
   UNSAFE_FrameworkContext as FrameworkContext,
   UNSAFE_getTurboStreamSingleFetchDataStrategy as getDataStrategy,
+  UNSAFE_getHydrationData as getHydrationData,
   UNSAFE_hydrationRouteProperties as hydrationRouteProperties,
   matchRoutes,
   UNSAFE_RemixErrorBoundary as RemixErrorBoundary,
 } from "react-router";
 import { RouterProvider } from "react-router/dom";
 
+type Modules = Record<string, () => Promise<RouteModules[string]>>;
+type Framework = NonNullable<
+  Parameters<typeof FrameworkContext.Provider>[0]["value"]
+>;
 type Payload = {
   manifest: Manifest;
   pages: Array<string>;
   basename: string;
   ssr: boolean;
-  future: Record<string, unknown>;
+  future: Framework["future"];
 };
-type Modules = Record<string, () => Promise<RouteModules[string]>>;
-type Framework = NonNullable<
-  Parameters<typeof FrameworkContext.Provider>[0]["value"]
->;
+
+type State = Parameters<typeof getHydrationData>[0]["state"];
+
+const STATE_PART =
+  /<script[^>]*>window\.__reactRouterContext\.streamController\.enqueue\(("(?:[^"\\]|\\.)*")\);<\/script>/gu;
+
+async function formState(): Promise<State | null> {
+  const markup = await takeFormAnswer()?.text();
+  const parts = [...(markup ?? "").matchAll(STATE_PART)].map(
+    ([, part = '""']) => JSON.parse(part) as string,
+  );
+  const { body } = new Response(parts.join(""));
+  if (body == null || parts.length === 0) return null;
+  const { value } = await decodeViaTurboStream(body, globalThis);
+  return value as State;
+}
 
 function App({
   router,
@@ -63,6 +85,8 @@ export async function startReactRouter(
   modules: Modules,
   { manifest, pages, basename, ssr: isServerRendered, future }: Payload,
 ): Promise<void> {
+  if (await didShowServerPage("__reactRouterContext", { canReadForms: true }))
+    return;
   registerModules(modules);
   const isSpaMode = !isServerRendered;
   const routeModules: RouteModules = {};
@@ -73,13 +97,21 @@ export async function startReactRouter(
     isServerRendered,
     isSpaMode,
   );
-  const matched = matchRoutes(table, location, basename) ?? [];
+  const matched = matchRoutes(table, location, basename);
   await Promise.all(
-    matched.map(async ({ route }) => {
-      const entry = manifest.routes[route.id];
+    (matched?.map(({ route }) => route.id) ?? ["root"]).map(async (id) => {
+      const entry = manifest.routes[id];
       const load = entry == null ? undefined : modules[entry.module];
-      if (load != null) routeModules[route.id] = await load();
+      if (load != null) routeModules[id] = await load();
     }),
+  );
+  const state = await formState();
+  const routes = createClientRoutes(
+    manifest.routes,
+    routeModules,
+    state,
+    isServerRendered,
+    isSpaMode,
   );
   let router: DataRouter | null = null;
   const current = (): DataRouter => {
@@ -87,13 +119,22 @@ export async function startReactRouter(
     return router;
   };
   router = createRouter({
-    routes: createClientRoutes(
-      manifest.routes,
-      routeModules,
-      null,
-      isServerRendered,
-      isSpaMode,
-    ),
+    routes,
+    ...(state != null && {
+      hydrationData: getHydrationData({
+        state,
+        routes,
+        getRouteInfo: (id) => ({
+          clientLoader: routeModules[id]?.clientLoader,
+          hasLoader: manifest.routes[id]?.hasLoader === true,
+          hasHydrateFallback: routeModules[id]?.HydrateFallback != null,
+        }),
+        location,
+        basename,
+        future,
+        isSpaMode,
+      }),
+    }),
     history: createBrowserHistory(),
     basename,
     mapRouteProperties: defaultMapRouteProperties,

@@ -51,9 +51,7 @@ const WALKS: Record<string, Array<string>> = {
   sveltekit: [...SERVED, "form", "post"],
   "tanstack-start": [...SERVED, "form"],
 };
-const KNOWN_DIFFERENCES: Record<string, Array<string>> = {
-  "webapi/form-answer-not-shown": ["react-router post"],
-};
+const KNOWN_DIFFERENCES: Record<string, Array<string>> = {};
 const KNOWN_WAIT = { ...SETTLE, timeout: 5000 };
 
 const STATE = String.raw`(() => {

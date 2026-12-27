@@ -1,4 +1,5 @@
 import { serverData } from "@nativium/core/integration";
+import { didShowServerPage } from "@nativium/core/internal/navigation";
 import { StartClient } from "@tanstack/react-start/client";
 import { createElement } from "react";
 import { createRoot } from "react-dom/client";
@@ -63,7 +64,8 @@ function onGlobal<Value>(
   });
 }
 
-export function startTanStack(): void {
+export async function startTanStack(): Promise<void> {
+  if (await didShowServerPage("$_TSR")) return;
   Reflect.set(globalThis, "$_TSR", {
     router: { matches: [] },
     buffer: [],

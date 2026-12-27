@@ -49,7 +49,7 @@ function entryPlugin(): Plugin {
       return [
         ...(isBuild ? [] : ['import "/@vite/client";', `import "${REFRESH}";`]),
         `import { startTanStack } from ${JSON.stringify(START)};`,
-        "startTanStack();",
+        "void startTanStack();",
       ].join("\n");
     },
   };
