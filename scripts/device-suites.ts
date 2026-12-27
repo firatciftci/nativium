@@ -442,7 +442,11 @@ export const SUITES: Record<string, Suite> = {
     platforms: ["ios", "android"],
     reads: {
       areas: [...ENGINE, ...appAreas("apps/counter")],
-      files: ["scripts/windows-device.ts", "scripts/web-process.ts"],
+      files: [
+        "scripts/windows-device.ts",
+        "scripts/web-process.ts",
+        "scripts/system-taps.ts",
+      ],
     },
     env: [],
     covers: [

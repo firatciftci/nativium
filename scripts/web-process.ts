@@ -2,8 +2,10 @@ import type { AddressInfo } from "node:net";
 import { spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import process from "node:process";
+import { setTimeout as sleep } from "node:timers/promises";
 import { adb } from "./adb.ts";
 import { isEventually, target } from "./device.ts";
+import { systemTaps } from "./system-taps.ts";
 
 type Check = (name: string, isPassing: boolean) => void;
 type Drive = (op: "eval" | "tap", args: Array<string>) => Promise<unknown>;
@@ -142,6 +144,66 @@ async function whoEndsSignIn(drive: Drive): Promise<Array<string>> {
   }
 }
 
+function isShowing(id: string, title: string): boolean {
+  if (platform === "android")
+    return adb(serial, [
+      "exec-out",
+      "uiautomator",
+      "dump",
+      "/dev/tty",
+    ]).includes(`text="${title}"`);
+  try {
+    systemTaps({ udid, team: null }, [{ op: "tap", app: id, label: title }]);
+    return true;
+  } catch (error) {
+    process.stderr.write(`${String(error)}\n`);
+    return false;
+  }
+}
+
+async function didNamePage(drive: Drive, id: string): Promise<boolean> {
+  const pages: Record<string, string> = {
+    "/held": "<script>IdentityProvider.close()</script>",
+  };
+  const answer = provider(pages);
+  const held = Promise.withResolvers<() => void>();
+  const server = createServer((request, response) => {
+    const send = (): void => void answer.emit("request", request, response);
+    if (request.url === "/held") held.resolve(send);
+    else send();
+  });
+  const port = await portOf(server, platform === "ios" ? "::1" : undefined);
+  const stranger = provider({
+    "/page": `<p>Another site</p><script>setTimeout(() => { location.href = "http://${PROVIDER}:${port}/held"; }, 1000);</script>`,
+  });
+  const other = await portOf(stranger);
+  pages["/login"] =
+    `<script>setTimeout(() => { location.href = "http://127.0.0.1:${other}/page"; }, 1000);</script>`;
+  try {
+    await startSignIn(drive, port);
+    const release = await Promise.race([
+      held.promise,
+      sleep(60_000, null, { ref: false }),
+    ]);
+    if (release == null) return false;
+    const isNamed = await isEventually(() => isShowing(id, "127.0.0.1"));
+    release();
+    return (
+      (await isEventually(
+        async () => (await drive("eval", ["signedIn"])) !== "waiting",
+      )) && isNamed
+    );
+  } finally {
+    for (const each of [server, stranger]) {
+      each.closeAllConnections();
+      each.close();
+    }
+    if (platform === "android")
+      for (const each of [port, other])
+        adb(serial, ["reverse", "--remove", `tcp:${each}`]);
+  }
+}
+
 async function didSignInEnd(drive: Drive, check: Check): Promise<boolean> {
   const seen: Array<string> = [];
   const server = provider();
@@ -169,6 +231,7 @@ async function didSignInEnd(drive: Drive, check: Check): Promise<boolean> {
 export async function checkWebProcesses(
   drive: Drive,
   check: Check,
+  id: string,
 ): Promise<void> {
   const count = async (message: string): Promise<number> =>
     Number(
@@ -223,6 +286,10 @@ export async function checkWebProcesses(
     `only the provider's own pages end its sign-in, in a frame too: ${ends.join(", ")}`,
     ends.join(",") ===
       "/login waiting,/frame waiting,/boxed waiting,/page waiting,/own waiting,/close waiting,NetworkError",
+  );
+  check(
+    "a sign-in names the site of the page it shows, not of one that's still loading",
+    await didNamePage(drive, id),
   );
   if (platform === "android")
     check(

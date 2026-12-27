@@ -148,6 +148,7 @@ private final class LoginSheet: UIViewController, WKNavigationDelegate, WKScript
   private var token = ""
   private var isDone = false
   private var web: WKWebView?
+  private let site = UILabel()
 
   init(url: URL, finish: @escaping (String) -> Void) {
     self.url = url
@@ -173,10 +174,18 @@ private final class LoginSheet: UIViewController, WKNavigationDelegate, WKScript
     web.navigationDelegate = self
     view.addSubview(web)
     self.web = web
-    navigationItem.title = url.host()
+    site.font = .preferredFont(forTextStyle: .headline)
+    site.lineBreakMode = .byTruncatingHead
+    navigationItem.titleView = site
+    name(url)
     navigationItem.leftBarButtonItem = UIBarButtonItem(
       systemItem: .close, primaryAction: UIAction { [weak self] _ in self?.close() })
     web.load(URLRequest(url: url))
+  }
+
+  private func name(_ page: URL?) {
+    site.text = page?.host()
+    site.sizeToFit()
   }
 
   func done() {
@@ -201,6 +210,10 @@ private final class LoginSheet: UIViewController, WKNavigationDelegate, WKScript
     if body["status"] is String { statuses.append(body) }
     if let value = body["token"] as? String { token = value }
     if body["close"] as? Bool == true { close() }
+  }
+
+  func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+    name(webView.url)
   }
 
   func webView(

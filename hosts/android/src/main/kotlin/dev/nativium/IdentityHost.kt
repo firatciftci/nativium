@@ -6,6 +6,7 @@ import android.content.Context
 import android.app.Dialog
 import android.graphics.Bitmap
 import android.net.Uri
+import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.ViewGroup
@@ -14,6 +15,7 @@ import android.webkit.WebView
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.view.WindowCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import dev.nativium.specs.SnIdentitySpec
@@ -77,6 +79,12 @@ internal class IdentityHost : SnIdentitySpec() {
       val answer = { JSONObject().put("statuses", statuses).put("token", token).toString() }
       val host = activity ?: return@withContext result.complete(answer())
       val dialog = Dialog(host, android.R.style.Theme_DeviceDefault_NoActionBar)
+      dialog.window?.let { window ->
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+          isAppearanceLightStatusBars = false
+          isAppearanceLightNavigationBars = false
+        }
+      }
       val finish = {
         if (result.complete(answer())) {
           cancelOpen = null
@@ -101,13 +109,23 @@ internal class IdentityHost : SnIdentitySpec() {
       }
       val isDocumentStart = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
       if (isDocumentStart) WebViewCompat.addDocumentStartJavaScript(web, LOGIN_SCRIPT, setOf("*"))
+      val title = TextView(host).apply {
+        text = provider.host
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+        setSingleLine()
+        ellipsize = TextUtils.TruncateAt.START
+      }
       web.webViewClient =
         object : SurvivingWebViewClient({ finish() }) {
           override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+            title.text = url?.let(Uri::parse)?.host
             if (!isDocumentStart) view.evaluateJavascript(LOGIN_SCRIPT, null)
           }
         }
-      val column = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }
+      val column = LinearLayout(host).apply {
+        orientation = LinearLayout.VERTICAL
+        fitsSystemWindows = true
+      }
       val bar = LinearLayout(host).apply {
         gravity = Gravity.CENTER_VERTICAL
         setPadding(dp(host, 4), 0, dp(host, 16), 0)
@@ -121,7 +139,7 @@ internal class IdentityHost : SnIdentitySpec() {
         },
         LinearLayout.LayoutParams(dp(host, 48), dp(host, 48)),
       )
-      bar.addView(TextView(host).apply { text = provider.host; setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f) })
+      bar.addView(title)
       column.addView(bar)
       column.addView(web, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
       dialog.setContentView(column)

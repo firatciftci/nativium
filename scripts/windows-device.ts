@@ -81,6 +81,7 @@ try {
   await checkWebProcesses(
     async (command, args) => dev.drive(command, args, device),
     check,
+    id,
   );
   await launchWindows(id, withToken(dev.url), dev.port);
   check(
