@@ -34,6 +34,7 @@ export type CoreStats = {
 export type HostStorage = {
   load: () => string;
   set: (key: string, value: string | null) => void;
+  swap: (key: string, from: string | null, to: string | null) => boolean;
   clear: () => void;
   version?: () => number;
 };
@@ -88,6 +89,9 @@ export type Host = Backend & {
   keyboard?: (inset: number) => void;
   storage?: HostStorage;
   cache?: HostStorage;
+  claim?: (name: string) => boolean;
+  isClaimed?: (name: string) => boolean;
+  release?: (name: string) => void;
   randomBytes?: (length: number) => ArrayBuffer;
   subtle?: SubtleBackend;
   codec?: (format: number, isDecoder: boolean) => object;

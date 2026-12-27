@@ -455,6 +455,12 @@ function memoryStorage(map: Map<string, string>): HostStorage {
       if (value == null) map.delete(key);
       else map.set(key, value);
     },
+    swap: (key, from, to) => {
+      if ((map.get(key) ?? null) !== from) return false;
+      if (to == null) map.delete(key);
+      else map.set(key, to);
+      return true;
+    },
     clear: () => {
       map.clear();
     },

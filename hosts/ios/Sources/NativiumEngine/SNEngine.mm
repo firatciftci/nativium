@@ -13,6 +13,7 @@
 #import <os/log.h>
 
 #include <NativiumCore/nativium.h>
+#include <NativiumCore/nativium_claims.hpp>
 #include <NativiumCore/nativium_tracks.hpp>
 #include <NativiumCore/nativium_units.hpp>
 #include <NativiumCore/nativium_workers.hpp>
@@ -1680,6 +1681,15 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
       [engine->_delegate engineStorageSet:string(rt, args[0]) value:value scope:scope];
       return jsi::Value::undefined();
     });
+    method(store, "swap", 3, [scope](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+      if (count < 3) throw jsi::JSError(rt, "swap takes a key and two values");
+      NSString *from = args[1].isString() ? string(rt, args[1]) : nil;
+      NSString *to = args[2].isString() ? string(rt, args[2]) : nil;
+      id swapped = [engine->_delegate engineStorageSwap:string(rt, args[0]) from:from to:to scope:scope];
+      if (swapped == nil) throw jsi::JSError(rt, "the page's storage is closed");
+      if ([swapped isKindOfClass:NSError.class]) throw jsi::JSError(rt, [swapped localizedDescription].UTF8String);
+      return jsi::Value(static_cast<bool>([swapped boolValue]));
+    });
     method(store, "clear", 0, [scope](SNEngine *engine, jsi::Runtime &, const jsi::Value *, size_t) {
       [engine->_delegate engineStorageClear:scope];
       return jsi::Value::undefined();
@@ -1689,6 +1699,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     });
     host.setProperty(rt, stores[scope], store);
   }
+  nativium::installClaims(rt, host);
   _workers->install(rt, host);
   nativium::installUnit(rt, host, "gl", "@rpath/NativiumGL.framework/NativiumGL", _units);
   nativium::installUnit(rt, host, "webgpu", "@rpath/NativiumGPU.framework/NativiumGPU", _units);

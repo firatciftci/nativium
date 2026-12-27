@@ -1826,6 +1826,10 @@ final class Answer<Value>: @unchecked Sendable {
     stores[scope].set(key, value: value)
   }
 
+  public func engineStorageSwap(_ key: String, from: String?, to: String?, scope: Int) -> Any {
+    do { return try stores[scope].swap(key, from: from, to: to) } catch { return error as NSError }
+  }
+
   public func engineStorageVersion(_ scope: Int) -> Double {
     stores[scope].version
   }

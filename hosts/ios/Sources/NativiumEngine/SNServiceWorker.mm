@@ -4,6 +4,7 @@
 #import <mach/mach.h>
 
 #include <NativiumCore/nativium.h>
+#include <NativiumCore/nativium_claims.hpp>
 #include <NativiumCore/nativium_workers.hpp>
 
 #include <atomic>
@@ -158,6 +159,15 @@ void install(jsi::Runtime &rt, jsi::Object &host, std::shared_ptr<nativium::Work
     [owner serviceSave:text(rt, args[0]) value:args[1].isString() ? text(rt, args[1]) : nil];
     return jsi::Value::undefined();
   }));
+  service.setProperty(rt, "swap", hostFunction(rt, "swap", 3, [owner, life](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t) {
+    NSNumber *swapped = nil;
+    if (!life->isClosed)
+      swapped = [owner serviceSwap:text(rt, args[0])
+                              from:args[1].isString() ? text(rt, args[1]) : nil
+                                to:args[2].isString() ? text(rt, args[2]) : nil];
+    if (swapped == nil) throw jsi::JSError(rt, "the stored value can't be changed");
+    return jsi::Value(static_cast<bool>(swapped.boolValue));
+  }));
   service.setProperty(rt, "finish", hostFunction(rt, "finish", 1, [owner](jsi::Runtime &, const jsi::Value &, const jsi::Value *args, size_t) {
     [owner serviceFinished:args[0].getBool()];
     return jsi::Value::undefined();
@@ -167,6 +177,7 @@ void install(jsi::Runtime &rt, jsi::Object &host, std::shared_ptr<nativium::Work
     if (data == nil) return jsi::Value::null();
     return nativium::detail::arrayBuffer(rt, static_cast<const uint8_t *>(data.bytes), data.length);
   }));
+  nativium::installClaims(rt, host);
   host.setProperty(rt, "serviceHost", service);
   host.setProperty(rt, "serviceReplies", jsi::Object(rt));
   host.setProperty(rt, "request", hostFunction(rt, "request", 3, [life, port](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {

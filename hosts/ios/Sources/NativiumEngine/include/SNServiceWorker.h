@@ -9,6 +9,7 @@ NS_SWIFT_SENDABLE
 - (void)serviceClose:(NSString *)keys;
 - (nullable NSString *)serviceLoad:(NSString *)key;
 - (void)serviceSave:(NSString *)key value:(nullable NSString *)value;
+- (nullable NSNumber *)serviceSwap:(NSString *)key from:(nullable NSString *)from to:(nullable NSString *)to;
 - (void)serviceFinished:(BOOL)isDone;
 - (nullable NSData *)serviceBody:(NSString *)key index:(NSInteger)index;
 @end

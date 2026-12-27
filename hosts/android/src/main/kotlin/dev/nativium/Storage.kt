@@ -3,6 +3,7 @@ package dev.nativium
 import android.content.ContentValues
 import android.content.Context
 import android.database.DatabaseErrorHandler
+import android.database.DatabaseUtils
 import android.database.SQLException
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteFullException
@@ -152,6 +153,42 @@ internal class Storage private constructor(context: Context, name: String) {
   fun set(key: String, value: String?) {
     enqueue(Writes(items = hashMapOf(key to value)))
     if (key == SyncWakeups.KEY) SyncWakeups.changed(context, value)
+  }
+
+  fun swap(key: String, from: String?, to: String?): Boolean {
+    val isSwapped =
+      try {
+        writer
+          .submit<Boolean> {
+            drain()
+            check(synchronized(this) { !pending.isCleared && key !in pending.items }) { "an earlier change to the storage isn't saved yet" }
+            swapStored(key, from, to)
+          }
+          .get()
+      } catch (error: ExecutionException) {
+        throw error.cause ?: error
+      }
+    if (!isSwapped || from == to) return isSwapped
+    version++
+    if (key == SyncWakeups.KEY) SyncWakeups.changed(context, to)
+    return true
+  }
+
+  private fun swapStored(key: String, from: String?, to: String?): Boolean {
+    val db = helper.writableDatabase
+    fun change(sql: String, vararg values: String): Boolean =
+      db.compileStatement(sql).use {
+        it.bindAllArgsAsStrings(values)
+        it.executeUpdateDelete() > 0
+      }
+    fun count(where: String, vararg values: String): Long = DatabaseUtils.queryNumEntries(db, "entries", where, values)
+    return when {
+      from == null && to == null -> count("key = ?", key) == 0L
+      from == null -> change("INSERT OR IGNORE INTO entries (key, value) VALUES (?, ?)", key, to!!)
+      from == to -> count("key = ? AND value = ?", key, from) == 1L
+      to == null -> change("DELETE FROM entries WHERE key = ? AND value = ?", key, from)
+      else -> change("UPDATE entries SET value = ? WHERE key = ? AND value = ?", to, key, from)
+    }
   }
 
   fun clear() = enqueue(Writes(isCleared = true))

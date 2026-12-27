@@ -50,6 +50,16 @@ function sqliteStorage(path: string): HostStorage & { close: () => void } {
     "INSERT INTO items (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
   );
   const remove = database.prepare("DELETE FROM items WHERE key = ?");
+  const add = database.prepare(
+    "INSERT OR IGNORE INTO items (key, value) VALUES (?, ?)",
+  );
+  const replace = database.prepare(
+    "UPDATE items SET value = ? WHERE key = ? AND value = ?",
+  );
+  const take = database.prepare(
+    "DELETE FROM items WHERE key = ? AND value = ?",
+  );
+  const has = database.prepare("SELECT 1 FROM items WHERE key = ?");
   let version = 0;
   return {
     load: () => {
@@ -62,6 +72,18 @@ function sqliteStorage(path: string): HostStorage & { close: () => void } {
       if (value == null) remove.run(key);
       else upsert.run(key, value);
       version++;
+    },
+    swap: (key, from, to) => {
+      if (from == null && to == null) return has.get(key) == null;
+      const { changes } =
+        from == null
+          ? add.run(key, to)
+          : to == null
+            ? take.run(key, from)
+            : replace.run(to, key, from);
+      if (Number(changes) === 0) return false;
+      version++;
+      return true;
     },
     clear: () => {
       database.exec("DELETE FROM items");
@@ -129,6 +151,7 @@ type Stores = {
   data: HeadlessData;
   cookies: CookieJar;
   modules: Map<string, string>;
+  claims: Map<string, Run>;
   windows: Set<HeadlessHost>;
 };
 
@@ -188,6 +211,7 @@ export class HeadlessHost {
       data: new HeadlessData(data),
       cookies: new CookieJar(),
       modules: new Map(),
+      claims: new Map(),
       windows: new Set(),
     };
     this.stores.windows.add(this);
@@ -335,6 +359,9 @@ export class HeadlessHost {
     }
     run.socket = socket;
     const isCurrent = (): boolean => run.isAlive;
+    const { claims } = this.stores;
+    const isClaimed = (name: string): boolean =>
+      claims.get(name)?.isAlive === true;
     const { requests } = run;
     const images = new Map<number, string>();
     const sizeOf = async (
@@ -570,6 +597,15 @@ export class HeadlessHost {
       },
       storage: this.stores.storage,
       cache: this.stores.cache,
+      claim: (name) => {
+        if (isClaimed(name)) return false;
+        claims.set(name, run);
+        return true;
+      },
+      isClaimed,
+      release: (name) => {
+        if (claims.get(name) === run) claims.delete(name);
+      },
       randomBytes: randomBuffer,
       subtle,
       codec,

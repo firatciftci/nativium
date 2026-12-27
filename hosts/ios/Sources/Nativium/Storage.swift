@@ -16,6 +16,9 @@ struct StorageFailure: LocalizedError {
 private enum Value {
   case text(String)
   case blob(Data)
+  case null
+
+  init(_ text: String?) { self = text.map(Value.text) ?? .null }
 }
 
 private final class Database {
@@ -124,6 +127,7 @@ private final class Database {
 
   private static func bind(_ value: Value, to statement: OpaquePointer, at position: Int32) -> Int32 {
     switch value {
+    case .null: sqlite3_bind_null(statement, position)
     case .text(let text):
       text.withCString { sqlite3_bind_text(statement, position, $0, Int32(text.utf8.count), transient) }
     case .blob(let data) where data.isEmpty:
@@ -196,6 +200,20 @@ final class Storage: @unchecked Sendable {
 
   func set(_ key: String, value: String?) {
     enqueue(Writes(items: [key: value]))
+  }
+
+  func swap(_ key: String, from: String?, to: String?) throws -> Bool {
+    let isSwapped = try queue.sync {
+      drain()
+      if pendingLock.withLock({ pending.isCleared || pending.items[key] != nil }) {
+        throw StorageFailure(message: "an earlier change to the storage isn't saved yet")
+      }
+      var isSwapped = false
+      try database.run(SharedCache.swapQuery(from: from, to: to), .text(key), Value(from), Value(to)) { _ in isSwapped = true }
+      return isSwapped
+    }
+    if isSwapped, from != to { version += 1 }
+    return isSwapped
   }
 
   func clear() {

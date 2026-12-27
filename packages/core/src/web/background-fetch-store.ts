@@ -4,6 +4,8 @@ import type {
   ResponseWire,
 } from "./background-fetch-objects.ts";
 import type { BackgroundFetchState } from "./background-fetch.native.ts";
+import type { RecordStore } from "./engine-records.ts";
+import { EngineRecords } from "./engine-records.ts";
 
 export type StoredFetch = BackgroundFetchInfo & {
   title: string;
@@ -14,9 +16,19 @@ export type StoredFetch = BackgroundFetchInfo & {
 
 export const FETCH_KEY = "nativium:background-fetch";
 
-export function parseFetches(
-  text: string | null | undefined,
-): Array<StoredFetch> {
+export function fetchClaim(key: string): string {
+  return JSON.stringify([FETCH_KEY, key]);
+}
+
+export function fetchRecords(
+  store: RecordStore,
+): EngineRecords<Array<StoredFetch>> {
+  return new EngineRecords(store, parseFetches, (list) =>
+    list.length === 0 ? null : JSON.stringify(list),
+  );
+}
+
+function parseFetches(text: string | null): Array<StoredFetch> {
   if (text == null || text === "") return [];
   try {
     const parsed: unknown = JSON.parse(text);

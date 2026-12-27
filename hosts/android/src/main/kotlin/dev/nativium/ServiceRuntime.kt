@@ -174,6 +174,13 @@ internal class ServiceRuntime(private val context: Context, private val origin: 
   }
 
   @Keep
+  fun serviceSwap(key: String, from: String?, to: String?): Boolean {
+    check(!isClosed) { "the service worker is closed" }
+    check(key !in unread) { "the stored value of $key couldn't be read" }
+    return cache.swap(key, from, to)
+  }
+
+  @Keep
   fun serviceFinished() = finished()
 
   @Keep

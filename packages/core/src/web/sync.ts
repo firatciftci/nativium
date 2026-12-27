@@ -1,6 +1,9 @@
 import type { RecordStore } from "./engine-records.ts";
 import {
+  CLAIM_RETRY_DELAY,
+  didRunClaimed,
   EngineRecords,
+  isClaimed,
   pageRecords,
   RECORDS_RETRY_DELAY,
 } from "./engine-records.ts";
@@ -12,7 +15,13 @@ export type Fire = (
   init: Record<string, unknown>,
 ) => Promise<boolean | null>;
 
-type OneShot = { scope: string; tag: string; attempts: number; next: number };
+type OneShot = {
+  scope: string;
+  tag: string;
+  attempts: number;
+  next: number;
+  isAgain?: boolean;
+};
 
 type Periodic = {
   scope: string;
@@ -23,7 +32,12 @@ type Periodic = {
 
 type Syncs = { oneShot: Array<OneShot>; periodic: Array<Periodic> };
 
+type Kind = keyof Syncs;
+
+type Named = { scope: string; tag: string };
+
 export const SYNC_KEY = "nativium:sync";
+const KINDS = ["oneShot", "periodic"] as const;
 const MAX_ATTEMPTS = 3;
 const RETRY_DELAY = 5 * 60 * 1000;
 const RETRY_FACTOR = 3;
@@ -42,23 +56,38 @@ const records = new EngineRecords<Syncs>(
 
 const state: {
   fire: Fire | null;
-  firing: Map<OneShot, boolean>;
+  waits: Map<string, number>;
   timer: ReturnType<typeof setTimeout> | null;
-} = { fire: null, firing: new Map(), timer: null };
+} = { fire: null, waits: new Map(), timer: null };
 
-function oneShots(): Array<OneShot> {
-  return records.read(
-    () => new DOMException("Background Sync is disabled.", "UnknownError"),
-  ).oneShot;
+function claimOf(kind: Kind, { scope, tag }: Named): string {
+  return JSON.stringify([SYNC_KEY, kind, scope, tag]);
 }
 
-function periodics(): Array<Periodic> {
-  return records.read(() => new DOMException("Unknown error.", "UnknownError"))
-    .periodic;
+function find<T extends Named>(
+  list: Array<T>,
+  { scope, tag }: Named,
+): T | undefined {
+  return list.find((entry) => entry.scope === scope && entry.tag === tag);
+}
+
+function read(message: string): Syncs {
+  const syncs = records.current();
+  if (syncs == null) throw new DOMException(message, "UnknownError");
+  return syncs;
+}
+
+function change(message: string, edit: (syncs: Syncs) => void): void {
+  if (records.change(edit) == null)
+    throw new DOMException(message, "UnknownError");
 }
 
 function isOnline(): boolean {
   return (globalThis.navigator as Navigator | undefined)?.onLine !== false;
+}
+
+function nextPeriod(minInterval: number): number {
+  return Date.now() + Math.max(minInterval, MIN_PERIODIC_INTERVAL);
 }
 
 async function inTime(run: Promise<boolean | null>): Promise<boolean | null> {
@@ -75,63 +104,89 @@ async function inTime(run: Promise<boolean | null>): Promise<boolean | null> {
   }
 }
 
-function remove<T>(list: Array<T> | undefined, item: T): void {
-  if (list == null) return;
+function remove<T>(list: Array<T>, item: T): void {
   const index = list.indexOf(item);
   if (index !== -1) list.splice(index, 1);
 }
 
-async function runOneShot(entry: OneShot): Promise<void> {
-  const fire = state.fire;
-  if (fire == null) return;
-  state.firing.set(entry, false);
-  entry.attempts += 1;
-  const isLastChance = entry.attempts >= MAX_ATTEMPTS;
-  const outcome = fire(entry.scope, "sync", {
-    tag: entry.tag,
-    lastChance: isLastChance,
-  });
+async function runOneShot(fire: Fire, started: OneShot): Promise<void> {
+  const { scope, tag, attempts } = started;
+  const isLastChance = attempts + 1 >= MAX_ATTEMPTS;
   let result: boolean | null | "unsent";
   try {
-    result = await inTime(outcome);
+    result = await inTime(
+      fire(scope, "sync", { tag, lastChance: isLastChance }),
+    );
   } catch {
     result = "unsent";
   }
-  const isDone = result !== false;
-  const isReregistered = state.firing.get(entry) === true;
-  state.firing.delete(entry);
-  if (result === "unsent") {
-    entry.attempts = isReregistered ? 0 : entry.attempts - 1;
-    entry.next = Date.now() + RECORDS_RETRY_DELAY;
-  } else if (isReregistered) {
-    entry.attempts = 0;
-    entry.next = 0;
-  } else if (isDone || isLastChance) remove(records.tryRead()?.oneShot, entry);
-  else
-    entry.next =
-      Date.now() + RETRY_DELAY * RETRY_FACTOR ** (entry.attempts - 1);
-  records.save();
+  await records.settle(({ oneShot }) => {
+    const entry = find(oneShot, started);
+    if (entry == null) return;
+    const isAgain = entry.isAgain === true;
+    delete entry.isAgain;
+    if (result === "unsent") {
+      if (isAgain) entry.attempts = 0;
+      entry.next = Date.now() + RECORDS_RETRY_DELAY;
+    } else if (isAgain) {
+      entry.attempts = 0;
+      entry.next = 0;
+    } else if (result !== false || isLastChance) remove(oneShot, entry);
+    else {
+      entry.attempts = attempts + 1;
+      entry.next = Date.now() + RETRY_DELAY * RETRY_FACTOR ** attempts;
+    }
+  });
 }
 
-async function runPeriodic(entry: Periodic): Promise<void> {
-  const fire = state.fire;
-  if (fire == null) return;
-  entry.next = Date.now() + Math.max(entry.minInterval, MIN_PERIODIC_INTERVAL);
-  records.save();
-  const outcome = fire(entry.scope, "periodicsync", { tag: entry.tag });
+async function runPeriodic(fire: Fire, started: Periodic): Promise<void> {
+  let result: boolean | null | "unsent";
   try {
-    if ((await inTime(outcome)) !== null) return;
+    result = await inTime(
+      fire(started.scope, "periodicsync", { tag: started.tag }),
+    );
   } catch {
-    entry.next = Date.now() + RECORDS_RETRY_DELAY;
-    records.save();
-    return;
+    result = "unsent";
   }
-  remove(records.tryRead()?.periodic, entry);
-  records.save();
+  if (result != null && result !== "unsent") return;
+  await records.settle(({ periodic }) => {
+    const entry = find(periodic, started);
+    if (entry == null) return;
+    if (result == null) remove(periodic, entry);
+    else entry.next = Date.now() + RECORDS_RETRY_DELAY;
+  });
 }
 
-async function run(entry: OneShot | Periodic): Promise<void> {
-  await ("attempts" in entry ? runOneShot(entry) : runPeriodic(entry));
+async function didRun(kind: Kind, name: Named): Promise<boolean> {
+  const { fire } = state;
+  if (fire == null) return false;
+  return didRunClaimed(claimOf(kind, name), async () => {
+    const now = Date.now();
+    const started = records.change((syncs) => {
+      const entry = find<OneShot | Periodic>(syncs[kind], name);
+      if (entry == null || entry.next > now) return null;
+      if ("isAgain" in entry) {
+        entry.attempts = 0;
+        delete entry.isAgain;
+      } else if ("minInterval" in entry)
+        entry.next = nextPeriod(entry.minInterval);
+      return entry;
+    });
+    if (started == null) return false;
+    const { result: entry } = started;
+    if (entry != null)
+      await ("attempts" in entry
+        ? runOneShot(fire, entry)
+        : runPeriodic(fire, entry));
+    return true;
+  });
+}
+
+async function start(kind: Kind, name: Named): Promise<void> {
+  const claim = claimOf(kind, name);
+  state.waits.set(claim, Infinity);
+  if (await didRun(kind, name)) state.waits.delete(claim);
+  else state.waits.set(claim, Date.now() + CLAIM_RETRY_DELAY);
   schedule();
 }
 
@@ -139,41 +194,43 @@ function schedule(): void {
   if (state.timer != null) clearTimeout(state.timer);
   state.timer = null;
   if (state.fire == null || !isOnline()) return;
-  const loaded = records.tryRead();
-  if (loaded == null) {
+  const syncs = records.tryRead();
+  if (syncs == null) {
     state.timer = setTimeout(schedule, RECORDS_RETRY_DELAY);
     return;
   }
   const now = Date.now();
   let soonest = Infinity;
-  const { oneShot, periodic } = loaded;
-  for (const entry of oneShot) {
-    if (state.firing.has(entry)) continue;
-    if (entry.next <= now) void run(entry);
-    else soonest = Math.min(soonest, entry.next);
-  }
-  for (const entry of periodic) {
-    if (entry.next <= now) void run(entry);
-    else soonest = Math.min(soonest, entry.next);
+  for (const kind of KINDS) {
+    const list = syncs[kind];
+    for (const entry of list) {
+      const wait = state.waits.get(claimOf(kind, entry)) ?? 0;
+      const next = Math.max(entry.next, wait);
+      if (next <= now) void start(kind, entry);
+      else soonest = Math.min(soonest, next);
+    }
   }
   if (soonest !== Infinity)
     state.timer = setTimeout(schedule, Math.min(soonest - now, 2 ** 31 - 1));
 }
 
 export async function registerSync(scope: string, tag: string): Promise<void> {
-  const oneShot = oneShots();
-  const found = oneShot.find(
-    (entry) => entry.scope === scope && entry.tag === tag,
-  );
-  if (found == null) oneShot.push({ scope, tag, attempts: 0, next: 0 });
-  else if (state.firing.has(found)) state.firing.set(found, true);
-  records.save();
+  const name = { scope, tag };
+  change("Background Sync is disabled.", ({ oneShot }) => {
+    const isFiring = isClaimed(claimOf("oneShot", name));
+    let entry = find(oneShot, name);
+    if (entry == null) {
+      entry = { scope, tag, attempts: 0, next: 0 };
+      oneShot.push(entry);
+    }
+    if (isFiring) entry.isAgain = true;
+  });
   schedule();
 }
 
 export async function syncTags(scope: string): Promise<Array<string>> {
-  return oneShots()
-    .filter((entry) => entry.scope === scope)
+  return read("Background Sync is disabled.")
+    .oneShot.filter((entry) => entry.scope === scope)
     .map((entry) => entry.tag);
 }
 
@@ -182,21 +239,19 @@ export async function registerPeriodicSync(
   tag: string,
   minInterval: number,
 ): Promise<void> {
-  const periodic = periodics();
-  const found = periodic.find(
-    (entry) => entry.scope === scope && entry.tag === tag,
-  );
-  const next = Date.now() + Math.max(minInterval, MIN_PERIODIC_INTERVAL);
-  if (found == null) periodic.push({ scope, tag, minInterval, next });
-  else if (found.minInterval !== minInterval)
-    Object.assign(found, { minInterval, next });
-  records.save();
+  change("Unknown error.", ({ periodic }) => {
+    const found = find(periodic, { scope, tag });
+    const next = nextPeriod(minInterval);
+    if (found == null) periodic.push({ scope, tag, minInterval, next });
+    else if (found.minInterval !== minInterval)
+      Object.assign(found, { minInterval, next });
+  });
   schedule();
 }
 
 export async function periodicSyncTags(scope: string): Promise<Array<string>> {
-  return periodics()
-    .filter((entry) => entry.scope === scope)
+  return read("Unknown error.")
+    .periodic.filter((entry) => entry.scope === scope)
     .map((entry) => entry.tag);
 }
 
@@ -204,26 +259,22 @@ export async function unregisterPeriodicSync(
   scope: string,
   tag: string,
 ): Promise<void> {
-  const periodic = periodics();
-  const found = periodic.find(
-    (entry) => entry.scope === scope && entry.tag === tag,
-  );
-  if (found == null) return;
-  remove(periodic, found);
-  records.save();
+  change("Unknown error.", ({ periodic }) => {
+    const found = find(periodic, { scope, tag });
+    if (found != null) remove(periodic, found);
+  });
 }
 
 export function forgetSync(scope: string): void {
-  const loaded = records.tryRead();
-  if (loaded == null) return;
-  loaded.oneShot = loaded.oneShot.filter((entry) => entry.scope !== scope);
-  loaded.periodic = loaded.periodic.filter((entry) => entry.scope !== scope);
-  records.save();
+  records.change((syncs) => {
+    syncs.oneShot = syncs.oneShot.filter((entry) => entry.scope !== scope);
+    syncs.periodic = syncs.periodic.filter((entry) => entry.scope !== scope);
+  });
 }
 
 export function listenToSync(fire: Fire): void {
   records.reset();
-  state.firing.clear();
+  state.waits.clear();
   state.fire = fire;
   addEventListener("online", schedule);
   schedule();
@@ -236,16 +287,14 @@ export async function runDueSyncs(
 ): Promise<void> {
   records.reset(store);
   state.fire = fire;
-  state.firing.clear();
+  const syncs = records.current();
+  if (syncs == null) return;
   const now = Date.now();
-  const loaded = records.tryRead();
-  if (loaded == null) return;
-  const due = [...loaded.oneShot, ...loaded.periodic].filter(
-    (entry) => entry.scope === scope && entry.next <= now,
-  );
   await Promise.all(
-    due.map(async (entry) =>
-      "attempts" in entry ? runOneShot(entry) : runPeriodic(entry),
+    KINDS.flatMap((kind) =>
+      syncs[kind]
+        .filter((entry) => entry.scope === scope && entry.next <= now)
+        .map(async (entry) => didRun(kind, entry)),
     ),
   );
 }

@@ -56,7 +56,8 @@
     "device": "node scripts/device-run.ts",
     "corpus": "node scripts/corpus.ts",
     "verify:device": "node scripts/verify-device.ts",
-    "verify:storage": "node scripts/storage-device.ts && node scripts/secure-storage-device.ts"
+    "verify:storage": "node scripts/storage-device.ts && node scripts/secure-storage-device.ts",
+    "verify:sync": "node scripts/sync-device.ts"
   },
   "simple-git-hooks": {
     "pre-commit": "pnpm exec lint-staged"

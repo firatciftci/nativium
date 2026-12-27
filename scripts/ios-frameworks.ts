@@ -86,6 +86,7 @@ function stripped(target: string, scratch: string): string {
 
 const CORE_HEADERS = [
   "nativium.h",
+  "nativium_claims.hpp",
   "nativium_crypto.h",
   "nativium_subtle.hpp",
   "nativium_tracks.hpp",
@@ -165,7 +166,7 @@ function buildCore(): void {
         );
       writeFileSync(
         path.join(module, "module.modulemap"),
-        'module NativiumCore {\n  header "nativium.h"\n  header "nativium_crypto.h"\n  textual header "nativium_subtle.hpp"\n  textual header "nativium_tracks.hpp"\n  textual header "nativium_units.hpp"\n  textual header "nativium_workers.hpp"\n  export *\n}\n',
+        'module NativiumCore {\n  header "nativium.h"\n  textual header "nativium_claims.hpp"\n  header "nativium_crypto.h"\n  textual header "nativium_subtle.hpp"\n  textual header "nativium_tracks.hpp"\n  textual header "nativium_units.hpp"\n  textual header "nativium_workers.hpp"\n  export *\n}\n',
       );
 
       rmSync(output, { recursive: true, force: true });

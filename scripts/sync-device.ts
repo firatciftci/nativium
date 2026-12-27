@@ -1,0 +1,265 @@
+import type { ServerResponse } from "node:http";
+import type { Duplex } from "node:stream";
+import { Buffer } from "node:buffer";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { createServer } from "node:http";
+import path from "node:path";
+import process from "node:process";
+import { setTimeout as delay } from "node:timers/promises";
+import { adb } from "./adb.ts";
+import { isEventually, listen, suiteExit, target } from "./device.ts";
+import { simctl } from "./simctl.ts";
+
+const ID = "dev.nativium.syncprobe";
+const SYNC_JOB = 0x6e_73_79_6e;
+const root = path.resolve(import.meta.dirname, "..");
+const { platform, udid = "", serial = "" } = target();
+const isIos = platform === "ios";
+const results: Array<[string, boolean]> = [];
+
+function check(name: string, got: string, expected: string): void {
+  const isPassing = got === expected;
+  results.push([name, isPassing]);
+  process.stdout.write(
+    `${isPassing ? "ok" : "FAILED"} ${name}${isPassing ? "" : ` (${got}, not ${expected})`}\n`,
+  );
+}
+
+const app = mkdtempSync(
+  path.join(root, "packages/core/test/fixtures/.dev-sync-"),
+);
+const events: Array<string> = [];
+const orders: Array<string> = [];
+const held: Array<ServerResponse> = [];
+const sockets = new Set<Duplex>();
+
+function answer(url: string, response: ServerResponse): void {
+  response.setHeader("access-control-allow-origin", "*");
+  const [, kind = "", text = ""] = decodeURIComponent(url).split("/", 3);
+  if (kind === "event") events.push(text);
+  if (kind === "event" && text.startsWith("send by")) held.push(response);
+  else response.end(kind === "order" ? (orders.shift() ?? "") : "");
+}
+
+const server = createServer((request, response) => {
+  answer(request.url ?? "", response);
+});
+server.on("upgrade", (request, socket) => {
+  const accept = createHash("sha1")
+    .update(
+      `${request.headers["sec-websocket-key"]}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`,
+    )
+    .digest("base64");
+  socket.on("error", () => {});
+  socket.write(
+    `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`,
+  );
+  sockets.add(socket);
+});
+const port = await listen(server);
+const url = `http://localhost:${port}/`;
+
+const MAIN = `const { sync } = await navigator.serviceWorker.register("/worker.js");
+const tell = async (text: string) => fetch("${url}event/" + encodeURIComponent(text));
+document.body.textContent = "Syncs";
+await navigator.serviceWorker.ready;
+await tell("page opened");
+setInterval(async () => {
+  const tag = await (await fetch("${url}order")).text();
+  if (tag === "") return;
+  await sync.register(tag);
+  await tell("registered " + tag);
+}, 250);
+`;
+
+const WORKER = `async function run(tag) {
+  const pages = await clients.matchAll({ includeUncontrolled: true });
+  const owner = pages.length > 0 ? "the page" : "the wake";
+  await fetch("${url}event/" + encodeURIComponent(tag + " by " + owner));
+}
+
+addEventListener("sync", (event) => event.waitUntil(run(event.tag)));
+`;
+
+const files = {
+  "index.html":
+    '<!doctype html><html lang="en"><body><script type="module" src="/main.ts"></script></body></html>\n',
+  "main.ts": MAIN,
+  "public/worker.js": WORKER,
+  "package.json": JSON.stringify({
+    name: "sync-probe",
+    version: "1.0.0",
+    private: true,
+    type: "module",
+  }),
+  "vite.config.ts": `import { nativium } from "@nativium/vite";
+
+export default {
+  plugins: [nativium({ entry: "/main.ts", app: { name: "Sync", id: "${ID}" } })],
+};
+`,
+};
+
+function build(): string {
+  mkdirSync(path.join(app, "public"));
+  for (const [name, text] of Object.entries(files))
+    writeFileSync(path.join(app, name), text);
+  mkdirSync(path.join(app, "node_modules/@nativium"), { recursive: true });
+  symlinkSync(
+    path.join(root, "packages/core"),
+    path.join(app, "node_modules/@nativium/core"),
+  );
+  execFileSync(
+    process.execPath,
+    [
+      path.join(root, "packages/cli/src/cli.ts"),
+      "build",
+      platform,
+      isIos ? "--simulator" : "--debug-key",
+      "--driver",
+    ],
+    { cwd: app, stdio: ["ignore", "inherit", "inherit"] },
+  );
+  const folder = path.join(app, "dist", platform);
+  const extension = isIos ? ".app" : ".apk";
+  const built = readdirSync(folder, { recursive: true, encoding: "utf8" }).find(
+    (name) => name.endsWith(extension),
+  );
+  if (built == null) throw new Error(`no ${extension} in ${folder}`);
+  return path.join(folder, built);
+}
+
+function uninstall(): void {
+  try {
+    if (isIos) simctl(["uninstall", udid, ID]);
+    else adb(serial, ["uninstall", ID]);
+  } catch {}
+}
+
+function launch(...args: Array<string>): number {
+  if (isIos)
+    return Number(
+      simctl(["launch", udid, ID, ...args])
+        .trim()
+        .split(" ")
+        .at(-1),
+    );
+  const activity = `${ID}/dev.nativium.NativiumActivity`;
+  adb(serial, ["shell", "am", "start", "-W", "-n", activity]);
+  return 0;
+}
+
+function leaveRecents(): void {
+  const list = adb(serial, ["shell", "am", "stack", "list"]);
+  const task = new RegExp(String.raw`taskId=(\d+): ${ID}/`).exec(list)?.[1];
+  if (task == null) throw new Error(`${ID} has no task in ${list}`);
+  adb(serial, ["shell", "am", "stack", "remove", task]);
+}
+
+async function happens(event: string, count = 1): Promise<void> {
+  const isSeen = await isEventually(
+    () => events.filter((seen) => seen === event).length >= count,
+    60_000,
+  );
+  if (!isSeen)
+    throw new Error(`"${event}" didn't happen after ${events.join(", ")}`);
+}
+
+function release(): void {
+  for (const response of held.splice(0)) response.end();
+}
+
+function runs(): string {
+  return events.filter((event) => event.includes(" by ")).join(", ");
+}
+
+async function wakeWithoutThePage(pid: number): Promise<void> {
+  if (isIos) {
+    process.kill(pid, "SIGKILL");
+    await delay(1000);
+    launch(
+      "-nativiumServer",
+      url,
+      "-nativiumServiceWake",
+      Buffer.from("{}").toString("base64"),
+    );
+  } else {
+    adb(serial, ["shell", "input", "keyevent", "KEYCODE_HOME"]);
+    leaveRecents();
+    await delay(3000);
+    try {
+      adb(serial, [
+        "shell",
+        "cmd",
+        "jobscheduler",
+        "run",
+        "-f",
+        ID,
+        String(SYNC_JOB),
+      ]);
+    } catch {}
+  }
+  await happens("send by the wake");
+  if (!isIos) launch();
+  await happens("page opened", 2);
+}
+
+const FIRST = "send by the page, send by the wake";
+
+try {
+  const built = build();
+  uninstall();
+  if (isIos) simctl(["install", udid, built]);
+  else {
+    adb(serial, ["install", "-r", built]);
+    adb(serial, ["reverse", `tcp:${port}`, `tcp:${port}`]);
+  }
+  const pid = launch();
+  orders.push("send");
+  await happens("send by the page");
+  process.stdout.write(
+    "the page's handler runs; the page goes away, and the wake is started directly, not by the system's schedule\n",
+  );
+  await wakeWithoutThePage(pid);
+  check("a sync whose page went away runs again in the wake", runs(), FIRST);
+  await delay(12_000);
+  check("a page that opens meanwhile leaves it to the wake", runs(), FIRST);
+  orders.push("later", "send");
+  await happens("later by the page");
+  await happens("registered send", 2);
+  await delay(6000);
+  check(
+    "it runs its own, and keeps one that's registered again for later",
+    runs(),
+    `${FIRST}, later by the page`,
+  );
+  release();
+  await happens("send by the page", 2);
+  release();
+  await delay(12_000);
+  check(
+    "the one registered again runs once when the wake's ends",
+    runs(),
+    `${FIRST}, later by the page, send by the page`,
+  );
+} finally {
+  uninstall();
+  if (!isIos) {
+    adb(serial, ["reverse", "--remove-all"]);
+  }
+  server.close();
+  server.closeAllConnections();
+  for (const socket of sockets) socket.destroy();
+  rmSync(app, { recursive: true, force: true });
+}
+
+process.exitCode = suiteExit(results);

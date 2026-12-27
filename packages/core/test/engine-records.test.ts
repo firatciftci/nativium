@@ -91,6 +91,12 @@ beforeEach(() => {
       if (value == null) cache.values.delete(key);
       else cache.values.set(key, value);
     },
+    swap: (key, from, to) => {
+      if ((cache.values.get(key) ?? null) !== from) return false;
+      if (to == null) cache.values.delete(key);
+      else cache.values.set(key, to);
+      return true;
+    },
     clear: () => {
       cache.values.clear();
     },

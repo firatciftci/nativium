@@ -119,6 +119,13 @@ async function withApp<T>(
         if (value == null) items.delete(key);
         else items.set(key, value);
       },
+      swap: (key, from, to) => {
+        if ((items.get(key) ?? null) !== from) return false;
+        version += 1;
+        if (to == null) items.delete(key);
+        else items.set(key, to);
+        return true;
+      },
       clear: () => {
         items.clear();
       },

@@ -115,6 +115,15 @@ function install(): Host {
       save: (key: keyof typeof fields, value: string | null) => {
         host[fields[key]] = value;
       },
+      swap: (
+        key: keyof typeof fields,
+        from: string | null,
+        to: string | null,
+      ) => {
+        if (host[fields[key]] !== from) return false;
+        host[fields[key]] = to;
+        return true;
+      },
       body: (key: string, index: number) =>
         host.bodies.get(`${key} ${index}`) ?? null,
       finish: (isDone: boolean) => {

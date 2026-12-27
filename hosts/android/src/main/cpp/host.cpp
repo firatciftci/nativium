@@ -9,6 +9,7 @@
 #include <jni.h>
 #include <jsi/jsi.h>
 #include <nativium.h>
+#include <nativium_claims.hpp>
 #include <nativium_tracks.hpp>
 #include <nativium_units.hpp>
 #include <nativium_workers.hpp>
@@ -1943,6 +1944,7 @@ struct Host {
   double dueAt = NAN;
   jmethodID storageLoad;
   jmethodID storageSet;
+  jmethodID storageSwap;
   jmethodID storageClear;
   jmethodID storageVersion;
   jmethodID request;
@@ -2958,6 +2960,20 @@ struct Host {
         if (value != nullptr) e->DeleteLocalRef(value);
         return jsi::Value::undefined();
       }));
+      store.setProperty(rt, "swap", hostFunction("swap", 3, [this, scope](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+        if (count < 3) throw jsi::JSError(rt, "swap takes a key and two values");
+        JNIEnv* e = env();
+        auto value = [&](const jsi::Value& item) { return item.isString() ? javaString(e, item.getString(rt).utf16(rt)) : nullptr; };
+        jstring key = javaString(e, args[0].asString(rt).utf16(rt));
+        jstring from = value(args[1]);
+        jstring to = value(args[2]);
+        jboolean swapped = e->CallBooleanMethod(owner, storageSwap, key, from, to, scope);
+        e->DeleteLocalRef(key);
+        if (from != nullptr) e->DeleteLocalRef(from);
+        if (to != nullptr) e->DeleteLocalRef(to);
+        check(rt, e);
+        return jsi::Value(swapped == JNI_TRUE);
+      }));
       store.setProperty(rt, "clear", hostFunction("clear", 0, [this, scope](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
         call(rt, storageClear, scope);
         return jsi::Value::undefined();
@@ -2970,6 +2986,7 @@ struct Host {
       }));
       bridge.setProperty(rt, stores[scope], store);
     }
+    nativium::installClaims(rt, bridge);
     workers->install(rt, bridge);
     nativium::installUnit(rt, bridge, "gl", "libnativium_gl.so", units);
     nativium::installUnit(rt, bridge, "webgpu", "libnativium_gpu.so", units);
@@ -3724,6 +3741,7 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
   host->wakeAt = env->GetMethodID(type, "wakeAt", "(J)V");
   host->storageLoad = env->GetMethodID(type, "storageLoad", "(I)Ljava/lang/String;");
   host->storageSet = env->GetMethodID(type, "storageSet", "(Ljava/lang/String;Ljava/lang/String;I)V");
+  host->storageSwap = env->GetMethodID(type, "storageSwap", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;I)Z");
   host->storageClear = env->GetMethodID(type, "storageClear", "(I)V");
   host->storageVersion = env->GetMethodID(type, "storageVersion", "(I)D");
   host->fontFaces = env->GetMethodID(type, "fontFaces", "([Ljava/lang/String;)V");
@@ -4900,6 +4918,7 @@ class ServiceRuntime : public std::enable_shared_from_this<ServiceRuntime> {
     close_ = env->GetMethodID(type, "serviceClose", "(Ljava/lang/String;)V");
     load_ = env->GetMethodID(type, "serviceLoad", "(Ljava/lang/String;)Ljava/lang/String;");
     save_ = env->GetMethodID(type, "serviceSave", "(Ljava/lang/String;Ljava/lang/String;)V");
+    swap_ = env->GetMethodID(type, "serviceSwap", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z");
     finished_ = env->GetMethodID(type, "serviceFinished", "()V");
     body_ = env->GetMethodID(type, "serviceBody", "(Ljava/lang/String;I)[B");
     request_ = env->GetMethodID(type, "request", "(ILjava/lang/String;Ljava/lang/String;[Ljava/lang/String;[BZ)V");
@@ -5057,6 +5076,21 @@ class ServiceRuntime : public std::enable_shared_from_this<ServiceRuntime> {
       if (e->ExceptionCheck()) e->ExceptionClear();
       return jsi::Value::undefined();
     }));
+    service.setProperty(rt, "swap", function("swap", 3, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t) {
+      JNIEnv* e = env();
+      jstring key = text(e, utf8(rt, args[0]));
+      jstring from = args[1].isString() ? text(e, utf8(rt, args[1])) : nullptr;
+      jstring to = args[2].isString() ? text(e, utf8(rt, args[2])) : nullptr;
+      jboolean swapped = e->CallBooleanMethod(owner_, swap_, key, from, to);
+      e->DeleteLocalRef(key);
+      if (from != nullptr) e->DeleteLocalRef(from);
+      if (to != nullptr) e->DeleteLocalRef(to);
+      if (e->ExceptionCheck()) {
+        e->ExceptionClear();
+        throw jsi::JSError(rt, "the stored value can't be changed");
+      }
+      return jsi::Value(swapped == JNI_TRUE);
+    }));
     service.setProperty(rt, "finish", function("finish", 0, [this](jsi::Runtime&, const jsi::Value&, const jsi::Value*, size_t) {
       callVoid(finished_, std::nullopt, std::nullopt);
       return jsi::Value::undefined();
@@ -5073,6 +5107,7 @@ class ServiceRuntime : public std::enable_shared_from_this<ServiceRuntime> {
       e->DeleteLocalRef(bytes);
       return nativium::detail::arrayBuffer(rt, copy.data(), copy.size());
     }));
+    nativium::installClaims(rt, host);
     host.setProperty(rt, "serviceHost", service);
     host.setProperty(rt, "serviceReplies", jsi::Object(rt));
     host.setProperty(rt, "request", function("request", 6, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
@@ -5132,6 +5167,7 @@ class ServiceRuntime : public std::enable_shared_from_this<ServiceRuntime> {
   jmethodID close_ = nullptr;
   jmethodID load_ = nullptr;
   jmethodID save_ = nullptr;
+  jmethodID swap_ = nullptr;
   jmethodID finished_ = nullptr;
   jmethodID body_ = nullptr;
   jmethodID request_ = nullptr;

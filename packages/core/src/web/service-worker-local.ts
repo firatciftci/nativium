@@ -1,6 +1,7 @@
 import type { UIOptions } from "./background-fetch-objects.ts";
 import type { StoredFetch } from "./background-fetch-store.ts";
 import type { BackgroundFetchState } from "./background-fetch.native.ts";
+import type { EngineRecords, RecordStore } from "./engine-records.ts";
 import type {
   NotificationRecord,
   StoredNotification,
@@ -15,11 +16,13 @@ import type { CallFailure } from "./service-worker-scope.ts";
 import {
   applySnapshot,
   FETCH_KEY,
+  fetchClaim,
+  fetchRecords,
   infoOf,
-  parseFetches,
   responseOf,
   resultEvent,
 } from "./background-fetch-store.ts";
+import { didRunClaimed } from "./engine-records.ts";
 import { DOMException } from "./events.ts";
 import {
   fromBase64,
@@ -53,11 +56,15 @@ type ServiceHost = {
   close: (keys: string) => void;
   load: (key: string) => string | null;
   save: (key: string, value: string | null) => void;
+  swap: (key: string, from: string | null, to: string | null) => boolean;
   body: (key: string, index: number) => ArrayBuffer | null;
   finish: (isDone: boolean) => void;
 };
 
-type Context = { local: LocalService; fetches: Array<StoredFetch> };
+type Context = {
+  local: LocalService;
+  fetches: EngineRecords<Array<StoredFetch>>;
+};
 
 type Receive = (opened: { data: unknown; ports: Array<never> }) => void;
 
@@ -113,18 +120,25 @@ function notFound(): TypeError {
   return new TypeError("The client was not found.");
 }
 
-function saveFetches(context: Context): void {
-  serviceHost().save(
-    FETCH_KEY,
-    context.fetches.length === 0 ? null : JSON.stringify(context.fetches),
-  );
+function serviceRecords(key: string): RecordStore {
+  return {
+    load: () => serviceHost().load(key),
+    save: (value) => {
+      serviceHost().save(key, value);
+    },
+    swap: (from, to) => serviceHost().swap(key, from, to),
+  };
+}
+
+function storedFetches({ fetches }: Context): Array<StoredFetch> {
+  return fetches.current() ?? [];
 }
 
 function pendingFetch(
   context: Context,
   isMatch: (stored: StoredFetch) => boolean,
 ): Array<StoredFetch> {
-  return context.fetches.filter(
+  return storedFetches(context).filter(
     (stored) => !stored.isDispatched && isMatch(stored),
   );
 }
@@ -206,7 +220,7 @@ const CALLS: Record<
     ),
   backgroundFetchAbort: () => false,
   backgroundFetchResponse: async (context, key, index) => {
-    const stored = context.fetches.find((entry) => entry.key === key);
+    const stored = storedFetches(context).find((entry) => entry.key === key);
     if (stored == null)
       return { kind: "error", name: "UnknownError", message: "" };
     return responseOf(
@@ -217,17 +231,18 @@ const CALLS: Record<
     );
   },
   backgroundFetchUpdateUI: (context, key, options) => {
-    const stored = context.fetches.find((entry) => entry.key === key);
     const { title, icons } = options as UIOptions;
-    if (stored == null) return;
-    if (title != null) stored.title = title;
-    if (icons.length > 0) stored.icon = icons[0]!.src;
-    saveFetches(context);
+    context.fetches.change((list) => {
+      const stored = list.find((entry) => entry.key === key);
+      if (stored == null) return;
+      if (title != null) stored.title = title;
+      if (icons.length > 0) stored.icon = icons[0]!.src;
+    });
   },
 };
 
 async function dispatchFetch(
-  context: Context,
+  { fetches }: Context,
   local: Extract<LocalService, { kind: "fetch" }>,
   isFired: (
     scope: string,
@@ -235,17 +250,25 @@ async function dispatchFetch(
     init: Record<string, unknown>,
   ) => Promise<boolean>,
 ): Promise<void> {
-  const stored = context.fetches.find((entry) => entry.key === local.key);
-  if (stored == null || stored.isDispatched) return;
-  applySnapshot(stored, local.state);
-  if (stored.result === "") return;
-  stored.isDispatched = true;
-  saveFetches(context);
-  await isFired(stored.scope, resultEvent(stored), {
-    registration: infoOf(stored),
+  await didRunClaimed(fetchClaim(local.key), async () => {
+    const started = fetches.change((list) => {
+      const stored = list.find((entry) => entry.key === local.key);
+      if (stored == null || stored.isDispatched) return null;
+      applySnapshot(stored, local.state);
+      if (stored.result === "") return null;
+      stored.isDispatched = true;
+      return stored;
+    })?.result;
+    if (started == null) return false;
+    await isFired(started.scope, resultEvent(started), {
+      registration: infoOf(started),
+    });
+    await fetches.settle((list) => {
+      const stored = list.find((entry) => entry.key === local.key);
+      if (stored != null) stored.recordsAvailable = false;
+    });
+    return true;
   });
-  stored.recordsAvailable = false;
-  saveFetches(context);
 }
 
 async function finishPush(
@@ -276,7 +299,7 @@ export function localService(local: LocalService): {
   const channel: { receive: Receive | null } = { receive: null };
   const context: Context = {
     local,
-    fetches: parseFetches(serviceHost().load(FETCH_KEY)),
+    fetches: fetchRecords(serviceRecords(FETCH_KEY)),
   };
   const reply = (data: Array<unknown>): void => {
     channel.receive?.({ data, ports: [] });
@@ -297,12 +320,7 @@ export function localService(local: LocalService): {
   const start = async (): Promise<void> => {
     try {
       if (local.kind === "wake") {
-        await runDueSyncs(local.scope, isFired, {
-          load: () => serviceHost().load(SYNC_KEY),
-          save: (stored) => {
-            serviceHost().save(SYNC_KEY, stored);
-          },
-        });
+        await runDueSyncs(local.scope, isFired, serviceRecords(SYNC_KEY));
         serviceHost().finish(false);
         return;
       }

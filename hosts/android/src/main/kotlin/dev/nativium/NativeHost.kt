@@ -772,6 +772,8 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
 
   fun storageSet(key: String, value: String?, scope: Int) = page.storageSet(key, value, scope)
 
+  fun storageSwap(key: String, from: String?, to: String?, scope: Int): Boolean = page.storageSwap(key, from, to, scope)
+
   fun storageClear(scope: Int) = page.storageClear(scope)
 
   fun storageVersion(scope: Int): Double = page.storageVersion(scope)

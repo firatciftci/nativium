@@ -55,6 +55,32 @@ public struct SharedCache: Sendable {
     if let value { sqlite3_bind_text(statement, 2, value, -1, transient) }
     sqlite3_step(statement)
   }
+
+  public static func swapQuery(from: String?, to: String?) -> String {
+    if from == to { return "SELECT 1 WHERE ?2 IS ?3 AND (SELECT value FROM items WHERE key = ?1) IS ?2" }
+    if from == nil { return "INSERT INTO items (key, value) VALUES (?1, ?3) ON CONFLICT DO NOTHING RETURNING ?2 IS NULL" }
+    if to == nil { return "DELETE FROM items WHERE key = ?1 AND value = ?2 AND ?3 IS NULL RETURNING 1" }
+    return "UPDATE items SET value = ?3 WHERE key = ?1 AND value = ?2 RETURNING 1"
+  }
+
+  func swap(_ key: String, from: String?, to: String?) -> Bool? {
+    guard let database = open() else { return nil }
+    defer { sqlite3_close(database) }
+    var statement: OpaquePointer?
+    guard sqlite3_prepare_v2(database, Self.swapQuery(from: from, to: to), -1, &statement, nil) == SQLITE_OK else { return nil }
+    defer { sqlite3_finalize(statement) }
+    for (index, value) in [key, from, to].enumerated() {
+      if let value { sqlite3_bind_text(statement, Int32(index + 1), value, -1, transient) }
+    }
+    var isSwapped = false
+    while true {
+      switch sqlite3_step(statement) {
+      case SQLITE_ROW: isSwapped = true
+      case SQLITE_DONE: return isSwapped
+      default: return nil
+      }
+    }
+  }
 }
 
 public enum ServiceOptions {
@@ -201,6 +227,10 @@ final class ServiceBridge: NSObject, SNServiceWorkerHost, @unchecked Sendable {
 
   func serviceSave(_ key: String, value: String?) {
     cache.set(key, value: value)
+  }
+
+  func serviceSwap(_ key: String, from: String?, to: String?) -> NSNumber? {
+    cache.swap(key, from: from, to: to).map(NSNumber.init(value:))
   }
 
   func serviceFinished(_ isDone: Bool) {

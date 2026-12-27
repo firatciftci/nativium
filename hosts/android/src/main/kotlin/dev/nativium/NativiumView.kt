@@ -705,6 +705,8 @@ public class NativiumView @JvmOverloads public constructor(
 
   internal fun storageSet(key: String, value: String?, scope: Int) = stores[scope].set(key, value)
 
+  internal fun storageSwap(key: String, from: String?, to: String?, scope: Int): Boolean = stores[scope].swap(key, from, to)
+
   internal fun storageClear(scope: Int) = stores[scope].clear()
 
   internal fun storageVersion(scope: Int): Double = stores[scope].version
