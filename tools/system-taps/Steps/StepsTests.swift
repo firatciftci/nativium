@@ -36,9 +36,31 @@ import XCTest
   return nil
 }
 
-@MainActor private func notification(_ title: String) -> XCUIElement? {
+@MainActor private func openNotifications() {
   let top = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.005))
   top.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.7)))
+}
+
+@MainActor private func missingTop(_ title: String, among texts: Array<String>, wait: Double) -> String? {
+  openNotifications()
+  let known = NSCompoundPredicate(orPredicateWithSubpredicates: texts.map { NSPredicate(format: "label CONTAINS[c] %@", $0) })
+  let end = Date().addingTimeInterval(wait)
+  var found: Array<XCUIElementSnapshot> = []
+  repeat {
+    found = springboard.descendants(matching: .any).matching(known).allElementsBoundByIndex
+      .filter { $0.elementType != .icon }
+      .compactMap { try? $0.snapshot() }
+      .sorted { $0.frame.minY < $1.frame.minY }
+    if found.first?.label.contains(title) == true { return nil }
+    Thread.sleep(forTimeInterval: 1)
+  } while Date() < end
+  let list = found.map { "\($0.elementType.rawValue) \($0.identifier) \"\($0.label)\" at \(Int($0.frame.minY))" }
+  let cells = springboard.descendants(matching: .any).matching(identifier: "NotificationCell").count
+  return "the newest notification isn't \(title), and the screen shows \(list.isEmpty ? "none" : list.joined(separator: " / ")) among \(cells) notifications of every app"
+}
+
+@MainActor private func notification(_ title: String) -> XCUIElement? {
+  openNotifications()
   let cell = containing(springboard, title)
   return cell.waitForExistence(timeout: 10) ? cell : nil
 }
@@ -74,6 +96,9 @@ import XCTest
     guard let title = step["title"] as? String else { return "notification needs title" }
     guard let cell = notification(title) else { return "no notification titled \(title)" }
     cell.tap()
+  case "top":
+    guard let title = step["title"] as? String, let texts = step["among"] as? Array<String> else { return "top needs title and among" }
+    if let failure = missingTop(title, among: texts, wait: wait) { return failure }
   case "wait":
     Thread.sleep(forTimeInterval: wait)
   default:

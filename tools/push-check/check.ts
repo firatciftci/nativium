@@ -2,13 +2,17 @@ import type { PushSubscriptionJSON } from "@nativium/push";
 import { savedToken, withToken } from "@nativium/core/internal/dev";
 import { sendNotification, WebPushError } from "@nativium/push";
 import { spawn, spawnSync } from "node:child_process";
+import { generateKeyPairSync } from "node:crypto";
 import {
+  cpSync,
   existsSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
+import { createServer } from "node:http";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -18,12 +22,15 @@ import { parseArgs } from "node:util";
 import type { OwnerStep } from "../../scripts/owner-steps.ts";
 import type { Step } from "../../scripts/system-taps.ts";
 import { runXcode } from "../../packages/cli/src/hosts.ts";
+import { lanAddress } from "../../packages/cli/src/phones.ts";
+import { publicKeyOf } from "../../packages/cli/src/updates.ts";
 import {
   adbPath,
   devices,
   emulator as guard,
   adb as guardedAdb,
 } from "../../scripts/adb.ts";
+import { listen } from "../../scripts/device.ts";
 import { ownerStep, skipOwnerSteps } from "../../scripts/owner-steps.ts";
 import { leased } from "../../scripts/simctl.ts";
 import { systemTaps } from "../../scripts/system-taps.ts";
@@ -42,6 +49,8 @@ type Status = {
   subscribeError?: string;
   notifications: Array<{ title: string; tag: string; hasImage: boolean }>;
   events: Array<Array<unknown>>;
+  active?: string;
+  update?: string;
   passkey: {
     created?: string;
     signedIn?: boolean;
@@ -50,7 +59,14 @@ type Status = {
   };
 };
 
-type Message = { title: string; body: string; tag: string; image?: string };
+type Message = {
+  title: string;
+  body: string;
+  tag: string;
+  image?: string;
+  mode?: string;
+  report?: string;
+};
 
 const results: Array<[string, boolean, string]> = [];
 const { values: flags, positionals } = parseArgs({
@@ -58,6 +74,8 @@ const { values: flags, positionals } = parseArgs({
   options: {
     unattended: { type: "boolean", default: false },
     device: { type: "string" },
+    handlers: { type: "boolean", default: false },
+    first: { type: "boolean", default: false },
   },
 });
 
@@ -78,7 +96,12 @@ function run(
     encoding: "utf8",
     stdio: options.isQuiet === true ? "pipe" : ["inherit", "pipe", "inherit"],
     env: { ...process.env, ANDROID_HOME: SDK },
+    ...(command === "xcrun" && { timeout: 300_000 }),
   });
+  if (result.signal != null)
+    throw new Error(
+      `${command} ${args.slice(0, 5).join(" ")} was stopped by ${result.signal}`,
+    );
   if (result.status !== 0) {
     const streams: Array<string | null> = [result.stderr, result.stdout];
     const output = streams
@@ -143,8 +166,10 @@ async function send(
       ...credentials,
       TTL: 600,
       urgency: "high",
+      timeout: 30_000,
     });
-    return `status ${sent.statusCode}`;
+    const id = sent.headers["apns-id"];
+    return `status ${sent.statusCode}${id == null ? "" : `, apns-id ${id}`}`;
   } catch (error) {
     if (error instanceof WebPushError)
       throw new Error(
@@ -177,8 +202,8 @@ function build(platform: "ios" | "android", flags: Array<string> = []): void {
   run("node", [CLI, "build", platform, ...flags]);
 }
 
-export function buildIos(isSigned: boolean): string {
-  build("ios");
+export function buildIos(isSigned: boolean, flags: Array<string> = []): string {
+  build("ios", flags);
   const project = path.join(HERE, ".nativium/ios");
   const name = readdirSync(project).find((file) => file.endsWith(".xcodeproj"));
   if (name == null) throw new Error("the iOS project is missing");
@@ -241,33 +266,60 @@ function iphone(): string {
   return phone?.hardwareProperties.udid ?? "";
 }
 
+function copyFromGroup(
+  udid: string,
+  source: string,
+  destination: string,
+): void {
+  run(
+    "xcrun",
+    [
+      "devicectl",
+      "device",
+      "copy",
+      "from",
+      "--device",
+      udid,
+      "--domain-type",
+      "appGroupDataContainer",
+      "--domain-identifier",
+      GROUP,
+      "--source",
+      source,
+      "--destination",
+      destination,
+    ],
+    { isQuiet: true },
+  );
+}
+
+function extensionLog(udid: string): Array<[string, string, string]> {
+  const folder = mkdtempSync(path.join(tmpdir(), "push-check-log-"));
+  const file = path.join(folder, "push-check.log");
+  try {
+    copyFromGroup(udid, "Library/push-check.log", file);
+    return readFileSync(file, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as [string, string, string]);
+  } catch (error) {
+    process.stdout.write(
+      `No record of the extension could be read: ${error instanceof Error ? (error.message.split("\n").at(-1) ?? "") : String(error)}\n`,
+    );
+    return [];
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
 function phoneCache(udid: string): Map<string, string> {
   const folder = mkdtempSync(path.join(tmpdir(), "push-check-cache-"));
   try {
-    run(
-      "xcrun",
-      [
-        "devicectl",
-        "device",
-        "copy",
-        "from",
-        "--device",
-        udid,
-        "--domain-type",
-        "appGroupDataContainer",
-        "--domain-identifier",
-        GROUP,
-        "--source",
-        "Library/Nativium/Storage",
-        "--destination",
-        folder,
-      ],
-      { isQuiet: true },
-    );
+    copyFromGroup(udid, "Library/Nativium", folder);
     const values = new Map<string, string>();
     const files = readdirSync(folder, { recursive: true, encoding: "utf8" });
     for (const file of files) {
-      if (!file.endsWith("cache.sqlite")) continue;
+      if (!file.endsWith(".sqlite")) continue;
       const database = new DatabaseSync(path.join(folder, file), {
         readOnly: true,
       });
@@ -290,31 +342,20 @@ function phoneStatus(udid: string): Status | null {
   return text == null ? null : (JSON.parse(text) as Status);
 }
 
-async function ios(): Promise<void> {
+type Apns = Pick<Parameters<typeof sendNotification>[2] & object, "apns">;
+
+function apnsCredentials(): Apns {
   const key = apnsKey();
-  const apns = {
+  return {
     apns: {
       keyId: key.keyId,
       teamId: TEAM,
       privateKey: readFileSync(key.file, "utf8"),
     },
   };
-  const udid = leased(flags.device ?? iphone());
-  const app = buildIos(true);
-  const executable = run(
-    "plutil",
-    ["-extract", "CFBundleExecutable", "raw", path.join(app, "Info.plist")],
-    { isQuiet: true },
-  ).trim();
-  run("xcrun", [
-    "devicectl",
-    "device",
-    "install",
-    "app",
-    "--device",
-    udid,
-    app,
-  ]);
+}
+
+function launch(udid: string): void {
   run("xcrun", [
     "devicectl",
     "device",
@@ -325,6 +366,22 @@ async function ios(): Promise<void> {
     "--terminate-existing",
     ID,
   ]);
+}
+
+async function subscribe(
+  udid: string,
+  app: string,
+): Promise<PushSubscriptionJSON | null> {
+  run("xcrun", [
+    "devicectl",
+    "device",
+    "install",
+    "app",
+    "--device",
+    udid,
+    app,
+  ]);
+  launch(udid);
   await act(udid, "push-check allow notifications", [
     { op: "tap", app: ID, label: "Allow notifications" },
     { op: "alert", button: "Allow" },
@@ -344,6 +401,34 @@ async function ios(): Promise<void> {
             : `no subscription arrived (permission ${seen.status.permission})`))
       : `${new URL(subscribed.endpoint).protocol} endpoint`,
   );
+  return subscribed;
+}
+
+function peakFootprint(udid: string): number {
+  return Number(phoneCache(udid).get("nativium:extension-peak-footprint") ?? 0);
+}
+
+function checkFootprint(udid: string): void {
+  const peak = peakFootprint(udid);
+  report(
+    "extension peak footprint",
+    peak > 0 && peak <= BUDGET,
+    peak === 0
+      ? "the extension recorded nothing"
+      : `${(peak / 1_048_576).toFixed(1)} MB, at most 20 MB allowed`,
+  );
+}
+
+async function ios(): Promise<void> {
+  const apns = apnsCredentials();
+  const udid = leased(flags.device ?? iphone());
+  const app = buildIos(true);
+  const executable = run(
+    "plutil",
+    ["-extract", "CFBundleExecutable", "raw", path.join(app, "Info.plist")],
+    { isQuiet: true },
+  ).trim();
+  const subscribed = await subscribe(udid, app);
   if (subscribed == null) return;
 
   await act(udid, "push-check background", [{ op: "home" }]);
@@ -361,16 +446,7 @@ async function ios(): Promise<void> {
   await sleep(5000);
   report("image push sent", true, await send(subscribed, MESSAGES.image, apns));
   await sleep(10_000);
-  const peak = Number(
-    phoneCache(udid).get("nativium:extension-peak-footprint") ?? 0,
-  );
-  report(
-    "extension peak footprint",
-    peak > 0 && peak <= BUDGET,
-    peak === 0
-      ? "the extension recorded nothing"
-      : `${(peak / 1_048_576).toFixed(1)} MB, at most 20 MB allowed`,
-  );
+  checkFootprint(udid);
   await act(udid, "push-check open from icon", [
     { op: "icon", name: "Push Check" },
   ]);
@@ -404,6 +480,279 @@ async function ios(): Promise<void> {
     { op: "home" },
   ]);
   await syncCheck(udid, executable);
+}
+
+const FALLBACK = "This site has been updated in the background.";
+const EXTENSION = "NativiumPush";
+const FILTERING = "com.apple.developer.usernotifications.filtering";
+
+function crashReports(udid: string): Array<string> {
+  const out = path.join(
+    mkdtempSync(path.join(tmpdir(), "push-check-crashes-")),
+    "files.json",
+  );
+  run(
+    "xcrun",
+    [
+      "devicectl",
+      "device",
+      "info",
+      "files",
+      "--device",
+      udid,
+      "--domain-type",
+      "systemCrashLogs",
+      "--json-output",
+      out,
+    ],
+    { isQuiet: true },
+  );
+  const listed = JSON.parse(readFileSync(out, "utf8")) as {
+    result: { files: Array<{ relativePath?: string; name?: string }> };
+  };
+  rmSync(path.dirname(out), { recursive: true, force: true });
+  const names = listed.result.files.map(
+    (file) => file.relativePath ?? file.name,
+  );
+  if (names.includes(undefined))
+    throw new Error("devicectl listed a crash report without a name");
+  return names
+    .filter((name) => name != null)
+    .filter((name) => /NativiumPush|Push.?Check|JetsamEvent/.test(name));
+}
+
+function isKilledForMemory(udid: string, name: string): boolean {
+  const folder = mkdtempSync(path.join(tmpdir(), "push-check-jetsam-"));
+  const file = path.join(folder, "report.ips");
+  try {
+    run(
+      "xcrun",
+      [
+        "devicectl",
+        "device",
+        "copy",
+        "from",
+        "--device",
+        udid,
+        "--domain-type",
+        "systemCrashLogs",
+        "--source",
+        name,
+        "--destination",
+        file,
+      ],
+      { isQuiet: true },
+    );
+    const text = readFileSync(file, "utf8");
+    const { processes } = JSON.parse(text.slice(text.indexOf("\n"))) as {
+      processes: Array<{ name: string; reason?: string }>;
+    };
+    return processes.some(
+      (item) => item.name === EXTENSION && item.reason != null,
+    );
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+function hasFiltering(app: string): boolean {
+  return run(
+    "security",
+    [
+      "cms",
+      "-D",
+      "-i",
+      path.join(
+        app,
+        "PlugIns",
+        `${EXTENSION}.appex`,
+        "embedded.mobileprovision",
+      ),
+    ],
+    { isQuiet: true },
+  ).includes(FILTERING);
+}
+
+async function handlers(): Promise<void> {
+  const apns = apnsCredentials();
+  const udid = leased(flags.device ?? iphone());
+  const address = lanAddress();
+  if (address == null) throw new Error("this Mac has no local address");
+  const folder = mkdtempSync(path.join(tmpdir(), "push-check-handlers-"));
+  const served = path.join(folder, "served");
+  const ran: Array<string> = [];
+  const server = createServer((request, response) => {
+    response.setHeader("access-control-allow-origin", "*");
+    if (request.method === "POST") {
+      let text = "";
+      request.setEncoding("utf8");
+      request.on("data", (chunk: string) => {
+        text += chunk;
+      });
+      request.on("end", () => {
+        ran.push(text);
+        response.end();
+      });
+      return;
+    }
+    const file = path.join(served, path.normalize(request.url ?? "/"));
+    if (existsSync(file)) response.end(readFileSync(file));
+    else response.writeHead(404).end();
+  });
+  const url = `http://${address}:${await listen(server, "0.0.0.0")}/`;
+  const key = generateKeyPairSync("ec", {
+    namedCurve: "P-256",
+  }).privateKey.export({ type: "pkcs8", format: "pem" });
+  writeFileSync(path.join(folder, "key.pem"), key);
+  const useVersion = (version: string): void => {
+    const publicDir = path.join(folder, version);
+    cpSync(path.join(HERE, "public"), publicDir, { recursive: true });
+    const worker = path.join(publicDir, "sw.js");
+    writeFileSync(
+      worker,
+      readFileSync(worker, "utf8").replace('"store"', () => `"${version}"`),
+    );
+    process.env.NATIVIUM_PUSH_CHECK = JSON.stringify({
+      publicDir,
+      url,
+      publicKeys: [publicKeyOf(key)],
+    });
+  };
+  const count = { sent: 0 };
+  const isPushShown = async (
+    subscribed: PushSubscriptionJSON,
+    state: string,
+    mode: "shows" | "throws" | "rejects" | "hangs" | "silent",
+    version = "store",
+  ): Promise<boolean> => {
+    count.sent++;
+    const title = `${mode} ${count.sent}`;
+    const expected = mode === "shows" ? `${version} ${title}` : FALLBACK;
+    const before = extensionLog(udid).length;
+    const since = Date.now();
+    let detail = "";
+    let isShown = true;
+    const sent = await send(
+      subscribed,
+      { title, body: "", tag: title, mode, report: `${url}ran` },
+      apns,
+    );
+    try {
+      systemTaps({ udid, team: TEAM }, [
+        { op: "top", title: expected, among: [" shows ", FALLBACK], wait: 60 },
+        { op: "home" },
+      ]);
+    } catch (error) {
+      isShown = false;
+      detail = error instanceof Error ? error.message : String(error);
+    }
+    const seconds = Math.round((Date.now() - since) / 1000);
+    await sleep(2000);
+    const events = extensionLog(udid).slice(before);
+    const answer = events.find(([event]) => event === "answered")?.[2];
+    const hasReported = ran.includes(`${version} ${title}`);
+    const hasRun =
+      hasReported ||
+      (mode === "shows" && answer?.startsWith(expected) === true);
+    report(
+      `${state}, a handler that ${mode === "silent" ? "shows nothing" : mode}, ${version} version`,
+      isShown && hasRun,
+      [
+        `Apple: ${sent}`,
+        `the extension ${events.length === 0 ? "didn't start" : events.map(([event, , text]) => `${event} "${text}"`).join(", ")}`,
+        `the handler ${hasReported ? "reported" : "didn't report"} (last: ${ran.at(-1) ?? "nothing"})`,
+        `the phone ${isShown ? `showed "${expected}" within ${seconds} s` : `didn't show it: ${detail}`}`,
+        `peak ${(peakFootprint(udid) / 1_048_576).toFixed(1)} MB`,
+      ].join("; "),
+    );
+    return isShown;
+  };
+  const reports = new Set(crashReports(udid));
+  try {
+    useVersion("store");
+    const app = buildIos(true, ["--sequence", "100"]);
+    process.stdout.write(
+      `${EXTENSION}'s provisioning profile ${hasFiltering(app) ? "has" : "doesn't have"} ${FILTERING}\n`,
+    );
+    useVersion("updated");
+    run("node", [
+      CLI,
+      "update",
+      "ios",
+      "--key",
+      path.join(folder, "key.pem"),
+      "--sequence",
+      "200",
+    ]);
+    spawnSync(
+      "xcrun",
+      ["devicectl", "device", "uninstall", "app", "--device", udid, ID],
+      { stdio: "ignore" },
+    );
+    const subscribed = await subscribe(udid, app);
+    if (subscribed == null) return;
+    systemTaps({ udid, team: TEAM }, [
+      { op: "tap", app: ID, label: "Get the update" },
+      { op: "alert", button: "Allow", optional: true, wait: 10 },
+    ]);
+    for (const state of ["in the background", "closed"]) {
+      systemTaps({ udid, team: TEAM }, [
+        state === "closed" ? { op: "quit", app: ID } : { op: "home" },
+      ]);
+      for (const mode of ["throws", "rejects", "hangs", "silent"] as const) {
+        const isShown = await isPushShown(subscribed, state, "shows");
+        if (!isShown) return;
+        await isPushShown(subscribed, state, mode);
+        if (flags.first) return;
+      }
+    }
+
+    cpSync(path.join(HERE, "dist/update"), served, { recursive: true });
+    launch(udid);
+    systemTaps({ udid, team: TEAM }, [
+      { op: "tap", app: ID, label: "Get the update" },
+    ]);
+    const update = await until(() => phoneStatus(udid)?.update ?? null, 60);
+    report("the update is downloaded", update != null, update ?? "");
+    systemTaps({ udid, team: TEAM }, [{ op: "quit", app: ID }]);
+    await isPushShown(
+      subscribed,
+      "closed, with an update that hasn't been opened",
+      "shows",
+    );
+    launch(udid);
+    const active = await until(() => phoneStatus(udid)?.active ?? null, 60);
+    report("the next launch runs the update", active === update, active ?? "");
+    systemTaps({ udid, team: TEAM }, [{ op: "quit", app: ID }]);
+    await isPushShown(
+      subscribed,
+      "closed, after the update ran",
+      "shows",
+      "updated",
+    );
+    await isPushShown(
+      subscribed,
+      "closed, after the update ran",
+      "throws",
+      "updated",
+    );
+
+    checkFootprint(udid);
+    const bad = crashReports(udid).filter(
+      (name) =>
+        !reports.has(name) &&
+        (!name.includes("JetsamEvent") || isKilledForMemory(udid, name)),
+    );
+    report(
+      "no crash report names the extension or the app",
+      bad.length === 0,
+      bad.join(", "),
+    );
+  } finally {
+    server.close();
+    server.closeAllConnections();
+    rmSync(folder, { recursive: true, force: true });
+  }
 }
 
 async function passkeys(udid: string): Promise<void> {
@@ -766,7 +1115,7 @@ async function main(): Promise<number> {
   const [platform] = positionals;
   if (platform !== "ios" && platform !== "android") {
     process.stderr.write(
-      "usage: pnpm push:check <ios|android> [--device <udid or serial>] [--unattended]\n",
+      "usage: pnpm push:check <ios|android> [--device <udid or serial>] [--unattended] [--handlers]\n",
     );
     return 2;
   }
@@ -774,7 +1123,8 @@ async function main(): Promise<number> {
     `Push Check (${ID}) on ${platform}, credentials from ${FOLDER}, origin ${ORIGIN}\n`,
   );
   try {
-    await (platform === "ios" ? ios() : android());
+    if (platform === "android") await android();
+    else await (flags.handlers ? handlers() : ios());
   } catch (error) {
     report(
       "check",

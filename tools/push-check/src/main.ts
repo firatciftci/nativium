@@ -1,3 +1,5 @@
+import { updates } from "@nativium/core/native";
+
 const KEY =
   "BIM1ULRnRrCmVN3fpxs1YX73c7pO-UmC1VMTj_dea7FfK49wDCR_UVuxxd4Q8x2nic4gNIKzGEnymQbNajvxWRE";
 const RP = "nativium.dev";
@@ -8,6 +10,8 @@ type Status = {
   subscribeError?: string;
   notifications: Array<{ title: string; tag: string; hasImage: boolean }>;
   events: Array<unknown>;
+  active?: string;
+  update?: string;
   passkey: {
     created?: string;
     signedIn?: boolean;
@@ -61,6 +65,7 @@ navigator.serviceWorker.addEventListener("message", (event) => {
 navigator.serviceWorker.startMessages();
 
 async function refresh(): Promise<void> {
+  if (updates.active != null) status.active = updates.active.id;
   const registration = await ready;
   status.permission = Notification.permission;
   const subscription = await registration.pushManager.getSubscription();
@@ -99,6 +104,12 @@ async function startSync(): Promise<void> {
   };
   await sync.register("check");
   status.events.push(["registered", "check"]);
+  render();
+}
+
+async function update(): Promise<void> {
+  const found = await updates.update();
+  if (found != null) status.update = found.id;
   render();
 }
 
@@ -176,6 +187,7 @@ async function autofill(): Promise<void> {
 const actions: Record<string, () => Promise<void>> = {
   allow,
   sync: startSync,
+  update,
   create,
   get: signIn,
 };

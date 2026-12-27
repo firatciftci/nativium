@@ -12,6 +12,7 @@ export type Step =
   | { op: "quit"; app: string }
   | { op: "icon"; name: string }
   | { op: "notification"; title: string }
+  | { op: "top"; title: string; among: Array<string>; wait?: number }
   | { op: "wait"; wait: number };
 
 export type Target = { udid: string; team: string | null };
@@ -81,8 +82,10 @@ function xctestrun({ udid, team }: Target): string {
   return found;
 }
 
+const STEPS_TIMEOUT = 300_000;
+
 export function systemTaps(target: Target, steps: Array<Step>): void {
-  const { status, stdout, stderr } = spawnSync(
+  const { status, signal, stdout, stderr } = spawnSync(
     "xcodebuild",
     [
       "test-without-building",
@@ -97,6 +100,7 @@ export function systemTaps(target: Target, steps: Array<Step>): void {
     {
       encoding: "utf8",
       maxBuffer: 64 * 1024 * 1024,
+      timeout: STEPS_TIMEOUT,
       env: {
         ...process.env,
         TEST_RUNNER_NATIVIUM_STEPS: JSON.stringify(steps),
@@ -104,6 +108,10 @@ export function systemTaps(target: Target, steps: Array<Step>): void {
     },
   );
   if (status === 0) return;
+  if (signal != null)
+    throw new Error(
+      `system taps failed: xcodebuild didn't finish within ${STEPS_TIMEOUT / 60_000} minutes`,
+    );
   const failures = `${stdout}\n${stderr}`
     .split("\n")
     .filter((line) => / failed - | error: /.test(line))

@@ -1,3 +1,5 @@
+const VERSION = "store";
+
 const tell = async (value) => {
   const list = await clients.matchAll({ includeUncontrolled: true });
   for (const client of list) client.postMessage(value);
@@ -5,8 +7,35 @@ const tell = async (value) => {
 
 addEventListener("activate", (event) => event.waitUntil(clients.claim()));
 
+const answer = async ({ mode, title, report }) => {
+  try {
+    await fetch(report, {
+      method: "POST",
+      body: `${VERSION} ${title}`,
+      signal: AbortSignal.timeout(5000),
+    });
+  } catch {}
+  switch (mode) {
+    case "shows": {
+      await registration.showNotification(`${VERSION} ${title}`);
+      break;
+    }
+    case "rejects": {
+      throw new Error("refused");
+    }
+    case "hangs": {
+      await new Promise(() => {});
+    }
+  }
+};
+
 addEventListener("push", (event) => {
   const message = event.data?.json() ?? {};
+  if (message.mode != null) {
+    event.waitUntil(answer(message));
+    if (message.mode === "throws") throw new Error("thrown");
+    return;
+  }
   const title = message.title ?? "Push Check";
   event.waitUntil(
     Promise.all([
