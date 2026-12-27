@@ -253,6 +253,21 @@ export class HeadlessHost {
     return isFile ? file : null;
   }
 
+  private async pictureAt(
+    address: string,
+    base: string,
+  ): Promise<Uint8Array | null> {
+    try {
+      const { href } = new URL(address, base);
+      const file = this.bundledFile(href);
+      if (file != null) return new Uint8Array(readFileSync(file));
+      const response = await nodeFetch(href);
+      return response.ok ? new Uint8Array(await response.arrayBuffer()) : null;
+    } catch {
+      return null;
+    }
+  }
+
   private async connect(): Promise<{ source: string; socket: WebSocket }> {
     const response = await nodeFetch(new URL(CLIENT_PATH, this.url));
     if (!response.ok)
@@ -367,11 +382,9 @@ export class HeadlessHost {
     const sizeOf = async (
       src: string,
     ): Promise<[number, number, number] | null> => {
+      const picture = await this.pictureAt(src, this.url);
       try {
-        const response = await nodeFetch(new URL(src, this.url));
-        return response.ok
-          ? imageSize(new Uint8Array(await response.arrayBuffer()))
-          : null;
+        return picture == null ? null : imageSize(picture);
       } catch {
         return null;
       }
@@ -397,14 +410,8 @@ export class HeadlessHost {
     const loadCssImages = (): void => {
       for (const url of core.wantedImages()) {
         void (async () => {
-          let data: Uint8Array | null = null;
-          try {
-            const response = await fetch(new URL(url, run.page ?? this.url));
-            if (response.ok)
-              data = new Uint8Array(await response.arrayBuffer());
-          } catch {}
-          if (!isCurrent()) return;
-          core.setImageData(url, data);
+          const data = await this.pictureAt(url, run.page ?? this.url);
+          if (isCurrent()) core.setImageData(url, data);
         })();
       }
     };

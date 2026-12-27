@@ -45,12 +45,10 @@ const STRICT_PROBE =
 async function serve(
   bundle: string,
   requests: Array<string> = [],
-  onRequest: (pathname: string) => void = () => {},
 ): Promise<{ server: ReturnType<typeof createServer>; port: number }> {
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://localhost");
     requests.push(url.pathname);
-    onRequest(url.pathname);
     const file = path.join(bundle, url.pathname);
     if (existsSync(file) && statSync(file).isFile()) {
       response.end(readFileSync(file));
@@ -76,10 +74,7 @@ it("compiles the feed to bytecode and runs its release bundle strict from the bu
   ) as { sources: Array<string> };
   expect(map.sources.some((source) => source.endsWith("post.ts"))).toBe(true);
   const requests: Array<string> = [];
-  const { promise: imageRequested, resolve } = Promise.withResolvers<void>();
-  const { server, port } = await serve(bundle, requests, (pathname) => {
-    if (pathname.startsWith("/images/")) resolve();
-  });
+  const { server, port } = await serve(bundle, requests);
   const probe = path.join(bundle, "strict-probe.js");
   writeFileSync(
     probe,
@@ -88,12 +83,18 @@ it("compiles the feed to bytecode and runs its release bundle strict from the bu
   const host = new HeadlessHost(`http://localhost:${port}/`, { script: probe });
   try {
     await host.start();
-    await imageRequested;
-    expect(
-      Number(host.evaluate('document.querySelectorAll("article").length')),
-    ).toBeGreaterThanOrEqual(20);
-    expect(existsSync(path.join(bundle, "api/posts/0.json"))).toBe(true);
-    expect(requests).not.toContain("/api/posts/0.json");
+    await vi.waitFor(
+      () => {
+        expect(
+          Number(host.evaluate('document.querySelectorAll("article").length')),
+        ).toBeGreaterThanOrEqual(20);
+        expect(
+          host.evaluate('document.querySelector("img.avatar").naturalWidth'),
+        ).toBeGreaterThan(0);
+      },
+      { timeout: 60_000, interval: 25 },
+    );
+    expect(requests).toEqual([]);
     expect(host.evaluate("globalThis.strictProbe")).toBe(true);
   } finally {
     host.close();
