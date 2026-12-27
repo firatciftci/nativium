@@ -1,6 +1,7 @@
 import type { DataStore, StoreOp } from "./data-store.ts";
 import { successor } from "./data-store.ts";
 import {
+  dropAnswer,
   receivedHeaders,
   Request,
   Response,
@@ -363,16 +364,26 @@ class CacheCore {
     for (const request of list) checkRequest(request, "addAll");
     const fetcher: unknown = Reflect.get(globalThis, "fetch");
     const network = fetcher as (request: Request) => Promise<Response>;
-    const responses = await Promise.all(
-      list.map(async (request) => network(request)),
-    );
-    for (const response of responses) {
-      if (response.type === "error" || !response.ok || response.status === 206)
-        throw new TypeError(
-          "Failed to execute 'addAll' on 'Cache': Request failed",
-        );
-      checkResponse(response, "addAll");
+    const answers = list.map(async (request) => network(request));
+    try {
+      const given = await Promise.all(answers);
+      for (const response of given) {
+        if (
+          response.type === "error" ||
+          !response.ok ||
+          response.status === 206
+        )
+          throw new TypeError(
+            "Failed to execute 'addAll' on 'Cache': Request failed",
+          );
+        checkResponse(response, "addAll");
+      }
+    } catch (error) {
+      for (const answer of answers)
+        void answer.then(dropAnswer).catch(() => {});
+      throw error;
     }
+    const responses = await Promise.all(answers);
     const bodies = await Promise.all(
       responses.map(async (response) => response.bytes()),
     );

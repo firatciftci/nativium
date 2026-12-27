@@ -1,3 +1,4 @@
+import type { ReadableStreamDefaultReader } from "web-streams-polyfill";
 import type {
   BackgroundFetchBackend,
   BackgroundFetchInfo,
@@ -32,6 +33,7 @@ import {
   trust,
 } from "./events.ts";
 import {
+  bodyOriginOf,
   receivedHeaders,
   redirectTargetOf,
   Request,
@@ -279,6 +281,64 @@ type FetchRequest = {
   clientId: string;
 };
 
+type Pump = {
+  reader: ReadableStreamDefaultReader<Uint8Array>;
+  wanted: number;
+  wake: () => void;
+};
+
+const pumps = new Map<number, Pump>();
+
+function pull(id: number): void {
+  const pump = pumps.get(id);
+  if (pump == null) return;
+  pump.wanted++;
+  pump.wake();
+}
+
+function cancel(id: number): void {
+  const pump = pumps.get(id);
+  if (pump == null) return;
+  void Promise.allSettled([pump.reader.cancel()]);
+  pull(id);
+}
+
+async function sendPieces(
+  id: number,
+  reader: Pump["reader"],
+  isPaced: boolean,
+  send: Send,
+): Promise<void> {
+  const pump: Pump = { reader, wanted: 1, wake: ignore };
+  pumps.set(id, pump);
+  try {
+    for (;;) {
+      if (isPaced && pump.wanted === 0)
+        await new Promise<void>((resolve) => {
+          pump.wake = resolve;
+        });
+      const { done, value } = await reader.read();
+      if (done) break;
+      const piece = bytesOfPiece(value);
+      if (piece.byteLength === 0) continue;
+      pump.wanted--;
+      send(["piece", id, piece], "", [piece]);
+    }
+    send(["ended", id]);
+  } catch (error) {
+    send(["broken", id]);
+    void Promise.allSettled([reader.cancel(error)]);
+  } finally {
+    pumps.delete(id);
+  }
+}
+
+function bytesOfPiece(value: unknown): ArrayBuffer {
+  if (Object.prototype.toString.call(value) !== "[object Uint8Array]")
+    throw new TypeError("Received a chunk that is not a Uint8Array.");
+  return new Uint8Array(value as Uint8Array).buffer;
+}
+
 async function respond(
   scope: EventTarget,
   id: number,
@@ -325,7 +385,10 @@ async function respond(
     clientId: init.clientId,
     handled,
   });
-  void dispatchExtendable(scope, event, reportError);
+  void (async () => {
+    await dispatchExtendable(scope, event, reportError);
+    send(["done", id, true]);
+  })();
   const { response } = fetchSlots.of(event);
   if (response == null) {
     send(["fetched", id, { kind: "fallback" }]);
@@ -340,7 +403,10 @@ async function respond(
       value.bodyUsed
     )
       throw new TypeError("Failed to fetch");
-    const body = value.body == null ? null : await value.arrayBuffer();
+    const origin = bodyOriginOf(value);
+    const reader = origin === "whole" ? null : value.body?.getReader();
+    const body =
+      reader == null && value.body != null ? await value.arrayBuffer() : null;
     send(
       [
         "fetched",
@@ -352,6 +418,7 @@ async function respond(
           headers: [...value.headers],
           received: receivedHeaders(value),
           body,
+          isStreamed: reader != null,
           url: value.url,
           redirected: value.redirected,
           redirect: redirectTargetOf(value),
@@ -361,6 +428,8 @@ async function respond(
       body == null ? [] : [body],
     );
     settleHandled(true);
+    if (reader != null)
+      await sendPieces(id, reader, origin !== "network", send);
   } catch {
     send(["fetched", id, { kind: "error" }]);
     settleHandled(false);
@@ -961,14 +1030,17 @@ export function serviceScope({
         break;
       }
       case "message": {
-        const [source, message, origin] = rest;
+        const [source, message, origin, eventId] = rest;
         const event = new ExtendableMessageEvent("message", {
           data: message,
           origin: String(origin),
           source: clientOf(source as ClientInfo),
           ports,
         });
-        void dispatchExtendable(scope, event, reportError);
+        void (async () => {
+          await dispatchExtendable(scope, event, reportError);
+          send(["done", eventId, true]);
+        })();
         break;
       }
       case "fetch": {
@@ -980,6 +1052,14 @@ export function serviceScope({
           send,
           reportError,
         );
+        break;
+      }
+      case "pull": {
+        pull(Number(rest[0]));
+        break;
+      }
+      case "cancel": {
+        cancel(Number(rest[0]));
         break;
       }
       case "event": {

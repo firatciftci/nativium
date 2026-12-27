@@ -6,7 +6,7 @@ import {
   AbortController as EngineAbortController,
   invokeOn,
 } from "#web/events";
-import { setUserAgentHeader, siteData } from "#web/fetch";
+import { dropAnswer, setUserAgentHeader, siteData } from "#web/fetch";
 import { canStartAtOnce, isAppAnswer, prerenderTarget } from "#web/load";
 import { part } from "#web/parts";
 import Storage from "#web/storage.native";
@@ -398,7 +398,10 @@ function prefetch(
       tag == null ? "null" : JSON.stringify(tag),
     );
     const response = await target.fetch(request);
-    if (!isAppAnswer(response, target.types)) return;
+    if (!isAppAnswer(response, target.types)) {
+      dropAnswer(response);
+      return;
+    }
     const body = await response.text();
     if (abort.signal.aborted || !Storage.supported) return;
     const stored: Stored = {

@@ -19,6 +19,7 @@ import { AbortSignal } from "./events.ts";
 import {
   browserFetch,
   checkRedirects,
+  dropAnswer,
   preloadFetch,
   readableAnswer,
   receivedHeaders,
@@ -207,8 +208,10 @@ export async function guardedFetch(
   if (!isAllowed(request.url)) throw new TypeError("Failed to fetch");
   checkRedirects(request, isAllowed);
   const response = await send(request);
-  if (response.url !== "" && !isAllowed(response.url))
+  if (response.url !== "" && !isAllowed(response.url)) {
+    dropAnswer(response);
     throw new TypeError("Failed to fetch");
+  }
   return response;
 }
 
@@ -840,8 +843,12 @@ export async function loadSubresource({
   const answer = await internalFetch(subresourceRequest(wanted, kind));
   const isOpaque = answer.type === "opaque";
   const response = readableAnswer(answer);
-  if (!response.ok) throw new Error(`${url} answered ${response.status}`);
+  if (!response.ok) {
+    dropAnswer(response);
+    throw new Error(`${url} answered ${response.status}`);
+  }
   if (isElsewhere(wanted) && integrity.trim() !== "") {
+    dropAnswer(response);
     logError(unverifiable(url));
     throw new Error(`${url} can't be checked`);
   }
@@ -852,6 +859,7 @@ export async function loadSubresource({
       : sheetRefusal(headers, url);
   const base = response.url === "" ? url : response.url;
   if (refusal == null) return { source: await response.text(), base, isOpaque };
+  dropAnswer(response);
   if (!refusal.isError) {
     console.warn(refusal.reason);
     return { source: "", base, isOpaque };

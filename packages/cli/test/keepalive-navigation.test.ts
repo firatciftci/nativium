@@ -28,6 +28,12 @@ const NAMES = ["a", "b"];
 const KEPT_MS = 30_000;
 const HELD_MS = 4000;
 
+const WORKER = `addEventListener("activate", (event) => event.waitUntil(clients.claim()));
+addEventListener("fetch", (event) => {
+  if (event.request.url.endsWith("/through")) event.respondWith(fetch("/hop/last?endless"));
+});
+`;
+
 type Leave = "navigate" | "close" | "stay";
 type Page = {
   run: (source: string) => Promise<unknown>;
@@ -57,6 +63,11 @@ function answer(
   body: string,
 ): void {
   const url = new URL(request.url ?? "/", "http://localhost");
+  if (url.pathname === "/worker.js") {
+    response.writeHead(200, { "content-type": "text/javascript" });
+    response.end(WORKER);
+    return;
+  }
   if (!url.pathname.startsWith("/hop")) {
     response.writeHead(200, { "content-type": "text/html" });
     response.end("<!doctype html><body></body>");
@@ -377,3 +388,33 @@ it("gives up 30 seconds after the page is gone, redirects included, as Chromium 
     expect(time).toBeLessThan(KEPT_MS + 2000);
   }
 }, 120_000);
+
+it("ends what a service worker is streaming when its page is gone, as Chromium does", async () => {
+  const browser = await chromiumPages();
+  for (const page of [await browser.open(), await headlessPage()]) {
+    log.length = 0;
+    await page.run(`void (async () => {
+      const { serviceWorker } = navigator;
+      const controlled = new Promise((resolve) => { serviceWorker.oncontrollerchange = resolve; });
+      await serviceWorker.register("/worker.js");
+      await controlled;
+      const { body } = await fetch("/through");
+      const { value } = await body.getReader().read();
+      globalThis.firstPiece = value.byteLength;
+    })(); 1`);
+    await until(
+      async () => Number(await page.run("globalThis.firstPiece ?? 0")) > 0,
+      "the first piece",
+    );
+    expect(log.map(([call, what]) => [call, what])).toEqual([
+      ["GET a/hop/last", ""],
+    ]);
+    await page.leave("navigate");
+    await until(
+      () => log.some(([, what]) => what === "aborted"),
+      "the end of the worker's request",
+    );
+    await page.close();
+  }
+  await browser.close();
+}, 60_000);

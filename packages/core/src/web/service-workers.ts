@@ -1,3 +1,7 @@
+import type {
+  ReadableStream,
+  ReadableStreamDefaultController,
+} from "web-streams-polyfill";
 import { nativeHost } from "#connection";
 import type { RequestWire, UIOptions } from "./background-fetch-objects.ts";
 import type { CookieSubscription } from "./cookie-subscriptions.ts";
@@ -45,9 +49,11 @@ import {
   withEventHandlers,
 } from "./events.ts";
 import {
+  dropAnswer,
   manualRedirect,
   Response,
   serviceFetch,
+  setBodyOrigin,
   setReceivedHeaders,
   setResponse,
 } from "./fetch.ts";
@@ -70,6 +76,7 @@ import {
   showNotification,
   watchNotificationPermission,
 } from "./notifications.ts";
+import { part } from "./parts.ts";
 import {
   forgetPush,
   isUnsubscribed,
@@ -103,10 +110,21 @@ type Version = {
   onEvaluated: ((isOk: boolean) => void) | null;
   events: Map<number, (isOk: boolean) => void>;
   fetches: Map<number, (answer: FetchAnswer) => void>;
+  bodies: Map<
+    number,
+    {
+      controller: ReadableStreamDefaultController<Uint8Array>;
+      release: () => void;
+    }
+  >;
   hasFetch: boolean;
   isFetched: boolean;
   isSkipping: boolean;
+  isOverdue: boolean;
+  overdue: ReturnType<typeof setTimeout> | null;
 };
+
+const LAST_EVENTS = 300_000;
 
 export type FetchAnswer =
   | { kind: "fallback" }
@@ -118,6 +136,7 @@ export type FetchAnswer =
       headers: Array<[string, string]>;
       received: Array<[string, string]> | null;
       body: ArrayBuffer | null;
+      isStreamed: boolean;
       url: string;
       redirected: boolean;
       redirect: { status: number; location: string } | null;
@@ -271,9 +290,12 @@ function newVersion(
     onEvaluated: null,
     events: new Map(),
     fetches: new Map(),
+    bodies: new Map(),
     hasFetch: false,
     isFetched: true,
     isSkipping: false,
+    isOverdue: false,
+    overdue: null,
   };
   versions.set(version.id, version);
   return version;
@@ -376,13 +398,16 @@ async function isStarted(version: Version): Promise<boolean> {
 }
 
 function stop(version: Version): void {
+  clearTimeout(version.overdue ?? undefined);
   version.worker?.terminate();
   version.worker = null;
   version.evaluated = null;
   for (const done of version.events.values()) done(false);
   version.events.clear();
-  for (const answer of version.fetches.values()) answer({ kind: "fallback" });
+  for (const answer of version.fetches.values()) answer({ kind: "error" });
   version.fetches.clear();
+  for (const id of version.bodies.keys())
+    closeBody(version, id)?.error(new TypeError("network error"));
 }
 
 async function isFired(
@@ -408,6 +433,26 @@ function makeRedundant(version: Version): void {
   versions.delete(version.id);
 }
 
+function isBusy({ events, fetches, bodies }: Version): boolean {
+  return events.size + fetches.size + bodies.size > 0;
+}
+
+function finishEvent(version: Version): void {
+  const { registration } = version;
+  if (registration.active === version && !isBusy(version))
+    void tryActivate(registration);
+}
+
+function closeBody(
+  version: Version,
+  id: number,
+): ReadableStreamDefaultController<Uint8Array> | null {
+  const body = version.bodies.get(id);
+  version.bodies.delete(id);
+  body?.release();
+  return body?.controller ?? null;
+}
+
 async function install(version: Version): Promise<void> {
   const { registration } = version;
   if (!(await isFired(version, "install", {}))) {
@@ -427,8 +472,17 @@ async function tryActivate(registration: Registration): Promise<void> {
   const version = registration.waiting;
   if (version == null) return;
   const current = registration.active;
-  if (current != null && !version.isSkipping && isControlling(current)) return;
-  if (current != null) makeRedundant(current);
+  if (current != null) {
+    if (!version.isSkipping && isControlling(current)) return;
+    if (isBusy(current) && !version.isOverdue) {
+      version.overdue ??= setTimeout(() => {
+        version.isOverdue = true;
+        void tryActivate(registration);
+      }, LAST_EVENTS);
+      return;
+    }
+    makeRedundant(current);
+  }
   registration.waiting = null;
   registration.active = version;
   if (current != null && clientState.controller === current) {
@@ -653,6 +707,22 @@ function receive(
       const done = version.fetches.get(Number(id));
       version.fetches.delete(Number(id));
       done?.(answer as FetchAnswer);
+      finishEvent(version);
+      break;
+    }
+    case "piece": {
+      const [id, piece] = rest;
+      version.bodies
+        .get(Number(id))
+        ?.controller.enqueue(new Uint8Array(piece as ArrayBuffer));
+      break;
+    }
+    case "ended":
+    case "broken": {
+      const body = closeBody(version, Number(rest[0]));
+      if (op === "ended") body?.close();
+      else body?.error(new TypeError("network error"));
+      finishEvent(version);
       break;
     }
     case "done": {
@@ -660,6 +730,7 @@ function receive(
       const done = version.events.get(Number(id));
       version.events.delete(Number(id));
       done?.(isOk === true);
+      finishEvent(version);
       break;
     }
     case "call": {
@@ -874,13 +945,15 @@ function realm(): ServiceRealm {
       const version = versions.get(id);
       if (version == null) return;
       void isStarted(version);
-      if (version.worker != null)
-        postService(
-          version.worker,
-          ["message", clientInfo(), message, location.origin],
-          prefix,
-          transfer,
-        );
+      if (version.worker == null) return;
+      const eventId = ++clientState.nextEvent;
+      postService(
+        version.worker,
+        ["message", clientInfo(), message, location.origin, eventId],
+        prefix,
+        transfer,
+      );
+      version.events.set(eventId, () => {});
     },
     update: async (scope) => {
       const registration = registry.get(scope);
@@ -1129,6 +1202,42 @@ function referrerOf(request: Request): string {
     : location.href.replace(/#.*$/u, "");
 }
 
+function receiveBody(
+  version: Version,
+  id: number,
+  signal: Request["signal"],
+): ReadableStream<Uint8Array> {
+  const tell = (op: "pull" | "cancel"): void => {
+    if (version.worker != null) postService(version.worker, [op, id]);
+  };
+  const drop = (): void => {
+    if (closeBody(version, id) == null) return;
+    tell("cancel");
+    finishEvent(version);
+  };
+  return setBodyOrigin(
+    new (part("streams").ReadableStream)<Uint8Array>({
+      start(controller) {
+        const abort = (): void => {
+          drop();
+          controller.error(signal?.reason);
+        };
+        version.bodies.set(id, {
+          controller,
+          release: () => signal?.removeEventListener("abort", abort),
+        });
+        if (signal?.aborted === true) abort();
+        else signal?.addEventListener("abort", abort);
+      },
+      pull: () => {
+        tell("pull");
+      },
+      cancel: drop,
+    }),
+    "worker",
+  );
+}
+
 async function handleFetch(
   version: Version,
   request: Request,
@@ -1139,8 +1248,14 @@ async function handleFetch(
   const body =
     request.body == null ? null : await request.clone().arrayBuffer();
   const id = ++clientState.nextEvent;
+  const streamed: { body: ReadableStream<Uint8Array> | null } = { body: null };
   const answer = await new Promise<FetchAnswer>((resolve) => {
-    version.fetches.set(id, resolve);
+    version.events.set(id, () => {});
+    version.fetches.set(id, (given) => {
+      if (given.kind === "response" && given.isStreamed)
+        streamed.body = receiveBody(version, id, request.signal);
+      resolve(given);
+    });
     postService(
       worker,
       [
@@ -1173,11 +1288,15 @@ async function handleFetch(
     (answer.redirect == null
       ? answer.redirected && request.redirect !== "follow"
       : request.redirect !== "manual");
-  if (isRefused) throw new TypeError("Failed to fetch");
+  if (isRefused) {
+    dropAnswer(streamed);
+    throw new TypeError("Failed to fetch");
+  }
   const isValid = answer.status >= 200 && answer.status <= 599;
   const isNullBody = [101, 103, 204, 205, 304].includes(answer.status);
+  if (isNullBody) dropAnswer(streamed);
   const response = new Response(
-    isNullBody ? null : answer.body,
+    isNullBody ? null : (streamed.body ?? answer.body),
     isValid
       ? {
           status: answer.status,

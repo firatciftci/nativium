@@ -308,13 +308,39 @@ function isStream(value: unknown): value is ReadableStream<Uint8Array> {
   return typeof global === "function" && value instanceof global;
 }
 
+type BodyOrigin = "whole" | "network" | "worker" | "page";
+
+type Answered = { body: { cancel: () => Promise<void> } | null };
+
+const bodyOrigins = new WeakMap<object, BodyOrigin>();
+
+export function setBodyOrigin<T extends object>(
+  stream: T,
+  origin: BodyOrigin,
+): T {
+  bodyOrigins.set(stream, origin);
+  return stream;
+}
+
+export function bodyOriginOf({ body }: Answered): BodyOrigin {
+  return body == null ? "whole" : (bodyOrigins.get(body) ?? "page");
+}
+
+export function dropAnswer(answer: Answered): void {
+  if (bodyOriginOf(answer) === "worker")
+    void Promise.allSettled([answer.body?.cancel()]);
+}
+
 function streamOf(bytes: Uint8Array): ReadableStream<Uint8Array> {
-  return new (part("streams").ReadableStream)({
-    start(controller) {
-      if (bytes.byteLength > 0) controller.enqueue(new Uint8Array(bytes));
-      controller.close();
-    },
-  });
+  return setBodyOrigin(
+    new (part("streams").ReadableStream)<Uint8Array>({
+      start(controller) {
+        if (bytes.byteLength > 0) controller.enqueue(new Uint8Array(bytes));
+        controller.close();
+      },
+    }),
+    "whole",
+  );
 }
 
 function isBytes(value: unknown): value is Uint8Array {
@@ -345,6 +371,9 @@ function tee(slot: BodySlot): ReadableStream<Uint8Array> | null {
     );
   if (slot.stream == null) return null;
   const [own, copy] = slot.stream.tee();
+  const origin = bodyOrigins.get(slot.stream);
+  if (origin != null)
+    for (const branch of [own, copy]) setBodyOrigin(branch, origin);
   slot.stream = own;
   return copy;
 }
@@ -2089,14 +2118,17 @@ export function createFetch(
       cookiesChanged();
     const body = NULL_BODY_STATUS.has(status)
       ? null
-      : new (part("streams").ReadableStream)<Uint8Array>({
-          start(controller) {
-            entry.controller = controller;
-          },
-          cancel() {
-            discard(id);
-          },
-        });
+      : setBodyOrigin(
+          new (part("streams").ReadableStream)<Uint8Array>({
+            start(controller) {
+              entry.controller = controller;
+            },
+            cancel() {
+              discard(id);
+            },
+          }),
+          "network",
+        );
     entry.resolve({
       status,
       statusText,
@@ -2181,6 +2213,7 @@ export function createFetch(
     const target = answered.headers.get("location");
     if (target == null || !REDIRECT_STATUS.has(answered.status))
       return answered;
+    dropAnswer(answered);
     if (request.redirect === "manual")
       return manualRedirect(
         setResponse(new Response(null), {

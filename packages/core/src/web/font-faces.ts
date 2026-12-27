@@ -9,6 +9,7 @@ import {
   missingArguments,
   withEventHandlers,
 } from "./events.ts";
+import { dropAnswer } from "./fetch.ts";
 import { idl, slotted } from "./idl.ts";
 
 export type FontFaceStatus = "unloaded" | "loading" | "loaded" | "error";
@@ -505,7 +506,10 @@ async function fetchSource(
       mode: "cors",
       credentials: "same-origin",
     });
-    if (!response.ok) return null;
+    if (!response.ok) {
+      dropAnswer(response);
+      return null;
+    }
     const bytes = await response.arrayBuffer();
     return isFont(bytes) ? bytes : null;
   } catch {

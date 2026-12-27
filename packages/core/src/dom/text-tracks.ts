@@ -17,7 +17,7 @@ import {
   missingArguments,
   withEventHandlers,
 } from "#web/events";
-import { Request } from "#web/fetch";
+import { dropAnswer, Request } from "#web/fetch";
 import { idl, slotted } from "#web/idl";
 import { guardedFetch } from "#web/load";
 import { elementPolicies } from "./csp.ts";
@@ -754,7 +754,10 @@ function startLoad(track: TextTrack): void {
     });
     void guardedFetch(request, { policies, directive: "media-src" })
       .then(async (response) => {
-        if (!response.ok) throw new TypeError("failed");
+        if (!response.ok) {
+          dropAnswer(response);
+          throw new TypeError("failed");
+        }
         return response.text();
       })
       .then((text) => {

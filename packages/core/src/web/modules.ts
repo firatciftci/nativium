@@ -11,7 +11,12 @@ import {
 } from "./classic-script.ts";
 import { internalFetch, policyState } from "./csp.ts";
 import { registerSource } from "./events.ts";
-import { checkRedirects, Request, setResourceKind } from "./fetch.ts";
+import {
+  checkRedirects,
+  dropAnswer,
+  Request,
+  setResourceKind,
+} from "./fetch.ts";
 import { canLoadModule } from "./load.ts";
 import { isModuleType } from "./response-checks.ts";
 import { IMPORT_FUNCTION } from "./runtime-path.ts";
@@ -379,10 +384,13 @@ async function fetchRecord(
   } catch {
     throw new FetchFailure(`Failed to fetch module script: ${url}`);
   }
-  if (response.url !== "" && !isAllowed(response.url))
-    throw new FetchFailure(`Failed to fetch module script: ${url}`);
-  if (!response.ok || !isModuleType(response.headers, type))
-    throw new FetchFailure(`Failed to load module script: ${url}`);
+  const isElsewhere = response.url !== "" && !isAllowed(response.url);
+  if (isElsewhere || !response.ok || !isModuleType(response.headers, type)) {
+    dropAnswer(response);
+    throw new FetchFailure(
+      `Failed to ${isElsewhere ? "fetch" : "load"} module script: ${url}`,
+    );
+  }
   const text = await response.text();
   if (type === "json") {
     const json = Reflect.get(map.global ?? globalThis, "JSON") as JSON;

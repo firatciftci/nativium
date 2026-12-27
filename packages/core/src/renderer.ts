@@ -180,6 +180,7 @@ import {
   UIEvent,
   userActivation,
 } from "./web/events.ts";
+import { dropAnswer } from "./web/fetch.ts";
 import Files from "./web/files.native.ts";
 import { File, FileList, FormData } from "./web/form-data.ts";
 import { FORM_DATA, FORM_ENTRIES } from "./web/form-symbols.ts";
@@ -7007,7 +7008,7 @@ async function shapeAccess(url: string): Promise<void> {
     return;
   }
   try {
-    await internalFetch(resolved);
+    dropAnswer(await internalFetch(resolved));
     allow(true);
   } catch {
     allow(false);
@@ -9036,6 +9037,7 @@ function download(anchor: SNElement, url: URL): void {
     .then(async (response) => {
       if (response.ok)
         saveAnswer(await response.arrayBuffer(), response, url, requested);
+      else dropAnswer(response);
     })
     .catch(() => {});
 }
