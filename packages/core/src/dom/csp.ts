@@ -212,7 +212,7 @@ function functionSource(args: Array<unknown>): string {
   return `(function anonymous(${texts.slice(0, -1).join(",")}\n) {\n${texts.at(-1) ?? ""}\n})`;
 }
 
-function generatedCode(
+export function generatedCode(
   global: object,
   source: string | undefined,
   original: unknown,

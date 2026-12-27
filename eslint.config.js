@@ -217,10 +217,6 @@ export default antfu(
     },
   },
   {
-    files: ["**/dev/driver.ts", "**/dev/inspector/runtime.ts"],
-    rules: { "no-eval": "off" },
-  },
-  {
     files: ["packages/core/test/network.test.ts"],
     rules: { "unicorn/prefer-add-event-listener": "off" },
   },

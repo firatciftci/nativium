@@ -36,6 +36,7 @@ import Forms from "#web/forms.native";
 import { isPartLoaded, part } from "#web/parts";
 import { dismissShare, pendingShares } from "#web/share";
 import type { Op } from "./protocol.ts";
+import { evaluate } from "./evaluate.ts";
 import { dragOf, pointOf, preferences } from "./protocol.ts";
 import { devState } from "./state.ts";
 
@@ -802,9 +803,7 @@ export async function drive(op: Op, args: Array<string>): Promise<unknown> {
       throw new Error("no dialog is open");
     }
     case "eval": {
-      return serializable(
-        await Promise.resolve(globalThis.eval(args.join(" "))),
-      );
+      return serializable(await Promise.resolve(evaluate(args.join(" "))));
     }
     case "logs": {
       return devState().logs.slice(-Number(args[0] ?? 50));

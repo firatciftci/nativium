@@ -1,3 +1,4 @@
+import { evaluate } from "#dev/evaluate";
 import type { Emit } from "./dom.ts";
 import type { Objects, RemoteObject } from "./objects.ts";
 import { exceptionDetails } from "./objects.ts";
@@ -124,7 +125,7 @@ export class Runtime {
         if (params.throwOnSideEffect === true)
           throw new Error("possible side-effect in debug-evaluate");
         const expression = String(params.expression);
-        return this.result(() => globalThis.eval(expression), params);
+        return this.result(() => evaluate(expression), params);
       }
       case "callFunctionOn": {
         const target =
@@ -136,7 +137,7 @@ export class Runtime {
         ).map((argument) => this.objects.argument(argument));
         const declaration = String(params.functionDeclaration);
         return this.result(() => {
-          const fn = globalThis.eval(`(${declaration})`) as (
+          const fn = evaluate(`(${declaration})`) as (
             ...values: Array<unknown>
           ) => unknown;
           return Reflect.apply(fn, target, args);
