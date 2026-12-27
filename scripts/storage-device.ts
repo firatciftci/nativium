@@ -3,6 +3,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import {
+  existsSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -25,7 +26,8 @@ const { platform, name: device, udid = "", serial = "" } = target();
 const isIos = platform === "ios";
 const local = isIos ? "items" : "entries";
 
-const HOST_THREW = "threw the Android host threw";
+const NEWER =
+  "NotSupportedError: The stored data was saved by a newer version of this app (storage format 2; this version reads 1)";
 const READY = 'document.querySelector(".count") != null';
 const RAISE = "abs(-9223372036854775808 + 0 * length(key))";
 
@@ -138,12 +140,19 @@ function adb(...args: Array<string>): string {
 
 const origin = String(await evaluate("location.origin"));
 
+function container(name: string): string {
+  return simctl(["get_app_container", udid, id, name]).trim();
+}
+
+const ENGINE = `${origin} cache`;
+
 function fileOf(scope: string): string {
   if (!isIos) {
     const digest = createHash("sha256")
       .update(scope)
       .digest("hex")
       .slice(0, 24);
+    if (scope === ENGINE) return `no_backup/nativium-${digest}.db`;
     return `databases/nativium-${scope === origin ? "" : "data-"}${digest}.db`;
   }
   const name = scope.replaceAll(
@@ -151,11 +160,19 @@ function fileOf(scope: string): string {
     (character) =>
       `%${(character.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(2, "0")}`,
   );
-  return path.join(
-    simctl(["get_app_container", udid, id, "data"]).trim(),
-    "Library/Application Support/Nativium/Storage",
-    `${name}.sqlite`,
-  );
+  const folder =
+    scope === ENGINE
+      ? path.join(
+          container("groups").split("\t", 2).at(1) ?? container("data"),
+          "Library/Nativium",
+          id,
+          "Engine",
+        )
+      : path.join(
+          container("data"),
+          "Library/Application Support/Nativium/Storage",
+        );
+  return path.join(folder, `${name}.sqlite`);
 }
 
 const files = { local: fileOf(origin), data: fileOf(`${origin} data`) };
@@ -457,6 +474,16 @@ try {
   const kept = await evaluate("countNotes()");
   check("the notes are there on the next launch", kept === 3, kept);
 
+  await evaluate("globalThis.isOld = true");
+  await stop();
+  for (const file of [files.data, files.local]) {
+    sql(file, "PRAGMA wal_checkpoint(TRUNCATE);");
+    tool("rm", "-f", `${file}-wal`, `${file}-shm`);
+  }
+  await start();
+  const alone = `${String(await evaluate("countNotes()"))} ${String(await evaluate('item("kept")'))}`;
+  check("files without a -wal beside them open", alone === "3 yes", alone);
+
   await relaunch();
   const last = "key = (SELECT max(key) FROM planted WHERE key < x'03')";
   plantUnreadable(files.data, "entries", last);
@@ -525,9 +552,7 @@ try {
   makeReadable(files.local, local);
   check(
     "localStorage reports a SQLite error on every read until it can read",
-    unread.every((value) =>
-      String(value).includes(isIos ? "integer overflow" : HOST_THREW),
-    ),
+    unread.every((value) => String(value).includes("integer overflow")),
     unread.join(", "),
   );
   const again = await evaluate('item("queued")');
@@ -577,7 +602,7 @@ try {
   const damaged = await evaluate('item("kept")');
   check(
     "localStorage reports a damaged file",
-    String(damaged).includes(isIos ? "malformed" : HOST_THREW),
+    String(damaged).includes("malformed"),
     damaged,
   );
   await stop();
@@ -822,6 +847,130 @@ try {
     still === "1" && (ends === "left " || ends === "left abort"),
     `written ${String(still)} times, ${String(ends)}`,
   );
+
+  await relaunch();
+  await evaluate(
+    'localStorage.setItem("kept", "before"); navigator.storage.getDirectory().then((root) => root.getFileHandle("kept", { create: true })).then(() => true)',
+  );
+  const notes = await evaluate("countNotes()");
+  await isEventually(
+    () => sql(files.local, stored).includes("kept=before"),
+    20_000,
+  );
+  const databases = [files.local, files.data, fileOf(ENGINE)];
+  const opfs = isIos
+    ? path.join(
+        container("data"),
+        "Library/Application Support/Nativium/FileSystem/format",
+      )
+    : "files/Nativium/FileSystem/format";
+  const label = (format: number): void => {
+    for (const file of databases)
+      sql(
+        file,
+        `.dbconfig no_ckpt_on_close on\nPRAGMA user_version = ${format};`,
+      );
+    if (isIos) writeFileSync(opfs, String(format));
+    else tool("sh", "-c", `'echo ${format} > ${opfs}'`);
+  };
+  const sums = (): string =>
+    tool("cksum", ...databases.flatMap((file) => [file, `${file}-wal`]), opfs);
+  await evaluate("globalThis.isOld = true");
+  await stop();
+  label(2);
+  const planted = sums();
+  await start();
+  check("the app starts when a newer version saved all it stores", true);
+  const answers = await evaluate(`Promise.all([
+    async () => localStorage.length,
+    async () => new Promise((resolve, reject) => {
+      const request = indexedDB.open("notes");
+      request.onsuccess = resolve;
+      request.onerror = () => reject(request.error);
+    }),
+    async () => caches.keys(),
+    async () => navigator.storage.getDirectory(),
+  ].map((call) => call().then(() => "read", (error) => error.name + ": " + error.message))).then((all) => [...new Set(all)].join(" | "))`);
+  check(
+    "what a newer version saved is refused with NotSupportedError",
+    answers === NEWER,
+    answers,
+  );
+  await delay(7000);
+  await evaluate("globalThis.isOld = true");
+  await stop();
+  const left = sums();
+  check(
+    "no byte of what a newer version saved changes, in the files or their -wal",
+    left === planted && !/^\S+ 0 .*-wal$/mu.test(planted),
+    `${planted}\n${left}`,
+  );
+  label(1);
+  await start();
+  const back = `${String(await evaluate('item("kept")'))} ${String(await evaluate("countNotes()"))}`;
+  check(
+    "the newer version still has everything",
+    back === `before ${String(notes)}`,
+    back,
+  );
+
+  if (isIos) {
+    const copy = path.join(container("data"), "Library/Cookies/nativium.plist");
+    const formatOf = (): string =>
+      tool("plutil", "-extract", "format", "raw", copy).trim();
+    const setFormat = (format: string): void => {
+      tool("plutil", "-replace", "format", "-integer", format, copy);
+    };
+    const isSignedIn = async (): Promise<boolean> =>
+      String(await evaluate("document.cookie")).includes("signed=in");
+    const leave = async (): Promise<void> => {
+      await evaluate("globalThis.isOld = true");
+      hide();
+      await delay(3000);
+      await stop();
+    };
+    const isInAfterStepBack = async (): Promise<boolean> => {
+      await leave();
+      setFormat("2");
+      await start();
+      return isSignedIn();
+    };
+    const isInAfterUpdate = async (): Promise<boolean> => {
+      await delay(7000);
+      await evaluate("globalThis.isOld = true");
+      await stop();
+      if (existsSync(copy) && formatOf() === "2") setFormat("1");
+      await start();
+      return isSignedIn();
+    };
+    await evaluate('document.cookie = "signed=in; max-age=3600"');
+    await isEventually(
+      () => readFileSync(copy).includes("signed") && formatOf() === "1",
+      20_000,
+    );
+    const stays = [await isInAfterStepBack(), await isInAfterUpdate()].join(
+      ", ",
+    );
+    check(
+      "a person stays signed in when they step back to an older version and update again",
+      stays === "true, true",
+      stays,
+    );
+    await leave();
+    rmSync(copy);
+    await start();
+    const isAlone = await isSignedIn();
+    check("a missing copy of the cookies signs nobody out", isAlone, isAlone);
+    await isEventually(() => existsSync(copy), 20_000);
+    const isBefore = await isInAfterStepBack();
+    await evaluate('document.cookie = "signed=in; max-age=0"');
+    const after = [isBefore, await isInAfterUpdate()].join(", ");
+    check(
+      "a person who signs out in the older version stays signed out after the update",
+      after === "true, false",
+      after,
+    );
+  }
 } finally {
   await dev.close();
   try {

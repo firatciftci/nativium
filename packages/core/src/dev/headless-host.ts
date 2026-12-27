@@ -1,7 +1,7 @@
+import type { DatabaseSync } from "node:sqlite";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
-import { DatabaseSync } from "node:sqlite";
 import vm from "node:vm";
 import { CookieJar } from "tough-cookie";
 import type { NativeCore } from "#headless-internals";
@@ -10,7 +10,7 @@ import { binding } from "#binding";
 import { headlessAudio } from "#headless-audio";
 import { canvasRun } from "#headless-canvas";
 import { codec, codecPush } from "#headless-codec";
-import { HeadlessData } from "#headless-data";
+import { HeadlessData, openDatabase } from "#headless-data";
 import { loadFontFace, trackLoadPolicy } from "#headless-fonts";
 import { headlessGL, headlessWebGPU, headlessWebRTC } from "#headless-gl";
 import { hermesGlobals } from "#headless-globals";
@@ -24,6 +24,7 @@ import { cookieList, HeadlessWeb, nodeFetch, transfer } from "#headless-web";
 import { HeadlessWorkers } from "#headless-workers";
 import { imageSize } from "#image-size";
 import { workerRuntime } from "#script-build";
+import { isNewerFormat } from "#web/data-store";
 import { withImports } from "#web/runtime-path";
 import { analyzeScript } from "#web/script-parser";
 import { CLIENT_PATH, ENGINE_URL } from "./protocol.ts";
@@ -42,56 +43,76 @@ const DYNAMIC_IMPORT = /\bimport\s*\(/;
 const EVENTS = 2;
 
 function sqliteStorage(path: string): HostStorage & { close: () => void } {
-  const database = new DatabaseSync(path);
-  database.exec(
-    "CREATE TABLE IF NOT EXISTS items (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
-  );
-  const upsert = database.prepare(
-    "INSERT INTO items (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-  );
-  const remove = database.prepare("DELETE FROM items WHERE key = ?");
-  const add = database.prepare(
-    "INSERT OR IGNORE INTO items (key, value) VALUES (?, ?)",
-  );
-  const replace = database.prepare(
-    "UPDATE items SET value = ? WHERE key = ? AND value = ?",
-  );
-  const take = database.prepare(
-    "DELETE FROM items WHERE key = ? AND value = ?",
-  );
-  const has = database.prepare("SELECT 1 FROM items WHERE key = ?");
+  let opened: DatabaseSync | null = null;
   let version = 0;
+  const database = (): DatabaseSync =>
+    (opened ??= openDatabase(
+      path,
+      "CREATE TABLE IF NOT EXISTS items (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+    ));
+  const run = (sql: string, ...values: Array<string>): number =>
+    Number(
+      database()
+        .prepare(sql)
+        .run(...values).changes,
+    );
+  const save = (sql: string, ...values: Array<string>): void => {
+    version++;
+    try {
+      run(sql, ...values);
+    } catch (error) {
+      if (!isNewerFormat(error)) throw error;
+    }
+  };
   return {
     load: () => {
       const items: Record<string, string> = {};
-      for (const row of database.prepare("SELECT key, value FROM items").all())
+      for (const row of database()
+        .prepare("SELECT key, value FROM items")
+        .all())
         items[String(row.key)] = String(row.value);
       return JSON.stringify(items);
     },
     set: (key, value) => {
-      if (value == null) remove.run(key);
-      else upsert.run(key, value);
-      version++;
+      if (value == null) save("DELETE FROM items WHERE key = ?", key);
+      else
+        save(
+          "INSERT INTO items (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+          key,
+          value,
+        );
     },
     swap: (key, from, to) => {
-      if (from == null && to == null) return has.get(key) == null;
-      const { changes } =
+      if (from == null && to == null)
+        return (
+          database().prepare("SELECT 1 FROM items WHERE key = ?").get(key) ==
+          null
+        );
+      const changes =
         from == null
-          ? add.run(key, to)
+          ? run(
+              "INSERT OR IGNORE INTO items (key, value) VALUES (?, ?)",
+              key,
+              to ?? "",
+            )
           : to == null
-            ? take.run(key, from)
-            : replace.run(to, key, from);
-      if (Number(changes) === 0) return false;
+            ? run("DELETE FROM items WHERE key = ? AND value = ?", key, from)
+            : run(
+                "UPDATE items SET value = ? WHERE key = ? AND value = ?",
+                to,
+                key,
+                from,
+              );
+      if (changes === 0) return false;
       version++;
       return true;
     },
     clear: () => {
-      database.exec("DELETE FROM items");
-      version++;
+      save("DELETE FROM items");
     },
     version: () => version,
     close: () => {
-      if (database.isOpen) database.close();
+      if (opened?.isOpen === true) opened.close();
     },
   };
 }

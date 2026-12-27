@@ -1,4 +1,5 @@
 import Foundation
+import NativiumServiceExtension
 import Synchronization
 
 final class FileSystemHost: SnFsSpec {
@@ -15,6 +16,7 @@ final class FileSystemHost: SnFsSpec {
   }
 
   private static let table = Mutex(Table())
+  private static let isChecked = Mutex(false)
 
   init() {}
 
@@ -158,10 +160,22 @@ final class FileSystemHost: SnFsSpec {
     return handle
   }
 
+  private static func checkFormat(in folder: URL) throws {
+    if isChecked.withLock({ $0 }) { return }
+    let file = folder.appending(path: "format", directoryHint: .notDirectory)
+    if FileManager.default.fileExists(atPath: file.path) {
+      let text = try String(contentsOf: file, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+      do { try StorageFormat.check(Int(text) ?? 0) } catch { throw StorageHost.error(error) }
+    }
+    isChecked.withLock { $0 = true }
+  }
+
   private func url(_ origin: String, _ path: String) throws -> URL {
     let name = origin.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "default"
     let base = try FileManager.default.url(
       for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-    return base.appending(path: "Nativium/FileSystem/\(name)/\(path)", directoryHint: .notDirectory)
+    let folder = base.appending(path: "Nativium/FileSystem", directoryHint: .isDirectory)
+    if origin != "nativium-launch" { try Self.checkFormat(in: folder) }
+    return folder.appending(path: "\(name)/\(path)", directoryHint: .notDirectory)
   }
 }

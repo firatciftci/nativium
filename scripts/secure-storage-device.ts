@@ -109,6 +109,23 @@ function filesWith(text: string, folder: string): Array<string> {
     .filter((file) => readFileSync(file).includes(text));
 }
 
+const RETAG = `
+#include <Security/Security.h>
+#include <stdlib.h>
+__attribute__((constructor)) static void retag(void) {
+  CFStringRef service = CFStringCreateWithCString(NULL, getenv("RETAG_SERVICE"), kCFStringEncodingUTF8);
+  UInt8 tag = 2;
+  CFDataRef generic = CFDataCreate(NULL, &tag, atoi(getenv("RETAG_LENGTH")));
+  const void *keys[] = { kSecClass, kSecAttrService, kSecAttrAccount };
+  const void *values[] = { kSecClassGenericPassword, service, CFSTR("token") };
+  CFDictionaryRef query = CFDictionaryCreate(NULL, keys, values, 3, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+  const void *key[] = { kSecAttrGeneric };
+  const void *value[] = { generic };
+  CFDictionaryRef change = CFDictionaryCreate(NULL, key, value, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+  if (SecItemUpdate(query, change) != errSecSuccess) abort();
+}
+`;
+
 const app = appFolder();
 
 function keychain(sql: string): string {
@@ -216,6 +233,51 @@ try {
     };
     const isReady = async (): Promise<unknown> =>
       evaluate("globalThis.isOld == null && globalThis.secureStorage != null");
+    const retag = async (isKnown: boolean): Promise<void> => {
+      const service = `${String(await evaluate("location.origin"))} secret`;
+      await evaluate("globalThis.isOld = true");
+      if (isIos) {
+        const source = path.join(app, "retag.c");
+        const library = path.join(app, "retag.dylib");
+        writeFileSync(source, RETAG);
+        execFileSync("xcrun", [
+          "--sdk",
+          "iphonesimulator",
+          "clang",
+          "-dynamiclib",
+          "-target",
+          "arm64-apple-ios26.0-simulator",
+          "-framework",
+          "Security",
+          "-framework",
+          "CoreFoundation",
+          "-o",
+          library,
+          source,
+        ]);
+        simctl(["terminate", udid, id]);
+        const planted = {
+          SIMCTL_CHILD_DYLD_INSERT_LIBRARIES: library,
+          SIMCTL_CHILD_RETAG_SERVICE: service,
+          SIMCTL_CHILD_RETAG_LENGTH: isKnown ? "0" : "1",
+        };
+        Object.assign(process.env, planted);
+        try {
+          simctl(["launch", udid, id, "-nativiumServer", withToken(dev.url)]);
+        } finally {
+          for (const name of Object.keys(planted))
+            Reflect.deleteProperty(process.env, name);
+        }
+      } else {
+        shell("am", "force-stop", id);
+        files(
+          `sed -i "s/>${isKnown ? "z" : "p"}:/>${isKnown ? "p" : "z"}:/" shared_prefs/nativium-secure.xml`,
+        );
+        launch();
+      }
+      if (!(await isEventually(async () => (await isReady()) === true)))
+        throw new Error("the app didn't come back");
+    };
     const FOLDERS = ["Cookies", "HTTPStorages", "WebKit"];
     const TRANSPORT = "com.android.localtransport/.LocalTransport";
 
@@ -375,6 +437,28 @@ try {
     );
     await set("second");
     check("a later write replaces the value", await get(), "second");
+
+    await retag(false);
+    check(
+      "a value a newer version saved isn't read",
+      await get(),
+      "NotSupportedError",
+    );
+    check(
+      "a value a newer version saved isn't replaced",
+      await set("third"),
+      "NotSupportedError",
+    );
+    await retag(true);
+    check("the newer version still has the value", await get(), "second");
+    await retag(false);
+    check(
+      "a value a newer version saved can be deleted",
+      await settled('secureStorage.delete("token")'),
+      null,
+    );
+    check("the deleted value is gone", await get(), null);
+    await set("second");
 
     check(
       "a delete that fails rejects",

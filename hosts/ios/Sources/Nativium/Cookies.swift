@@ -1,6 +1,10 @@
 import Foundation
+import NativiumServiceExtension
+import OSLog
 import Synchronization
 import WebKit
+
+private let log = Logger(subsystem: "dev.nativium", category: "cookies")
 
 private struct CookieKey: Hashable, Codable {
   let name: String
@@ -29,7 +33,12 @@ private func isSame(_ left: HTTPCookie?, _ right: HTTPCookie) -> Bool {
 final class CookieCopy: Sendable {
   static let shared = CookieCopy()
 
+  private struct Format: Decodable {
+    var format: Int
+  }
+
   private struct Saved: Codable {
+    var format = StorageFormat.current
     var cookies: Array<Data> = []
     var removed: Dictionary<CookieKey, Date> = [:]
   }
@@ -61,7 +70,15 @@ final class CookieCopy: Sendable {
   }
 
   private func restore() {
-    guard let data = try? Data(contentsOf: Self.file),
+    guard let data = try? Data(contentsOf: Self.file) else { return }
+    do {
+      try StorageFormat.check((try? PropertyListDecoder().decode(Format.self, from: data))?.format ?? 0)
+    } catch {
+      log.error("the copy of the cookies is deleted: \(error.localizedDescription, privacy: .public)")
+      try? FileManager.default.removeItem(at: Self.file)
+      return
+    }
+    guard
       let saved = try? PropertyListDecoder().decode(Saved.self, from: data)
     else { return }
     let jar = HTTPCookieStorage.shared

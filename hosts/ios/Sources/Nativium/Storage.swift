@@ -6,13 +6,6 @@ import SQLite3
 private let log = Logger(subsystem: "dev.nativium", category: "storage")
 private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
-struct StorageFailure: LocalizedError {
-  var message: String
-  var isQuota = false
-
-  var errorDescription: String? { message }
-}
-
 private enum Value {
   case text(String)
   case blob(Data)
@@ -68,16 +61,16 @@ private final class Database {
     let database = try open()
     var statement: OpaquePointer?
     let prepared = sqlite3_prepare_v2(database, sql, -1, &statement, nil)
-    guard prepared == SQLITE_OK, let statement else { throw Self.failure(database, prepared) }
+    guard prepared == SQLITE_OK, let statement else { throw StorageFailure(database, prepared) }
     defer { sqlite3_finalize(statement) }
     for (index, value) in values.enumerated() {
       let bound = Self.bind(value, to: statement, at: Int32(index + 1))
-      if bound != SQLITE_OK { throw Self.failure(database, bound) }
+      if bound != SQLITE_OK { throw StorageFailure(database, bound) }
     }
     while true {
       let code = sqlite3_step(statement)
       if code == SQLITE_DONE { return }
-      guard code == SQLITE_ROW else { throw Self.failure(database, code) }
+      guard code == SQLITE_ROW else { throw StorageFailure(database, code) }
       row(statement)
     }
   }
@@ -97,17 +90,26 @@ private final class Database {
   private func open() throws -> OpaquePointer {
     if let handle { return handle }
     guard let file else { throw StorageFailure(message: "no storage folder") }
+    let format = try StorageFormat.checked(file.path)
     var opened: OpaquePointer?
     let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX
     var code = sqlite3_open_v2(file.path, &opened, flags, nil)
     if code == SQLITE_OK {
       sqlite3_busy_timeout(opened, 2000)
+      code = sqlite3_exec(opened, "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;", nil, nil, nil)
+    }
+    if code == SQLITE_OK, format == 0 {
       code = sqlite3_exec(
-        opened, "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; CREATE TABLE IF NOT EXISTS \(schema) WITHOUT ROWID;",
-        nil, nil, nil)
+        opened,
+        """
+        BEGIN IMMEDIATE;
+        CREATE TABLE IF NOT EXISTS \(schema) WITHOUT ROWID;
+        PRAGMA user_version = \(StorageFormat.current);
+        COMMIT;
+        """, nil, nil, nil)
     }
     guard code == SQLITE_OK, let opened else {
-      let failure = Self.failure(opened, code)
+      let failure = StorageFailure(opened, code)
       sqlite3_close(opened)
       throw failure
     }
@@ -118,11 +120,7 @@ private final class Database {
   private func exec(_ sql: String) throws {
     let database = try open()
     let code = sqlite3_exec(database, sql, nil, nil, nil)
-    if code != SQLITE_OK { throw Self.failure(database, code) }
-  }
-
-  private static func failure(_ database: OpaquePointer?, _ code: Int32) -> StorageFailure {
-    StorageFailure(message: String(cString: sqlite3_errmsg(database)), isQuota: code == SQLITE_FULL)
+    if code != SQLITE_OK { throw StorageFailure(database, code) }
   }
 
   private static func bind(_ value: Value, to statement: OpaquePointer, at position: Int32) -> Int32 {
@@ -254,6 +252,8 @@ final class Storage: @unchecked Sendable {
           }
         }
       }
+    } catch let error as StorageFailure where error.reason == .newer {
+      log.error("a change wasn't saved: \(error.message, privacy: .public)")
     } catch {
       pendingLock.withLock {
         writes.add(pending)

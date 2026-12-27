@@ -785,6 +785,10 @@ static void uncaught(jsi::Runtime &rt, const jsi::JSError &error) {
   report(OS_LOG_TYPE_ERROR, error.what());
 }
 
+[[noreturn]] static void throwNamed(jsi::Runtime &rt, NSError *error) {
+  throw jsi::JSError(rt, callHost(rt, "nativeError", jsString(rt, error.domain), jsString(rt, error.localizedDescription)));
+}
+
 template <typename Body>
 static bool attempt(jsi::Runtime &rt, Body &&body, bool &ok) {
   try {
@@ -1687,7 +1691,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     method(store, "load", 0, [scope](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
       id items = [engine->_delegate engineStorageLoad:scope];
       if (items == nil) throw jsi::JSError(rt, "the page's storage is closed");
-      if ([items isKindOfClass:NSError.class]) throw jsi::JSError(rt, [items localizedDescription].UTF8String);
+      if ([items isKindOfClass:NSError.class]) throwNamed(rt, items);
       return jsi::Value(jsString(rt, items));
     });
     method(store, "set", 1, [scope](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
@@ -1701,7 +1705,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
       NSString *to = args[2].isString() ? string(rt, args[2]) : nil;
       id swapped = [engine->_delegate engineStorageSwap:string(rt, args[0]) from:from to:to scope:scope];
       if (swapped == nil) throw jsi::JSError(rt, "the page's storage is closed");
-      if ([swapped isKindOfClass:NSError.class]) throw jsi::JSError(rt, [swapped localizedDescription].UTF8String);
+      if ([swapped isKindOfClass:NSError.class]) throwNamed(rt, swapped);
       return jsi::Value(static_cast<bool>([swapped boolValue]));
     });
     method(store, "clear", 0, [scope](SNEngine *engine, jsi::Runtime &, const jsi::Value *, size_t) {

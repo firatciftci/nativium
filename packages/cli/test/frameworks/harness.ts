@@ -21,6 +21,7 @@ import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { expect, it, vi } from "vitest";
@@ -70,6 +71,8 @@ export const HEADING_COLOR =
 export const UNREACHABLE = "http://127.0.0.1:9/";
 export const SETTLE = { timeout: 30_000, interval: 50 };
 
+const STORED =
+  '(() => { try { localStorage.getItem("a"); return "read"; } catch (error) { return error.name; } })()';
 const ITEMS = `${FIND}("ul").querySelectorAll("li").length`;
 
 async function serve(
@@ -185,26 +188,54 @@ export async function releaseBundle(
   return { app, bundle };
 }
 
+function newerStores(folder: string): Record<string, string> {
+  const files: Record<string, string> = {};
+  for (const name of ["storage", "cache", "data"]) {
+    const file = path.join(folder, `${name}.sqlite`);
+    const database = new DatabaseSync(file);
+    database.exec("PRAGMA user_version = 2");
+    database.close();
+    files[name] = file;
+  }
+  return files;
+}
+
 export async function rendersWithoutOrigin(
   bundle: string,
   title: string,
   color: string | null = null,
 ): Promise<void> {
-  const host = new HeadlessHost(UNREACHABLE, {
-    script: path.join(bundle, "main.js"),
-  });
+  const folder = mkdtempSync(path.join(tmpdir(), "nativium-newer-"));
+  const newer = newerStores(folder);
+  const contents = (): Array<string> =>
+    Object.values(newer).map((file) => readFileSync(file, "base64"));
+  const before = contents();
   try {
-    await host.start();
-    await vi.waitFor(
-      () => {
-        expect(host.evaluate(text("h1"))).toBe(title);
-        expect(host.evaluate(ITEMS)).toBe(2);
-        if (color != null) expect(host.evaluate(HEADING_COLOR)).toBe(color);
-      },
-      { timeout: 60_000, interval: 25 },
-    );
+    for (const stores of [{}, newer]) {
+      const host = new HeadlessHost(UNREACHABLE, {
+        script: path.join(bundle, "main.js"),
+        ...stores,
+      });
+      try {
+        await host.start();
+        await vi.waitFor(
+          () => {
+            expect(host.evaluate(text("h1"))).toBe(title);
+            expect(host.evaluate(ITEMS)).toBe(2);
+            if (color != null) expect(host.evaluate(HEADING_COLOR)).toBe(color);
+          },
+          { timeout: 60_000, interval: 25 },
+        );
+        expect(host.evaluate(STORED)).toBe(
+          stores === newer ? "NotSupportedError" : "read",
+        );
+      } finally {
+        host.close();
+      }
+    }
+    expect(contents()).toEqual(before);
   } finally {
-    host.close();
+    rmSync(folder, { recursive: true, force: true });
   }
 }
 

@@ -534,6 +534,8 @@ class NativeLink {
 
   jobject owner() const { return owner_; }
 
+  void check(jsi::Runtime& rt, JNIEnv* e) { raise(rt, failure(e)); }
+
   void scratch(jsi::Runtime& rt, uint8_t* data, size_t size) {
     scratchData_ = data;
     scratchSize_ = size;
@@ -2930,7 +2932,7 @@ struct Host {
       store.setProperty(rt, "load", hostFunction("load", 0, [this, scope](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
         JNIEnv* e = env();
         auto text = static_cast<jstring>(e->CallObjectMethod(owner, storageLoad, scope));
-        check(rt, e);
+        link->check(rt, e);
         std::u16string out = nativeString(e, text);
         e->DeleteLocalRef(text);
         return jsi::Value(rt, jsi::String::createFromUtf16(rt, out.data(), out.size()));
@@ -2955,7 +2957,7 @@ struct Host {
         e->DeleteLocalRef(key);
         if (from != nullptr) e->DeleteLocalRef(from);
         if (to != nullptr) e->DeleteLocalRef(to);
-        check(rt, e);
+        link->check(rt, e);
         return jsi::Value(swapped == JNI_TRUE);
       }));
       store.setProperty(rt, "clear", hostFunction("clear", 0, [this, scope](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {

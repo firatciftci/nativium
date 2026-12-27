@@ -1820,7 +1820,7 @@ final class Answer<Value>: @unchecked Sendable {
   }
 
   public func engineStorageLoad(_ scope: Int) -> Any {
-    do { return try stores[scope].load() } catch { return error as NSError }
+    do { return try stores[scope].load() } catch { return Self.named(error) }
   }
 
   public func engineStorageSet(_ key: String, value: String?, scope: Int) {
@@ -1828,7 +1828,12 @@ final class Answer<Value>: @unchecked Sendable {
   }
 
   public func engineStorageSwap(_ key: String, from: String?, to: String?, scope: Int) -> Any {
-    do { return try stores[scope].swap(key, from: from, to: to) } catch { return error as NSError }
+    do { return try stores[scope].swap(key, from: from, to: to) } catch { return Self.named(error) }
+  }
+
+  private static func named(_ error: Error) -> NSError {
+    let error = StorageHost.error(error)
+    return NSError(domain: error.name, code: 0, userInfo: [NSLocalizedDescriptionKey: error.message])
   }
 
   public func engineStorageVersion(_ scope: Int) -> Double {

@@ -1,10 +1,28 @@
 import { nativeHost } from "#connection";
+import { isNewerFormat } from "./data-store.ts";
 
 export type RecordStore = {
   load: () => string | null;
   swap: (from: string | null, to: string | null) => boolean;
   forget?: () => void;
 };
+
+const refused = { isReported: false };
+
+function reportFailure(message: string, error: unknown): void {
+  if (!isNewerFormat(error)) {
+    console.warn(message, error);
+    return;
+  }
+  if (refused.isReported) return;
+  refused.isReported = true;
+  const log: unknown = Reflect.get(console, "error");
+  if (typeof log === "function")
+    Reflect.apply(log, console, [
+      "[nativium] a newer version of this app saved the engine's records (service workers, push subscriptions, syncs, notifications, and server answers), so this version doesn't use or change them",
+      error,
+    ]);
+}
 
 const parsed: { version: number | null; records: Record<string, string> } = {
   version: null,
@@ -16,7 +34,13 @@ export function storedRecords(): Record<string, string> {
   const version = store?.version?.() ?? null;
   if (version != null && parsed.version === version) return parsed.records;
   let records: Record<string, string> = {};
-  const text = store?.load() ?? "";
+  let text: string;
+  try {
+    text = store?.load() ?? "";
+  } catch (error) {
+    reportFailure("[nativium] the stored records did not load", error);
+    return records;
+  }
   try {
     records = JSON.parse(text === "" ? "{}" : text) as Record<string, string>;
   } catch {}
@@ -107,7 +131,7 @@ export class EngineRecords<T> {
     try {
       text = this.store.load();
     } catch (error) {
-      console.warn("[nativium] the stored records did not load", error);
+      reportFailure("[nativium] the stored records did not load", error);
       return null;
     }
     const value = this.valueOf(text);
@@ -135,7 +159,7 @@ export class EngineRecords<T> {
       }
       console.warn("[nativium] the stored records kept changing");
     } catch (error) {
-      console.warn("[nativium] the stored records were not saved", error);
+      reportFailure("[nativium] the stored records were not saved", error);
     }
     return null;
   }

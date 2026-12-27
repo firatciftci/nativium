@@ -73,9 +73,9 @@ export function installStorageEvents(): void {
   storageHooks.changed = (storage, key, oldValue, newValue) => {
     const writer = (storageOwner(storage) ?? document) as SNDocument;
     const change: Change = {
-      area: isSameArea(storage, mainArea("localStorage"))
-        ? "localStorage"
-        : "sessionStorage",
+      area: isSameArea(storage, mainArea("sessionStorage"))
+        ? "sessionStorage"
+        : "localStorage",
       key,
       oldValue,
       newValue,

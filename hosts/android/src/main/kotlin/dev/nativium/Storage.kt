@@ -25,6 +25,45 @@ private val keepsDamagedFile = DatabaseErrorHandler { db ->
   Log.e("Nativium", "SQLite reports that ${db.path} is damaged")
 }
 
+internal class NewerFormat(format: Int) :
+  SQLException("The stored data was saved by a newer version of this app (storage format $format; this version reads $STORAGE_FORMAT)")
+
+private const val STORAGE_FORMAT = 1
+
+internal fun checkFormat(format: Int) {
+  if (format > STORAGE_FORMAT) throw NewerFormat(format)
+}
+
+private class Database(context: Context, name: String, private val table: String) :
+  SQLiteOpenHelper(context, name, null, STORAGE_FORMAT, keepsDamagedFile) {
+  private val file = context.getDatabasePath(name)
+  private var isChecked = false
+
+  val readable: SQLiteDatabase
+    get() = checked().readableDatabase
+
+  val writable: SQLiteDatabase
+    get() = checked().writableDatabase
+
+  private fun checked(): Database {
+    if (isChecked) return this
+    if (file.exists()) {
+      val flags = SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
+      SQLiteDatabase.openDatabase(file.path, null, flags, keepsDamagedFile).use { checkFormat(it.version) }
+    }
+    isChecked = true
+    return this
+  }
+
+  override fun onConfigure(db: SQLiteDatabase) {
+    db.enableWriteAheadLogging()
+  }
+
+  override fun onCreate(db: SQLiteDatabase) = db.execSQL("CREATE TABLE $table")
+
+  override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+}
+
 private const val CHUNK = 512 * 1024
 
 private fun whole(column: String, blob: String = column) = "CASE WHEN length($blob) <= $CHUNK THEN $column END, length($blob)"
@@ -76,6 +115,22 @@ private fun SQLiteDatabase.transact(body: () -> Unit) {
   endTransaction()
 }
 
+internal fun <T> stored(body: () -> T): T =
+  try {
+    body()
+  } catch (error: SQLException) {
+    throw storageError(error)
+  }
+
+internal fun storageError(error: Exception): DOMException {
+  val message = DOMException.messageOf(error)
+  return when (error) {
+    is SQLiteFullException -> DOMException.quotaExceeded(message)
+    is NewerFormat -> DOMException.notSupported(message)
+    else -> DOMException.unknown(message)
+  }
+}
+
 internal class Storage private constructor(context: Context, name: String) {
   private val context = context.applicationContext
 
@@ -99,18 +154,7 @@ internal class Storage private constructor(context: Context, name: String) {
     }
   }
 
-  private val helper =
-    object : SQLiteOpenHelper(context.applicationContext, name, null, 1, keepsDamagedFile) {
-      override fun onConfigure(db: SQLiteDatabase) {
-        db.enableWriteAheadLogging()
-      }
-
-      override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL("CREATE TABLE entries (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)")
-      }
-
-      override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
-    }
+  private val database = Database(this.context, name, "entries (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)")
   private val writer = Executors.newSingleThreadScheduledExecutor { Thread(it, "nativium-storage") }
   private var pending = Writes()
   private var isQueued = false
@@ -121,7 +165,7 @@ internal class Storage private constructor(context: Context, name: String) {
   init {
     writer.execute {
       try {
-        helper.readableDatabase
+        database.readable
       } catch (error: SQLException) {
         Log.e("Nativium", "opening localStorage failed", error)
       }
@@ -134,7 +178,7 @@ internal class Storage private constructor(context: Context, name: String) {
         .submit<String> {
           drain()
           val out = JSONObject()
-          val db = helper.readableDatabase
+          val db = database.readable
           db.rawQuery("SELECT rowid, ${whole("key", KEY)}, ${whole("value", VALUE)} FROM entries", null).use { cursor ->
             while (cursor.moveToNext()) {
               val row = "rowid = ${cursor.getLong(0)}"
@@ -175,7 +219,7 @@ internal class Storage private constructor(context: Context, name: String) {
   }
 
   private fun swapStored(key: String, from: String?, to: String?): Boolean {
-    val db = helper.writableDatabase
+    val db = database.writable
     fun change(sql: String, vararg values: String): Boolean =
       db.compileStatement(sql).use {
         it.bindAllArgsAsStrings(values)
@@ -220,6 +264,8 @@ internal class Storage private constructor(context: Context, name: String) {
     if (writes.isEmpty) return
     try {
       save(writes)
+    } catch (error: NewerFormat) {
+      Log.e("Nativium", "a change wasn't saved", error)
     } catch (error: SQLException) {
       synchronized(this) {
         writes.add(pending)
@@ -231,7 +277,7 @@ internal class Storage private constructor(context: Context, name: String) {
   }
 
   private fun save(writes: Writes) {
-    val db = helper.writableDatabase
+    val db = database.writable
     db.transact {
       if (writes.isCleared) db.delete("entries", null, null)
       for ((key, value) in writes.items) {
@@ -287,29 +333,17 @@ internal class Storage private constructor(context: Context, name: String) {
 }
 
 internal class DataStore private constructor(context: Context, scope: String) {
-  class Failure(message: String, val isQuota: Boolean) : Exception(message)
-
   private val name = "nativium-data-${digest(scope)}.db"
   private val file = context.applicationContext.getDatabasePath(name)
-  private val helper =
-    object : SQLiteOpenHelper(context.applicationContext, name, null, 1, keepsDamagedFile) {
-      override fun onConfigure(db: SQLiteDatabase) {
-        db.enableWriteAheadLogging()
-      }
-
-      override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL("CREATE TABLE entries (key BLOB PRIMARY KEY NOT NULL, value BLOB NOT NULL) WITHOUT ROWID")
-      }
-
-      override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
-    }
+  private val database =
+    Database(context.applicationContext, name, "entries (key BLOB PRIMARY KEY NOT NULL, value BLOB NOT NULL) WITHOUT ROWID")
   private val executor: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "nativium-data") }
 
-  fun read(range: ByteArray, limit: Int?, isReverse: Boolean, done: (ByteArray?, Failure?) -> Unit) =
+  fun read(range: ByteArray, limit: Int?, isReverse: Boolean, done: (ByteArray?, Exception?) -> Unit) =
     executor.execute {
       try {
         val parts = split(range)
-        val db = helper.readableDatabase
+        val db = database.readable
         val out = ByteArrayOutputStream()
         val order = if (isReverse) "DESC" else "ASC"
         val bound = if (limit != null) " LIMIT ${limit.coerceAtLeast(0)}" else ""
@@ -332,14 +366,14 @@ internal class DataStore private constructor(context: Context, scope: String) {
         }
         done(out.toByteArray(), null)
       } catch (error: Exception) {
-        done(null, failure(error))
+        done(null, error)
       }
     }
 
-  fun write(ops: ByteArray, isStrict: Boolean, done: (Failure?) -> Unit) =
+  fun write(ops: ByteArray, isStrict: Boolean, done: (Exception?) -> Unit) =
     executor.execute {
       try {
-        val db = helper.writableDatabase
+        val db = database.writable
         db.execSQL("PRAGMA synchronous = ${if (isStrict) "FULL" else "NORMAL"}")
         db.transact {
           val put = db.compileStatement("INSERT OR REPLACE INTO entries (key, value) VALUES (?, coalesce(?, zeroblob(0)))")
@@ -364,7 +398,7 @@ internal class DataStore private constructor(context: Context, scope: String) {
         }
         done(null)
       } catch (error: Exception) {
-        done(failure(error))
+        done(error)
       }
     }
 
@@ -374,8 +408,6 @@ internal class DataStore private constructor(context: Context, scope: String) {
     val total = runCatching { StatFs(file.parentFile?.path ?: file.path).totalBytes }.getOrDefault(0L)
     return JSONObject().put("usage", usage).put("quota", (total * 0.6).toLong())
   }
-
-  private fun failure(error: Exception) = Failure(error.message ?: error.toString(), error is SQLiteFullException)
 
   companion object {
     private val stores = HashMap<String, DataStore>()

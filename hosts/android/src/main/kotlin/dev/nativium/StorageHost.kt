@@ -40,7 +40,7 @@ internal class StorageHost : SnStorageSpec() {
     val data = store()
     return suspendCancellableCoroutine { continuation ->
       data.read(ranges, limit?.toInt(), isReverse) { bytes, failure ->
-        if (failure != null) continuation.resumeWithException(error(failure)) else continuation.resume(bytes ?: ByteArray(0))
+        if (failure != null) continuation.resumeWithException(storageError(failure)) else continuation.resume(bytes ?: ByteArray(0))
       }
     }
   }
@@ -49,7 +49,7 @@ internal class StorageHost : SnStorageSpec() {
     val answer = CompletableFuture<ByteArray>()
     val wire = ByteArray(ranges.remaining()).also(ranges::get)
     store().read(wire, limit?.toInt(), isReverse) { bytes, failure ->
-      if (failure != null) answer.completeExceptionally(error(failure)) else answer.complete(bytes ?: ByteArray(0))
+      if (failure != null) answer.completeExceptionally(storageError(failure)) else answer.complete(bytes ?: ByteArray(0))
     }
     return result(answer)
   }
@@ -57,7 +57,7 @@ internal class StorageHost : SnStorageSpec() {
   override fun write(origin: String, ops: ByteBuffer, isStrict: Boolean): Double {
     val written = CompletableFuture<Unit>()
     store().write(ByteArray(ops.remaining()).also(ops::get), isStrict) { failure ->
-      if (failure != null) written.completeExceptionally(error(failure)) else written.complete(Unit)
+      if (failure != null) written.completeExceptionally(storageError(failure)) else written.complete(Unit)
     }
     last += 1
     writes[last] = written
@@ -86,7 +86,4 @@ internal class StorageHost : SnStorageSpec() {
   }
 
   private fun store(): DataStore = nativePage?.data ?: throw DOMException.invalidState("no app is running")
-
-  private fun error(failure: DataStore.Failure): DOMException =
-    if (failure.isQuota) DOMException.quotaExceeded(failure.message ?: "") else DOMException.unknown(failure.message ?: "")
 }

@@ -79,12 +79,19 @@ async function startFetch(id: string): Promise<unknown> {
   );
 }
 
-const cache = { values: new Map<string, string>(), isFailing: false, loads: 0 };
+const cache = {
+  values: new Map<string, string>(),
+  isFailing: false,
+  isNewer: false,
+  loads: 0,
+};
+const NEWER = new DOMException("a newer format", "NotSupportedError");
 const running: { app: ReturnType<typeof launch> | null } = { app: null };
 
 beforeEach(() => {
   cache.values.clear();
   cache.isFailing = false;
+  cache.isNewer = false;
   vi.spyOn(console, "warn").mockImplementation(() => {});
   const app = launch(Counter, { url: `${origin}/` });
   running.app = app;
@@ -95,6 +102,7 @@ beforeEach(() => {
   host.cache = {
     load: () => {
       cache.loads += 1;
+      if (cache.isNewer) throw NEWER;
       if (cache.isFailing) throw new Error("disk I/O error");
       return JSON.stringify(Object.fromEntries(cache.values));
     },
@@ -241,6 +249,25 @@ it.each(stores)(
     expect(cache.values.get(key)).toContain(LATER);
   },
 );
+
+it("leaves the records of a newer format alone, and says so once", async () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  for (const { key, earlier } of stores)
+    cache.values.set(key, JSON.stringify(earlier));
+  const before = new Map(cache.values);
+  cache.isNewer = true;
+  installServiceWorkers();
+  for (const { add, failure } of stores)
+    await expect(add()).rejects.toMatchObject(failure);
+  await expect(
+    navigator.serviceWorker.getRegistrations(),
+  ).rejects.toMatchObject({ name: "UnknownError" });
+  expect(cache.values).toEqual(before);
+  expect(errors.mock.calls).toEqual([
+    [expect.stringContaining("a newer version of this app"), NEWER],
+  ]);
+  expect(console.warn).not.toHaveBeenCalled();
+});
 
 type Lists = Array<unknown> | Record<string, Array<unknown>>;
 

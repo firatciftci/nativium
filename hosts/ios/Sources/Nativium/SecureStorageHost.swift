@@ -65,6 +65,7 @@ final class SecureStorageHost: SnSecureStorageSpec {
     let data = Data(value.utf8)
     if !isProtected {
       return try Self.lock.withLock {
+        _ = try Self.current(keychain)
         try Self.put(keychain.item, data: data, slot: nil)
         Self.clean(keychain.slots)
       }
@@ -138,8 +139,12 @@ final class SecureStorageHost: SnSecureStorageSpec {
   private nonisolated static func current(_ keychain: Keychain) throws -> Item? {
     let found = try copy(keychain.item, [kSecReturnAttributes, kSecReturnData], nil)
     guard let attributes = found as? Dictionary<String, Any> else { return nil }
-    if let slot = (attributes[kSecAttrGeneric as String] as? Data)?.first { return .protected(slot: Int(slot)) }
-    return .plain(String(decoding: attributes[kSecValueData as String] as? Data ?? Data(), as: UTF8.self))
+    switch attributes[kSecAttrGeneric as String] as? Data {
+    case nil, Data(): return .plain(String(decoding: attributes[kSecValueData as String] as? Data ?? Data(), as: UTF8.self))
+    case Data([0]): return .protected(slot: 0)
+    case Data([1]): return .protected(slot: 1)
+    default: throw DOMError.notSupported("The value was saved by a newer version of this app")
+    }
   }
 
   private nonisolated static func put(_ query: Dictionary<String, Any>, data: Data, slot: Int?) throws {

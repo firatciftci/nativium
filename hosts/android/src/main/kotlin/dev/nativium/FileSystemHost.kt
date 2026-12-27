@@ -17,6 +17,7 @@ internal class FileSystemHost : SnFsSpec() {
     val files = HashMap<Int, Pair<RandomAccessFile, FileSystemHost>>()
     val locks = HashMap<Int, Lock>()
     val table = Any()
+    @Volatile var isChecked = false
   }
 
   override fun release() {
@@ -145,6 +146,13 @@ internal class FileSystemHost : SnFsSpec() {
   private fun handle(file: Int): RandomAccessFile =
     synchronized(table) { files[file]?.first } ?: throw DOMException.invalidState("the file was already closed")
 
-  private fun file(origin: String, path: String): File =
-    File(context.filesDir, "Nativium/FileSystem/${URLEncoder.encode(origin, "UTF-8")}/$path")
+  private fun file(origin: String, path: String): File {
+    val folder = File(context.filesDir, "Nativium/FileSystem")
+    if (origin != "nativium-launch" && !isChecked) {
+      val format = File(folder, "format")
+      if (format.exists()) stored { checkFormat(format.readText().trim().toIntOrNull() ?: 0) }
+      isChecked = true
+    }
+    return File(folder, "${URLEncoder.encode(origin, "UTF-8")}/$path")
+  }
 }

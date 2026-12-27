@@ -1,4 +1,5 @@
 import Foundation
+import NativiumServiceExtension
 import Synchronization
 
 private final class Written: Sendable {
@@ -100,8 +101,11 @@ final class StorageHost: SnStorageSpec {
     return store
   }
 
-  nonisolated private static func error(_ error: Error) -> DOMError {
-    (error as? StorageFailure)?.isQuota == true
-      ? .quotaExceeded(error.localizedDescription) : .unknown(error.localizedDescription)
+  nonisolated static func error(_ error: Error) -> DOMError {
+    switch (error as? StorageFailure)?.reason {
+    case .full: .quotaExceeded(error.localizedDescription)
+    case .newer: .notSupported(error.localizedDescription)
+    default: .unknown(error.localizedDescription)
+    }
   }
 }

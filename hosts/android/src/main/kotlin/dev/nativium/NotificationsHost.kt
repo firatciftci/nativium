@@ -14,6 +14,7 @@ import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
@@ -45,6 +46,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 
 internal object NotificationResponses {
@@ -223,35 +225,43 @@ internal object NotificationTriggers {
     show(context, intent.getStringExtra(KEY) ?: return)
   }
 
+  private fun requestOf(key: String, stored: JSONObject): NotificationRequest {
+    val buttons = stored.optJSONArray("buttons") ?: JSONArray()
+    val vibrate = stored.optJSONArray("vibrate") ?: JSONArray()
+    return NotificationRequest(
+      id = stored.getString("id"),
+      key = key,
+      title = stored.getString("title"),
+      body = stored.getString("body"),
+      isSilent = stored.getBoolean("isSilent"),
+      isRenotify = stored.getBoolean("isRenotify"),
+      icon = stored.optString("icon"),
+      image = stored.optString("image"),
+      badge = stored.optString("badge"),
+      vibrate = List(vibrate.length()) { vibrate.getDouble(it) },
+      buttons =
+        List(buttons.length()) {
+          val button = buttons.getJSONObject(it)
+          NotificationButton(button.getString("action"), button.getString("title"), button.optString("icon"))
+        },
+      timestamp = stored.getDouble("timestamp"),
+      showAt = stored.getDouble("showAt"),
+      record = stored.optString("record"),
+    )
+  }
+
   private fun show(context: Context, key: String) {
     val preferences = context.getSharedPreferences(STORE, 0)
-    val stored = preferences.getString(key, null)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return
-    preferences.edit().remove(key).apply()
-    val list = stored.optJSONArray("buttons") ?: JSONArray()
-    val buttons =
-      (0 until list.length()).map {
-        val button = list.getJSONObject(it)
-        NotificationButton(button.getString("action"), button.getString("title"), button.optString("icon"))
-      }
-    val vibrate = stored.optJSONArray("vibrate") ?: JSONArray()
+    val stored = preferences.getString(key, null) ?: return
     val request =
-      NotificationRequest(
-        id = stored.getString("id"),
-        key = key,
-        title = stored.getString("title"),
-        body = stored.getString("body"),
-        isSilent = stored.getBoolean("isSilent"),
-        isRenotify = stored.getBoolean("isRenotify"),
-        icon = stored.optString("icon"),
-        image = stored.optString("image"),
-        badge = stored.optString("badge"),
-        vibrate = (0 until vibrate.length()).map { vibrate.getDouble(it) },
-        buttons = buttons,
-        timestamp = stored.getDouble("timestamp"),
-        showAt = stored.getDouble("showAt"),
-        record = stored.optString("record"),
-      )
-    val pictures = NotificationResources.restore(context, key, buttons.size)
+      try {
+        requestOf(key, JSONObject(stored))
+      } catch (error: JSONException) {
+        Log.e("Nativium", "a scheduled notification couldn't be read", error)
+        return
+      }
+    preferences.edit().remove(key).apply()
+    val pictures = NotificationResources.restore(context, key, request.buttons.size)
     try {
       NotificationPoster.post(context, request, pictures)
     } catch (_: SecurityException) {

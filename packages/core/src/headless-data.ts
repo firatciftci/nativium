@@ -1,17 +1,53 @@
 import type { StatementSync } from "node:sqlite";
-import { statfsSync } from "node:fs";
+import { existsSync, statfsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import type { Entry, Estimate, StoreOp } from "./web/data-store.ts";
 
+export const STORAGE_FORMAT = 1;
+const LABEL = `PRAGMA user_version = ${STORAGE_FORMAT}`;
+
+export function checkFormat(format: number): void {
+  if (format > STORAGE_FORMAT)
+    throw new DOMException(
+      `The stored data was saved by a newer version of this app (storage format ${format}; this version reads ${STORAGE_FORMAT})`,
+      "NotSupportedError",
+    );
+}
+
+function formatOf(path: string): number {
+  if (!existsSync(path)) return 0;
+  const database = new DatabaseSync(path, { readOnly: true });
+  try {
+    const row = database.prepare("PRAGMA user_version").get();
+    return Number(row?.user_version);
+  } finally {
+    database.close();
+  }
+}
+
+export function openDatabase(path: string, create: string): DatabaseSync {
+  const format = formatOf(path);
+  checkFormat(format);
+  const database = new DatabaseSync(path);
+  if (format === 0)
+    database.exec(["BEGIN IMMEDIATE", create, LABEL, "COMMIT"].join("; "));
+  return database;
+}
+
 class DataStore {
-  private readonly database: DatabaseSync;
+  private readonly path: string;
+  private opened: DatabaseSync | null = null;
   private readonly reads = new Map<string, StatementSync>();
 
   constructor(path: string) {
-    this.database = new DatabaseSync(path);
-    this.database.exec(
+    this.path = path;
+  }
+
+  private get database(): DatabaseSync {
+    return (this.opened ??= openDatabase(
+      this.path,
       "CREATE TABLE IF NOT EXISTS entries (origin TEXT NOT NULL, key BLOB NOT NULL, value BLOB NOT NULL, PRIMARY KEY (origin, key)) WITHOUT ROWID",
-    );
+    ));
   }
 
   read(
@@ -78,7 +114,7 @@ class DataStore {
   }
 
   close(): void {
-    if (this.database.isOpen) this.database.close();
+    if (this.opened?.isOpen === true) this.opened.close();
   }
 }
 

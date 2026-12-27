@@ -701,11 +701,11 @@ public class NativiumView @JvmOverloads public constructor(
     embeddedSurfaces[id]?.get() ?: NativeSurface(this, id).also { embeddedSurfaces[id] = java.lang.ref.WeakReference(it) }
 
 
-  internal fun storageLoad(scope: Int): String = stores[scope].load()
+  internal fun storageLoad(scope: Int): String = stored { stores[scope].load() }
 
   internal fun storageSet(key: String, value: String?, scope: Int) = stores[scope].set(key, value)
 
-  internal fun storageSwap(key: String, from: String?, to: String?, scope: Int): Boolean = stores[scope].swap(key, from, to)
+  internal fun storageSwap(key: String, from: String?, to: String?, scope: Int): Boolean = stored { stores[scope].swap(key, from, to) }
 
   internal fun storageClear(scope: Int) = stores[scope].clear()
 

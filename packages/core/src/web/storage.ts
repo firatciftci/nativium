@@ -12,6 +12,7 @@ import {
   decodeEntries,
   encodeWrite,
   frame,
+  isNewerFormat,
   splitEntries,
 } from "./data-store.ts";
 import {
@@ -293,6 +294,15 @@ idl(StorageEvent);
 
 export function createStorage(backend: StorageBackend | null): Storage {
   return new Storage(STORAGE, backend);
+}
+
+export function readableStorage(storage: Storage): Storage {
+  try {
+    itemsOf(storages.slot(storage));
+  } catch (error) {
+    if (isNewerFormat(error)) throw error;
+  }
+  return storage;
 }
 
 const documentStorages = new WeakMap<object, Map<Slot, Storage>>();

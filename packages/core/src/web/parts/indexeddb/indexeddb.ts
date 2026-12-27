@@ -20,7 +20,7 @@ import {
   runTask,
 } from "#vendor/fake-indexeddb/index.js";
 import { deserialize, serialize } from "#web/clone";
-import { successor } from "#web/data-store";
+import { isNewerFormat, successor } from "#web/data-store";
 import { domStringList } from "#web/dom-string-list";
 import { report } from "#web/events";
 import { idbError } from "#web/idb-errors";
@@ -1575,7 +1575,8 @@ Object.assign(IDBFactory.prototype, {
     let listed: Map<string, number>;
     try {
       listed = await persistence.list();
-    } catch {
+    } catch (error) {
+      if (isNewerFormat(error)) throw error;
       throw idbError("openFailed", "", "databases()");
     }
     for (const { name, version } of memory) listed.set(name, version);
@@ -1674,6 +1675,7 @@ class Databases extends Map<string, RawDatabase> {
     } catch (error) {
       if (kind === "deleteDatabase" && error instanceof UnreadableDatabase)
         return this.remove(name);
+      if (isNewerFormat(error)) throw error;
       throw idbError("openFailed", "", kind);
     }
     if (database == null) return;

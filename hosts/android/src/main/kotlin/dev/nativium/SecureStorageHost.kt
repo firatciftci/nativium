@@ -77,7 +77,10 @@ internal class SecureStorageHost : SnSecureStorageSpec() {
     if (isProtected && !canAuthenticate()) {
       throw DOMException.notSupported("This device has no biometrics enrolled")
     }
-    write(entry(key), "The value wasn't saved") { sealed(value, isProtected) }
+    write(entry(key), "The value wasn't saved") {
+      parts(entry(key))
+      sealed(value, isProtected)
+    }
   }
 
   private fun sealed(value: String, isProtected: Boolean): String {
@@ -121,8 +124,14 @@ internal class SecureStorageHost : SnSecureStorageSpec() {
     }
   }
 
-  private fun find(key: String): Pair<List<String>, Cipher?>? {
+  private fun parts(key: String): List<String>? {
     val parts = preferences.getString(key, null)?.split(":") ?: return null
+    if (parts[0] != "p" && parts[0] != "a") throw DOMException.notSupported("The value was saved by a newer version of this app")
+    return parts
+  }
+
+  private fun find(key: String): Pair<List<String>, Cipher?>? {
+    val parts = parts(key) ?: return null
     if (parts[0] == "p") return parts to null
     if (protectedKey()?.let(::id) != parts[1]) {
       preferences.edit().remove(key).commit()

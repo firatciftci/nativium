@@ -36,6 +36,10 @@ export type HostDataStore = DataStore & {
 
 const OPS = { put: 0, delete: 1, range: 2 } as const;
 
+export function isNewerFormat(error: unknown): boolean {
+  return Reflect.get(new Object(error), "name") === "NotSupportedError";
+}
+
 export function frame(
   parts: Array<Uint8Array | number>,
 ): Uint8Array<ArrayBuffer> {

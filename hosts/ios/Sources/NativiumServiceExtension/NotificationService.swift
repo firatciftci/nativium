@@ -24,6 +24,12 @@ public struct SharedCache: Sendable {
   }
 
   private func open() -> OpaquePointer? {
+    do {
+      _ = try StorageFormat.checked(path)
+    } catch {
+      log.error("reading \(path, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+      return nil
+    }
     var handle: OpaquePointer?
     guard sqlite3_open_v2(path, &handle, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK else {
       sqlite3_close(handle)

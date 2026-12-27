@@ -11,6 +11,7 @@ import { serveEngine } from "./storage-server.ts";
 import {
   createStorage,
   hostDataStore,
+  readableStorage,
   sessionBackend,
   Storage,
 } from "./storage.ts";
@@ -38,7 +39,12 @@ const origin = page.origin;
 
 define("Storage", Storage);
 define("TrustedHTMLParserOptions", TrustedHTMLParserOptions);
-define("localStorage", createStorage(native?.storage ?? null));
+const local = createStorage(native?.storage ?? null);
+if (!Reflect.has(globalThis, "localStorage"))
+  Object.defineProperty(globalThis, "localStorage", {
+    get: () => readableStorage(local),
+    configurable: true,
+  });
 define("sessionStorage", createStorage(sessionBackend(origin)));
 
 if (native?.baseURL != null)

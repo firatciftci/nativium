@@ -9,6 +9,7 @@ import {
   mkdtempSync,
   openSync,
   readdirSync,
+  readFileSync,
   readSync,
   renameSync,
   rmSync,
@@ -21,6 +22,7 @@ import path from "node:path";
 import process from "node:process";
 import { isMainThread, threadId, workerData } from "node:worker_threads";
 import type { HeadlessStub } from "./headless-web-natives.ts";
+import { checkFormat } from "./headless-data.ts";
 
 const root = { path: "" };
 
@@ -41,12 +43,11 @@ export function fileSystemRoot(): string {
 }
 
 function resolve(origin: string, file: string): string {
-  return path.join(
-    fileSystemRoot(),
-    "origins",
-    encodeURIComponent(origin),
-    file,
-  );
+  const folder = path.join(fileSystemRoot(), "origins");
+  const format = path.join(folder, "format");
+  if (origin !== "nativium-launch" && existsSync(format))
+    checkFormat(Number(readFileSync(format, "utf8")));
+  return path.join(folder, encodeURIComponent(origin), file);
 }
 
 function lockKey(origin: string, file: string): string {
