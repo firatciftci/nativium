@@ -11,7 +11,7 @@ import {
   listNotifications,
   showNotification,
 } from "#web/notifications";
-import { subscribePush } from "#web/push";
+import { isUnsubscribed, pushSubscription, subscribePush } from "#web/push";
 import { installServiceWorkers } from "#web/service-workers";
 import { registerSync } from "#web/sync";
 import { launch } from "@nativium/core/headless";
@@ -68,6 +68,17 @@ const NOTIFICATION: NotificationRecord = {
   actions: [],
 };
 
+const SUBSCRIPTION = { userVisibleOnly: true, key: new Uint8Array(65).fill(4) };
+
+async function startFetch(id: string): Promise<unknown> {
+  return startBackgroundFetch(
+    LATER,
+    id,
+    [{ url: `${origin}/file`, method: "GET", headers: [], body: null }],
+    { title: null, icons: [], downloadTotal: 0 },
+  );
+}
+
 const cache = { values: new Map<string, string>(), isFailing: false, loads: 0 };
 const running: { app: ReturnType<typeof launch> | null } = { app: null };
 
@@ -116,8 +127,9 @@ afterAll(() => {
 const stores: Array<{
   name: string;
   key: string;
-  earlier: unknown;
+  earlier: Lists;
   add: () => Promise<unknown>;
+  change: () => Promise<unknown>;
   failure: { name: string; message: string };
 }> = [
   {
@@ -138,6 +150,10 @@ const stores: Array<{
         expect(cache.values.get("nativium:service-workers")).toContain(LATER);
       });
     },
+    change: async () => {
+      const later = await navigator.serviceWorker.getRegistration("/later/");
+      await later?.navigationPreload.enable();
+    },
     failure: {
       name: "UnknownError",
       message: `Failed to register a ServiceWorker for scope ('${LATER}') with script ('${LATER}sw.js'): Storage data corrupted`,
@@ -151,6 +167,7 @@ const stores: Array<{
       periodic: [{ scope: EARLIER, tag: "b", minInterval: 0, next: FAR }],
     },
     add: async () => registerSync(LATER, "c"),
+    change: async () => registerSync(LATER, "d"),
     failure: { name: "UnknownError", message: "Background Sync is disabled." },
   },
   {
@@ -167,12 +184,8 @@ const stores: Array<{
         privateKey: {},
       },
     ],
-    add: async () =>
-      subscribePush(
-        LATER,
-        { userVisibleOnly: true, key: new Uint8Array(65).fill(4) },
-        false,
-      ),
+    add: async () => subscribePush(LATER, SUBSCRIPTION, false),
+    change: async () => isUnsubscribed(LATER),
     failure: {
       name: "AbortError",
       message: "Registration failed - storage error",
@@ -183,6 +196,7 @@ const stores: Array<{
     key: "nativium:notifications",
     earlier: [{ id: "earlier", key: "earlier", scope: EARLIER, tag: "" }],
     add: async () => showNotification(LATER, NOTIFICATION),
+    change: async () => showNotification(LATER, NOTIFICATION),
     failure: {
       name: "UnknownError",
       message: "Notification data could not be persisted.",
@@ -193,6 +207,7 @@ const stores: Array<{
     key: "nativium:cookie-subscriptions",
     earlier: { [EARLIER]: [{ url: EARLIER }] },
     add: async () => subscribeCookies(LATER, [{ url: LATER }]),
+    change: async () => subscribeCookies(LATER, [{ url: `${LATER}more/` }]),
     failure: {
       name: "UnknownError",
       message: "An unknown error occurred while subscribing to cookie changes.",
@@ -202,13 +217,8 @@ const stores: Array<{
     name: "background fetches",
     key: "nativium:background-fetch",
     earlier: [FETCH],
-    add: async () =>
-      startBackgroundFetch(
-        LATER,
-        "later",
-        [{ url: `${origin}/file`, method: "GET", headers: [], body: null }],
-        { title: null, icons: [], downloadTotal: 0 },
-      ),
+    add: async () => startFetch("later"),
+    change: async () => startFetch("more"),
     failure: {
       name: "TypeError",
       message: "Failed to store registration due to I/O error.",
@@ -229,6 +239,80 @@ it.each(stores)(
     await add();
     expect(cache.values.get(key)).toContain(EARLIER);
     expect(cache.values.get(key)).toContain(LATER);
+  },
+);
+
+type Lists = Array<unknown> | Record<string, Array<unknown>>;
+
+function together(stored: Lists, added: Lists): Lists {
+  if (Array.isArray(stored)) return [...stored, ...Object.values(added)];
+  const all = new Map(Object.entries(stored));
+  for (const [name, list] of Object.entries(added))
+    all.set(name, [...(all.get(name) ?? []), ...(list as Array<unknown>)]);
+  return Object.fromEntries(all);
+}
+
+it.each(stores)(
+  "keeps the $name that another page stored after this page read them",
+  async ({ key, earlier, add, change }) => {
+    installServiceWorkers();
+    await add();
+    const own = JSON.parse(cache.values.get(key) ?? "null") as Lists;
+    const text = JSON.stringify(together(own, earlier));
+    cache.values.set(key, text);
+    await change();
+    await vi.waitFor(() => {
+      expect(cache.values.get(key)).not.toBe(text);
+    });
+    expect(cache.values.get(key)).toContain(EARLIER);
+  },
+);
+
+it("starts an app without storage with none of the last one's service workers", async () => {
+  for (const name of ["first", "second"]) {
+    await running.app?.destroy();
+    running.app = launch(Counter, { url: `${origin}/` });
+    const { serviceWorker } = navigator;
+    expect(await serviceWorker.getRegistrations(), name).toEqual([]);
+    const registration = await serviceWorker.register("/later/sw.js");
+    await expect.poll(() => registration.active?.state).toBe("activated");
+  }
+});
+
+it("sees that another page removed the push subscription", async () => {
+  installServiceWorkers();
+  await subscribePush(LATER, SUBSCRIPTION, false);
+  expect(await pushSubscription(LATER)).not.toBeNull();
+  cache.values.delete("nativium:push");
+  expect(await pushSubscription(LATER)).toBeNull();
+});
+
+it("gives two calls that subscribe at once the same push subscription", async () => {
+  installServiceWorkers();
+  const [first, second] = await Promise.all([
+    subscribePush(LATER, SUBSCRIPTION, false),
+    subscribePush(LATER, SUBSCRIPTION, false),
+  ]);
+  expect(second.endpoint).toBe(first.endpoint);
+  expect(await isUnsubscribed(LATER)).toBe(true);
+  expect(await pushSubscription(LATER)).toBeNull();
+});
+
+it.each([
+  { page: "is still showing", isKept: true },
+  { page: "no longer shows", isKept: false },
+])(
+  "leaves the record of a notification that another page $page: $isKept",
+  async ({ isKept }) => {
+    installServiceWorkers();
+    cache.values.set(
+      "nativium:notifications",
+      JSON.stringify([{ id: "a", key: "a", scope: EARLIER, tag: "" }]),
+    );
+    const host = nativeHost();
+    if (host != null) host.isClaimed = () => isKept;
+    expect(await listNotifications(EARLIER, "", false)).toEqual([]);
+    expect(cache.values.has("nativium:notifications")).toBe(isKept);
   },
 );
 
@@ -268,12 +352,7 @@ it("keeps a background fetch whose event is running when the late read comes", a
   installServiceWorkers();
   await vi.advanceTimersByTimeAsync(RECORDS_RETRY_DELAY / 2);
   cache.isFailing = false;
-  await startBackgroundFetch(
-    LATER,
-    "later",
-    [{ url: `${origin}/file`, method: "GET", headers: [], body: null }],
-    { title: null, icons: [], downloadTotal: 0 },
-  );
+  await startFetch("later");
   await vi.waitFor(() => {
     expect(fetches()).toMatchObject([{ scope: LATER, isDispatched: true }]);
   });

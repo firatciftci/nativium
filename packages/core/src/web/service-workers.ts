@@ -30,7 +30,7 @@ import {
   subscribeCookies,
   unsubscribeCookies,
 } from "./cookie-subscriptions.ts";
-import { pageRecords } from "./engine-records.ts";
+import { EngineRecords, pageRecords } from "./engine-records.ts";
 import {
   dispatch,
   DOMException,
@@ -186,39 +186,38 @@ const clientState: {
   nextEvent: 0,
 };
 
-const store = pageRecords(STORE_KEY);
+const records = new EngineRecords<Array<Stored>>(
+  pageRecords(STORE_KEY),
+  (text) => JSON.parse(text ?? "[]") as Array<Stored>,
+  (list) => (list.length === 0 ? null : JSON.stringify(list)),
+);
 
-function persist(): void {
-  if (!isRestored()) return;
-  const stored: Array<Stored> = [];
-  for (const registration of registry.values()) {
-    const version = registration.active;
-    if (version == null || registration.isUnregistered) continue;
-    stored.push({
-      scope: registration.scope,
+function persist({ scope }: Registration): void {
+  void records.settle((list) => {
+    const index = list.findIndex((item) => item.scope === scope);
+    const registration = registry.get(scope);
+    const version = registration?.active;
+    if (registration == null || version == null) {
+      if (index !== -1) list.splice(index, 1);
+      return;
+    }
+    const stored: Stored = {
+      scope,
       updateViaCache: registration.updateViaCache,
       scriptURL: version.scriptURL,
       type: version.type,
       preload: registration.preload,
-    });
-  }
-  store.save(stored.length === 0 ? null : JSON.stringify(stored));
+    };
+    if (index === -1) list.push(stored);
+    else list[index] = stored;
+  });
 }
 
 function isRestored(): boolean {
   if (clientState.isRestored) return true;
-  let text: string | null;
-  try {
-    text = store.load();
-  } catch (error) {
-    console.warn("[nativium] the service workers did not load", error);
-    return false;
-  }
+  const stored = records.current();
+  if (stored == null) return false;
   clientState.isRestored = true;
-  let stored: Array<Stored> = [];
-  try {
-    stored = JSON.parse(text ?? "[]") as Array<Stored>;
-  } catch {}
   for (const item of stored) {
     const registration: Registration = {
       scope: item.scope,
@@ -435,7 +434,7 @@ async function tryActivate(registration: Registration): Promise<void> {
     controllerChanged();
   }
   setState(version, "activating");
-  persist();
+  persist(registration);
   await isFired(version, "activate", {});
   if (version.state === "activating") setState(version, "activated");
 }
@@ -452,7 +451,7 @@ function forget(registration: Registration): void {
   forgetCookieSubscriptions(registration.scope);
   forgetBackgroundFetch(registration.scope);
   realm().forget(registration.scope);
-  persist();
+  persist(registration);
 }
 
 function controllerChanged(): void {
@@ -695,7 +694,7 @@ async function preload(
       registration.preload.enabled = change.isEnabled;
     if (typeof change.header === "string")
       registration.preload.headerValue = change.header;
-    persist();
+    persist(registration);
   }
   return { ...registration.preload };
 }
@@ -822,7 +821,7 @@ async function isUnregistered(registration: Registration): Promise<boolean> {
     return false;
   registration.isUnregistered = true;
   registry.delete(registration.scope);
-  persist();
+  persist(registration);
   if (clientState.controller?.registration === registration) return true;
   for (const version of [
     registration.installing,
@@ -1187,6 +1186,7 @@ function reset(): void {
   for (const version of versions.values()) stop(version);
   versions.clear();
   registry.clear();
+  records.reset();
   realms.current = null;
   Object.assign(clientState, {
     controller: null,

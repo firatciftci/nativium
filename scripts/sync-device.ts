@@ -68,15 +68,23 @@ server.on("upgrade", (request, socket) => {
 const port = await listen(server);
 const url = `http://localhost:${port}/`;
 
-const MAIN = `const { sync } = await navigator.serviceWorker.register("/worker.js");
+const MAIN = `const { sync, periodicSync } = await navigator.serviceWorker.register("/worker.js");
 const tell = async (text: string) => fetch("${url}event/" + encodeURIComponent(text));
 document.body.textContent = "Syncs";
+async function registerDue(tag: string) {
+  const { now } = Date;
+  Date.now = () => now() - 13 * 60 * 60 * 1000;
+  await periodicSync.register(tag);
+  Date.now = now;
+  if (tag === "daily in the page") dispatchEvent(new Event("online"));
+}
 await navigator.serviceWorker.ready;
 await tell("page opened");
 setInterval(async () => {
   const tag = await (await fetch("${url}order")).text();
   if (tag === "") return;
-  await sync.register(tag);
+  if (tag.startsWith("daily")) await registerDue(tag);
+  else await sync.register(tag);
   await tell("registered " + tag);
 }, 250);
 `;
@@ -88,6 +96,7 @@ const WORKER = `async function run(tag) {
 }
 
 addEventListener("sync", (event) => event.waitUntil(run(event.tag)));
+addEventListener("periodicsync", (event) => event.waitUntil(run(event.tag)));
 `;
 
 const files = {
@@ -178,8 +187,13 @@ function release(): void {
   for (const response of held.splice(0)) response.end();
 }
 
-function runs(): string {
-  return events.filter((event) => event.includes(" by ")).join(", ");
+function runs(isPeriodic = false): string {
+  return events
+    .filter(
+      (event) =>
+        event.includes(" by ") && event.startsWith("daily") === isPeriodic,
+    )
+    .join(", ");
 }
 
 async function wakeWithoutThePage(pid: number): Promise<void> {
@@ -224,8 +238,9 @@ try {
     adb(serial, ["reverse", `tcp:${port}`, `tcp:${port}`]);
   }
   const pid = launch();
-  orders.push("send");
+  orders.push("send", "daily in the wake");
   await happens("send by the page");
+  await happens("registered daily in the wake");
   process.stdout.write(
     "the page's handler runs; the page goes away, and the wake is started directly, not by the system's schedule\n",
   );
@@ -250,6 +265,14 @@ try {
     "the one registered again runs once when the wake's ends",
     runs(),
     `${FIRST}, later by the page, send by the page`,
+  );
+  orders.push("daily in the page");
+  await happens("daily in the page by the page");
+  await delay(6000);
+  check(
+    "a periodic sync that's due runs once, in the wake or in the page",
+    runs(true),
+    "daily in the wake by the wake, daily in the page by the page",
   );
 } finally {
   uninstall();

@@ -44,6 +44,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Vite answers a stylesheet's URL with JavaScript unless the request's `Accept` names `text/css`, so stylesheet requests now send what browsers send.
 - `nativium build` writes the stylesheets and the preloaded fonts that the first page asks for into the bundle, at their own paths, and the hosts already answer the app's origin from there. The app starts styled without a connection or on a slow one, and keeps its styles after a new build replaces the files on the server. Only a built file is kept: one that the server calls `immutable` or gives a `last-modified` date, never `no-store` or `private`. The other fonts that a stylesheet names come from the server.
 - Vite's preview server, which that build step starts, doesn't find vinext's files under a `basePath`, so `@nativium/next` corrects their address. It also tells vinext that a server is running, because vinext otherwise ends the process when the page leaves a rejection unhandled, and React leaves one for every stylesheet that fails.
+
+### 2026-12-27: Two pages keep each other's records
+
+- Service worker registrations, push subscriptions, notifications, and cookie subscriptions now change one entry of the stored list, through the same compare-and-swap as syncs. Before, a page saved the whole list as it had first read it, so with two windows open one could erase what the other had stored. Reads look at the store again, except the cookie subscriptions' on every cookie change, which would cost a read for each cookie written.
+- `getNotifications()` removes the records of notifications that are no longer on the screen. A notification that another page is still showing is claimed for that time, so its record stays.
+- Two `subscribe()` calls at once for one scope give the same push subscription, as the second to finish finds the first one's entry.
+- A page still learns about another page's service worker registrations only at its next load.
+
 ### 2026-12-26: A sync runs in the page or in a wake, never in both
 
 - The hosts look for an open page only when a wake starts, so a page that opened while the wake's handler ran fired the same `sync` event again, and a message could go out twice. When either side finished, it also saved the whole list as it had read it, so a sync that the page had registered or put back for a retry was lost. Background fetches had both faults: the page deleted the files that the wake's handler was still reading, and the wake's save dropped a fetch that the page had started.
@@ -51,7 +59,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - After claiming, the owner reads the entry again and goes on only if it's still due. Each save changes one entry of the stored list, through a new compare-and-swap in the host's store (`swap(key, from, to)`, one SQL statement): if the text changed since it was read, the edit is applied again to the new text. An owner that can't save the outcome keeps its claim and tries again every minute.
 - A tag registered while its event runs fires once more afterward, as a first attempt and whatever the outcome was, as in Chromium's `REREGISTERED_WHILE_FIRING`. This now also holds when the page registers it and the wake runs it.
 - A background fetch is still marked as dispatched before its event, so its event fires at most once even if the process dies in the middle.
-- A push runs in its own process on iOS and claims nothing, because it touches neither list. Push subscriptions, notifications, cookie subscriptions, and service worker registrations still save whole lists.
+- A push runs in its own process on iOS and claims nothing, because it touches neither list.
 - Proof: `sync-claims.test.ts` runs the wake's code and a page's on one store. `scripts/sync-device.ts` (`pnpm verify:sync`) opens a page on a device while the wake's handler is still running. It starts the wake directly instead of waiting for the system's schedule.
 - Prior art checked: Chromium's `background_sync_manager.cc` (its states, what registering a tag again does, and what happens after a restart).
 ### 2026-12-26: A framework's page is held to the policy its server sends

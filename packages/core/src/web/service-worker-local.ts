@@ -123,9 +123,6 @@ function notFound(): TypeError {
 function serviceRecords(key: string): RecordStore {
   return {
     load: () => serviceHost().load(key),
-    save: (value) => {
-      serviceHost().save(key, value);
-    },
     swap: (from, to) => serviceHost().swap(key, from, to),
   };
 }

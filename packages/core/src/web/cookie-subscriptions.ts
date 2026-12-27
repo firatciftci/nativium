@@ -38,13 +38,10 @@ const state: { fire: Fire | null; watched: Map<string, Snapshot> } = {
 };
 const managers = slotted<{ scope: string; backend: CookieBackend }>();
 
-function subscribed(): Subscribed {
-  return records.read(
-    () =>
-      new DOMException(
-        "An unknown error occurred while subscribing to cookie changes.",
-        "UnknownError",
-      ),
+function unknownError(): DOMException {
+  return new DOMException(
+    "An unknown error occurred while subscribing to cookie changes.",
+    "UnknownError",
   );
 }
 
@@ -61,40 +58,37 @@ export async function subscribeCookies(
   scope: string,
   list: Array<CookieSubscription>,
 ): Promise<void> {
-  const all = subscribed();
-  const current = all[scope] ?? [];
-  for (const entry of list) {
-    if (current.every((found) => !isSame(found, entry))) current.push(entry);
-    watch(entry.url);
-  }
-  if (current.length > 0) all[scope] = current;
-  records.save();
+  records.changeOrThrow((all) => {
+    const current = all[scope] ?? [];
+    for (const entry of list)
+      if (current.every((found) => !isSame(found, entry))) current.push(entry);
+    if (current.length > 0) all[scope] = current;
+  }, unknownError);
+  for (const { url } of list) watch(url);
 }
 
 export async function cookieSubscriptions(
   scope: string,
 ): Promise<Array<CookieSubscription>> {
-  return (subscribed()[scope] ?? []).map((entry) => ({ ...entry }));
+  const all = records.read(unknownError);
+  return (all[scope] ?? []).map((entry) => ({ ...entry }));
 }
 
 export async function unsubscribeCookies(
   scope: string,
   list: Array<CookieSubscription>,
 ): Promise<void> {
-  const all = subscribed();
-  const current = (all[scope] ?? []).filter((found) =>
-    list.every((entry) => !isSame(found, entry)),
-  );
-  if (current.length === 0) Reflect.deleteProperty(all, scope);
-  else all[scope] = current;
-  records.save();
+  records.changeOrThrow((all) => {
+    const current = (all[scope] ?? []).filter((found) =>
+      list.every((entry) => !isSame(found, entry)),
+    );
+    if (current.length === 0) Reflect.deleteProperty(all, scope);
+    else all[scope] = current;
+  }, unknownError);
 }
 
 export function forgetCookieSubscriptions(scope: string): void {
-  const all = records.tryRead();
-  if (all == null) return;
-  Reflect.deleteProperty(all, scope);
-  records.save();
+  records.change((all) => Reflect.deleteProperty(all, scope));
 }
 
 function matching(

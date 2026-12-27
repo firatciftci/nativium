@@ -86,25 +86,34 @@ export async function subscribePush(
       : notificationPermission();
   if (permission !== "granted") throw denied();
   const encodedKey = toBase64(key);
-  const list = records.read(() => storageError(FAILED));
-  const existing = list.find((item) => item.scope === scope);
-  if (existing != null) {
-    if (existing.key === encodedKey) return recordOf(existing);
-    throw new DOMException(
-      `${FAILED}A subscription with a different applicationServerKey (or gcm_sender_id) already exists; to change the applicationServerKey, unsubscribe then resubscribe.`,
-      "InvalidStateError",
-    );
-  }
+  const inScope = (list: Array<Stored>): Stored | undefined =>
+    list.find((item) => item.scope === scope);
+  const existing = inScope(records.read(() => storageError(FAILED)));
+  if (existing != null) return sameKey(existing, encodedKey);
   useFamily("push");
   state.subscribing += 1;
   try {
     const stored = await subscription(scope, encodedKey);
-    list.push(stored);
-    records.save();
-    return recordOf(stored);
+    const kept = records.changeOrThrow(
+      (list) => {
+        const earlier = inScope(list);
+        if (earlier == null) list.push(stored);
+        return earlier ?? stored;
+      },
+      () => storageError(FAILED),
+    );
+    return sameKey(kept, encodedKey);
   } finally {
     state.subscribing -= 1;
   }
+}
+
+function sameKey(stored: Stored, key: string): SubscriptionRecord {
+  if (stored.key === key) return recordOf(stored);
+  throw new DOMException(
+    `${FAILED}A subscription with a different applicationServerKey (or gcm_sender_id) already exists; to change the applicationServerKey, unsubscribe then resubscribe.`,
+    "InvalidStateError",
+  );
 }
 
 async function subscription(scope: string, key: string): Promise<Stored> {
@@ -144,17 +153,22 @@ async function unregister(): Promise<void> {
 export async function pushSubscription(
   scope: string,
 ): Promise<SubscriptionRecord | null> {
-  const stored = records.tryRead()?.find((item) => item.scope === scope);
+  const stored = records.current()?.find((item) => item.scope === scope);
   return stored == null ? null : recordOf(stored);
 }
 
 export async function isUnsubscribed(scope: string): Promise<boolean> {
-  const list = records.read(() => storageError(UNREGISTER_FAILED));
-  const index = list.findIndex((item) => item.scope === scope);
-  if (index === -1) return false;
-  list.splice(index, 1);
-  records.save();
-  if (list.length === 0 && Native.supported && state.subscribing === 0) {
+  const left = records.changeOrThrow(
+    (list) => {
+      const index = list.findIndex((item) => item.scope === scope);
+      if (index === -1) return null;
+      list.splice(index, 1);
+      return list.length;
+    },
+    () => storageError(UNREGISTER_FAILED),
+  );
+  if (left == null) return false;
+  if (left === 0 && Native.supported && state.subscribing === 0) {
     state.unregistering = unregister();
     await state.unregistering;
   }
@@ -167,7 +181,7 @@ export async function pushPermission(): Promise<PermissionState> {
 }
 
 export function forgetPush(scope: string): void {
-  if (records.tryRead() != null) void isUnsubscribed(scope);
+  if (records.current() != null) void isUnsubscribed(scope);
 }
 
 const visibilityHost: VisibilityHost = {
@@ -182,7 +196,7 @@ const visibilityHost: VisibilityHost = {
   },
   saveBudget: (budget) => {
     state.budget = budget;
-    budgets.save(JSON.stringify(budget));
+    nativeHost()?.cache?.set(BUDGET_KEY, JSON.stringify(budget));
   },
   show: showInTurn,
   close: (key) => {
@@ -191,8 +205,9 @@ const visibilityHost: VisibilityHost = {
 };
 
 async function received(delivery: PushDelivery): Promise<void> {
-  const list = records.tryRead() ?? [];
-  const stored = list.find((item) => item.id === delivery.subscription);
+  const stored = records
+    .current()
+    ?.find((item) => item.id === delivery.subscription);
   try {
     if (stored == null) return;
     const body = delivery.payload === "" ? null : fromBase64(delivery.payload);

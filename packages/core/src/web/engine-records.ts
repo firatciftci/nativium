@@ -2,7 +2,6 @@ import { nativeHost } from "#connection";
 
 export type RecordStore = {
   load: () => string | null;
-  save: (value: string | null) => void;
   swap: (from: string | null, to: string | null) => boolean;
   forget?: () => void;
 };
@@ -60,9 +59,6 @@ export function pageRecords(key: string): RecordStore {
       if (text === "") return null;
       return (JSON.parse(text) as Record<string, string>)[key] ?? null;
     },
-    save: (value) => {
-      nativeHost()?.cache?.set(key, value);
-    },
     swap: (from, to) => {
       const cache = nativeHost()?.cache;
       if (cache != null) return cache.swap(key, from, to);
@@ -100,7 +96,7 @@ export class EngineRecords<T> {
   }
 
   read(failure: () => Error): T {
-    const value = this.tryRead();
+    const value = this.current();
     if (value == null) throw failure();
     return value;
   }
@@ -144,6 +140,12 @@ export class EngineRecords<T> {
     return null;
   }
 
+  changeOrThrow<R>(edit: (value: T) => R, failure: () => Error): R {
+    const changed = this.change(edit);
+    if (changed == null) throw failure();
+    return changed.result;
+  }
+
   async settle<R>(edit: (value: T) => R): Promise<R> {
     let changed = this.change(edit);
     while (changed == null) {
@@ -157,13 +159,6 @@ export class EngineRecords<T> {
 
   peek(): T | null {
     return this.loaded?.value ?? null;
-  }
-
-  save(): void {
-    if (this.loaded == null) return;
-    const text = this.format(this.loaded.value);
-    this.store.save(text);
-    this.loaded.text = text;
   }
 
   reset(store: RecordStore = this.store): void {

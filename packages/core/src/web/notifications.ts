@@ -13,7 +13,12 @@ import type {
   NotificationRequest,
   NotificationResponse,
 } from "./notifications.native.ts";
-import { EngineRecords, pageRecords } from "./engine-records.ts";
+import {
+  didRunClaimed,
+  EngineRecords,
+  isClaimed,
+  pageRecords,
+} from "./engine-records.ts";
 import { DOMException } from "./events.ts";
 import {
   notificationRequest,
@@ -49,14 +54,21 @@ const state: {
 const calls = new WriteQueue();
 const showing = new Set<string>();
 
+function claimOf(id: string): string {
+  return JSON.stringify([STORE_KEY, id]);
+}
+
 export async function showInTurn(
   request: NotificationRequest,
   isCurrent: () => boolean = () => true,
 ): Promise<void> {
   showing.add(request.id);
   try {
-    await calls.add(request.key, async () => {
-      if (isCurrent()) await Native.show(request);
+    await didRunClaimed(claimOf(request.id), async () => {
+      await calls.add(request.key, async () => {
+        if (isCurrent()) await Native.show(request);
+      });
+      return true;
     });
   } finally {
     showing.delete(request.id);
@@ -107,20 +119,21 @@ export async function showNotification(
 ): Promise<void> {
   useFamily("notifications");
   const stored = storedNotification(scope, record);
-  const all = records.read(
+  records.changeOrThrow(
+    (all) => {
+      for (const [other, item] of all)
+        if (item.key === stored.key) all.delete(other);
+      all.set(stored.id, stored);
+    },
     () =>
       new DOMException(
         "Notification data could not be persisted.",
         "UnknownError",
       ),
   );
-  for (const [other, item] of all)
-    if (item.key === stored.key) all.delete(other);
-  all.set(stored.id, stored);
-  records.save();
   await showInTurn(
     notificationRequest(stored),
-    () => records.tryRead()?.has(stored.id) === true,
+    () => records.current()?.has(stored.id) === true,
   );
 }
 
@@ -130,17 +143,26 @@ export async function listNotifications(
   isTriggered: boolean,
 ): Promise<Array<NotificationRecord>> {
   if (!Native.supported) return [];
-  const all = records.tryRead() ?? new Map<string, Stored>();
-  const settled = [...all.keys()].filter((id) => !showing.has(id));
+  const settled = [...(records.current()?.keys() ?? [])].filter(
+    (id) => !showing.has(id) && !isClaimed(claimOf(id)),
+  );
   const displayed = await Native.displayed();
   const shown = new Set(displayed.map(({ id }) => id));
   const scheduled = new Set(await Native.scheduled());
-  for (const { id, record } of displayed)
-    if (record !== "" && !all.has(id)) all.set(id, parsed(record));
-  let isPruned = false;
-  for (const id of settled)
-    if (!shown.has(id) && !scheduled.has(id) && all.delete(id)) isPruned = true;
-  if (isPruned) records.save();
+  const isUpdated = (stored: Map<string, Stored>): boolean => {
+    let hasChanged = false;
+    for (const { id, record } of displayed) {
+      if (record === "" || stored.has(id)) continue;
+      stored.set(id, parsed(record));
+      hasChanged = true;
+    }
+    for (const id of settled)
+      if (!shown.has(id) && !scheduled.has(id) && stored.delete(id))
+        hasChanged = true;
+    return hasChanged;
+  };
+  const all = new Map(records.current());
+  if (isUpdated(all)) records.change(isUpdated);
   return [...all.values()]
     .filter(
       (stored) =>
@@ -157,31 +179,31 @@ async function closeDisplayed(id: string): Promise<void> {
   if (record !== "") closeInTurn([parsed(record).key]);
 }
 
+function take(id: string): { result: Stored | undefined } | null {
+  return records.change((all) => {
+    const stored = all.get(id);
+    all.delete(id);
+    return stored;
+  });
+}
+
 export function closeNotification(id: string): void {
-  const all = records.tryRead();
-  if (all == null) {
-    void closeDisplayed(id);
-    return;
-  }
-  const stored = all.get(id);
-  if (stored == null) return;
-  all.delete(id);
-  records.save();
-  closeInTurn([stored.key]);
+  const closed = take(id);
+  if (closed == null) void closeDisplayed(id);
+  else if (closed.result != null) closeInTurn([closed.result.key]);
 }
 
 export function forgetNotifications(scope: string): void {
-  const all = records.tryRead();
-  if (all == null) return;
-  const keys: Array<string> = [];
-  for (const [id, stored] of all)
-    if (stored.scope === scope) {
-      all.delete(id);
-      keys.push(stored.key);
-    }
-  if (keys.length === 0) return;
-  records.save();
-  closeInTurn(keys);
+  const forgotten = records.change((all) => {
+    const keys: Array<string> = [];
+    for (const [id, stored] of all)
+      if (stored.scope === scope) {
+        all.delete(id);
+        keys.push(stored.key);
+      }
+    return keys;
+  });
+  if (forgotten != null) closeInTurn(forgotten.result);
 }
 
 function parsed(record: string): Stored {
@@ -189,15 +211,12 @@ function parsed(record: string): Stored {
 }
 
 function responded(response: NotificationResponse): void {
-  const all = records.tryRead();
+  const found = response.isClosed
+    ? take(response.id)?.result
+    : records.current()?.get(response.id);
   const stored =
-    all?.get(response.id) ??
-    (response.record === "" ? undefined : parsed(response.record));
+    found ?? (response.record === "" ? undefined : parsed(response.record));
   if (stored == null) return;
-  if (response.isClosed) {
-    all?.delete(response.id);
-    records.save();
-  }
   state.respond?.(storedRecord(stored), response);
 }
 

@@ -72,14 +72,11 @@ function find<T extends Named>(
 }
 
 function read(message: string): Syncs {
-  const syncs = records.current();
-  if (syncs == null) throw new DOMException(message, "UnknownError");
-  return syncs;
+  return records.read(() => new DOMException(message, "UnknownError"));
 }
 
 function change(message: string, edit: (syncs: Syncs) => void): void {
-  if (records.change(edit) == null)
-    throw new DOMException(message, "UnknownError");
+  records.changeOrThrow(edit, () => new DOMException(message, "UnknownError"));
 }
 
 function isOnline(): boolean {
