@@ -52,6 +52,15 @@ const PUBLIC_MODULES: Record<string, string> = {
   "shared/lib/head": "next/head",
   "shared/lib/image-external": "next/image",
 };
+const PAGES_PACKAGES = [
+  "next/dynamic",
+  "next/head",
+  "next/image",
+  "next/link",
+  "next/router",
+  "next/script",
+  "react-dom/client",
+];
 const INTERNAL_PATH = /^next\/dist\/(.+?)(?:\.js)?$/;
 const PACKAGE = /^(?!next(?:\/|$))[\w@]/;
 const OWN_NAME = new Set(["vinext:rsc-client-reference-loaders"]);
@@ -324,15 +333,19 @@ function baseAddress(): Plugin {
   };
 }
 
-function excludes(): Plugin {
+function optimized(): Plugin {
   return {
-    name: "nativium:next-excludes",
+    name: "nativium:next-optimized",
     config: {
       order: "post",
       handler(config: UserConfig) {
-        const exclude = config.environments?.[CLIENT]?.optimizeDeps?.exclude;
-        if (exclude == null) return null;
-        return { environments: { [NATIVE]: { optimizeDeps: { exclude } } } };
+        const { build, optimizeDeps } = config.environments?.[CLIENT] ?? {};
+        const { hasApp, hasPages } = routersOf(build?.rolldownOptions?.input);
+        const include = hasPages && !hasApp ? PAGES_PACKAGES : [];
+        const { exclude = [] } = optimizeDeps ?? {};
+        return {
+          environments: { [NATIVE]: { optimizeDeps: { exclude, include } } },
+        };
       },
     },
   };
@@ -352,7 +365,7 @@ export function integration(): Array<Integration> {
         publicModules(),
         bundledPackages(),
         baseAddress(),
-        excludes(),
+        optimized(),
         ...scoped([ownChunks(), entryPlugin()], NATIVE),
       ],
       prerender: previewOrigin,
