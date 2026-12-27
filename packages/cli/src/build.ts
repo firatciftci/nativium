@@ -471,6 +471,10 @@ async function bundle(
     options.origin ??
     "https://localhost"
   ).replace(/\/+$/, "");
+  if (!URL.canParse(origin))
+    throw new Error(
+      `the app's origin is ${JSON.stringify(origin)}, which isn't a URL. Set app.origin to its address, such as "https://example.com"`,
+    );
   const manifestFile = findManifest(root);
   const web = manifestFile == null ? null : webApp(manifestFile, origin);
   const linked = link(root, {

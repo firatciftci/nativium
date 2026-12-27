@@ -3,6 +3,7 @@ use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -20,6 +21,7 @@ const MAX_FILE: u64 = 256 << 20;
 const MAX_TOTAL: u64 = 1 << 30;
 const MAX_SEQUENCE: u64 = (1 << 53) - 1;
 const UNHEALTHY: u64 = 3;
+const READER_LIMIT: Duration = Duration::from_secs(60);
 
 static STORE: Mutex<()> = Mutex::new(());
 
@@ -382,8 +384,15 @@ impl State {
             if kept.iter().any(|name| entry.file_name() == *name) {
                 continue;
             }
-            let _ = fs::remove_file(entry.path().join(MANIFEST));
-            let _ = fs::remove_dir_all(entry.path()).or_else(|_| fs::remove_file(entry.path()));
+            let path = entry.path();
+            let _ = fs::remove_file(path.join(MANIFEST));
+            let is_recent = fs::metadata(&path)
+                .and_then(|data| data.modified())
+                .is_ok_and(|time| time.elapsed().is_ok_and(|age| age < READER_LIMIT));
+            if path.extension().is_none() && is_recent {
+                continue;
+            }
+            let _ = fs::remove_dir_all(&path).or_else(|_| fs::remove_file(&path));
         }
     }
 }
@@ -410,6 +419,9 @@ impl<'a> Request<'a> {
             "launch" => self.launch(),
             "peek" => {
                 let mut state = State::load(&self.root)?;
+                if state.has_failed() {
+                    state.drop_active();
+                }
                 Ok(json!({ "folder": self.folder(&self.chosen(&mut state)?) }))
             }
             "drawn" => self.change(|state| state.is_drawn = true),
@@ -665,6 +677,7 @@ impl<'a> Request<'a> {
         written.write_all(text.as_bytes())?;
         written.sync_all()?;
         let folder = self.root.join(&manifest.id);
+        let _ = fs::remove_file(folder.join(MANIFEST));
         let _ = fs::remove_dir_all(&folder);
         fs::rename(&partial, &folder)?;
         state.retired.extend(self.keys().into_iter().take(signer));
@@ -706,6 +719,7 @@ fn check(target: &Path, path: &str, expected: &FileEntry) -> Answer<()> {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU32, Ordering};
+    use std::time::SystemTime;
 
     const KEYS: [&str; 2] = ["first key", "second key"];
     static COUNT: AtomicU32 = AtomicU32::new(0);
@@ -807,6 +821,11 @@ mod tests {
             let folder = PathBuf::from(folder.as_str()?);
             assert!(folder.join("main.hbc").exists());
             Some(folder.file_name()?.to_string_lossy().into_owned())
+        }
+
+        fn peek(&self) -> Option<PathBuf> {
+            let folder = self.ask("peek", json!({}))["folder"].clone();
+            folder.as_str().map(PathBuf::from)
         }
 
         fn live(&self) {
@@ -1052,8 +1071,7 @@ mod tests {
             phone.ask("hidden", json!({}));
         }
         assert_eq!(phone.launch(), Some(id(&update(11))));
-        let peeked = phone.ask("peek", json!({}))["folder"].clone();
-        assert!(peeked.as_str().unwrap().ends_with(&id(&update(11))));
+        assert!(phone.peek().unwrap().ends_with(id(&update(11))));
     }
 
     #[test]
@@ -1101,6 +1119,14 @@ mod tests {
             .unwrap()
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
             .collect()
+    }
+
+    fn wait_for_readers(phone: &Phone) {
+        let past = SystemTime::now() - READER_LIMIT;
+        for entry in fs::read_dir(&phone.root).unwrap() {
+            let file = File::open(entry.unwrap().path()).unwrap();
+            file.set_modified(past).unwrap();
+        }
     }
 
     fn folders(updates: &[u64]) -> BTreeSet<String> {
@@ -1191,11 +1217,50 @@ mod tests {
     }
 
     #[test]
+    fn a_deleted_update_stays_for_who_is_reading_it() {
+        let phone = Phone::new();
+        phone.install(&update(11), 0);
+        assert_eq!(phone.launch(), Some(id(&update(11))));
+        phone.ask("drawn", json!({}));
+        let picked = phone.peek().unwrap();
+        for _ in 0..2 {
+            assert_eq!(phone.launch(), Some(id(&update(11))));
+        }
+        assert_eq!(phone.launch(), None);
+        assert_eq!(phone.launch(), None);
+        assert!(picked.join("main.hbc").exists());
+        assert!(!picked.join(MANIFEST).exists());
+        wait_for_readers(&phone);
+        assert_eq!(phone.launch(), None);
+        assert!(!picked.exists());
+    }
+
+    #[test]
+    fn a_reader_never_gets_an_update_that_the_next_launch_drops() {
+        let phone = Phone::new();
+        phone.run(&update(11), 0);
+        phone.install(&update(12), 0);
+        assert_eq!(phone.launch(), Some(id(&update(12))));
+        let state = State::load(&phone.root).unwrap();
+        assert!(phone.peek().unwrap().ends_with(id(&update(11))));
+        assert_eq!(State::load(&phone.root).unwrap(), state);
+        phone.ask("drawn", json!({}));
+        assert!(phone.peek().unwrap().ends_with(id(&update(12))));
+        for _ in 0..2 {
+            assert_eq!(phone.launch(), Some(id(&update(12))));
+        }
+        assert!(phone.peek().unwrap().ends_with(id(&update(11))));
+        assert_eq!(phone.launch(), Some(id(&update(11))));
+    }
+
+    #[test]
     fn an_install_cleans_old_folders_but_never_the_one_that_runs() {
         let phone = Phone::new();
         for sequence in [11, 12, 13] {
             phone.run(&update(sequence), 0);
         }
+        wait_for_readers(&phone);
+        assert_eq!(phone.launch(), Some(id(&update(13))));
         assert_eq!(names(&phone), folders(&[12, 13]));
         let next = update(14);
         for file in phone.accept(&next, 0)["files"].as_array().unwrap() {
@@ -1266,6 +1331,33 @@ mod tests {
         assert!(folder.join("first/chunk.hbc").exists());
         assert_eq!(phone.ask("peek", json!({}))["folder"], Value::Null);
         lock(0o700);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_replacement_that_stops_halfway_leaves_nothing_to_start() {
+        use std::os::unix::fs::PermissionsExt;
+        let phone = Phone::new();
+        let next = manifest(
+            11,
+            &[("first/chunk.hbc", "code 11"), ("main.hbc", "code 11")],
+        );
+        phone.run(&next, 0);
+        let folder = phone.root.join(id(&next));
+        fs::create_dir(folder.join("last")).unwrap();
+        fs::write(folder.join("last/chunk.hbc"), "code 11").unwrap();
+        let lock = |mode| {
+            for part in ["first", "last"] {
+                fs::set_permissions(folder.join(part), fs::Permissions::from_mode(mode)).unwrap();
+            }
+        };
+        lock(0o500);
+        assert_eq!(error(&phone.install(&next, 1)), "UnknownError");
+        assert!(folder.join("first/chunk.hbc").exists());
+        assert_eq!(phone.ask("peek", json!({}))["folder"], Value::Null);
+        assert_eq!(phone.launch(), None);
+        lock(0o700);
+        phone.run(&next, 1);
     }
 
     #[test]

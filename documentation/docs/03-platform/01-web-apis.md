@@ -285,3 +285,9 @@ On Android 17 and later, the system asks the user the first time the app connect
 On iOS, the system asks by itself and doesn't tell the app the answer, so `navigator.permissions.query({ name: "local-network" })` always says `prompt`. A request can fail while the question is still on the screen, so try it again.
 
 An app that declares the local network can also use `http` and `ws` without encryption, but only with these devices: a request to any other server still has to use `https` or `wss`. On Android, a page in a web view, such as an `<iframe>` from another origin, isn't held to this and can load any `http` address.
+
+## Push notifications
+
+On iOS, an app extension runs your `push` handler while the app isn't in front. If the handler fails or doesn't finish within 30 seconds, iOS shows the notification that the handler had already shown, or else one that says "This site has been updated in the background."
+
+If the handler finishes and shows nothing, nothing appears, but only if your app has Apple's [`com.apple.developer.usernotifications.filtering`](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.usernotifications.filtering) entitlement. Without it, iOS shows that same text. Once Apple approves the entitlement, add it to the `NativiumPush` target in [`hooks.ios`](nativium-vite#iosproject).

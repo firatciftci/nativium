@@ -282,10 +282,12 @@ it("never lets a request that holds the app's thread wait for the user's answer 
   expect(body(kotlin("Clients.kt"), "scriptCall")).toContain(
     "LocalNetwork.withoutWaiting(",
   );
-  for (const name of ["NativiumView.kt", "ServiceRuntime.kt"])
-    expect(body(kotlin(name), "workerScript")).toContain(
-      "scriptCall(http, url)",
-    );
+  expect(body(kotlin("NativiumView.kt"), "workerScript")).toContain(
+    "scriptCall(http, url)",
+  );
+  const service = kotlin("ServiceRuntime.kt");
+  expect(body(service, "workerScript")).toContain("load(url, redirect)");
+  expect(body(service, "load")).toContain("scriptCall(http, url)");
 });
 
 it("refuses a request that Android would block before it connects, since Android only lets it time out", () => {

@@ -470,6 +470,7 @@ function extensionTarget(
         ...versionInfo(shell),
         ...kind.info,
         nativiumAppGroup: group,
+        nativiumAppID: shell.id,
       },
       extension.info ?? {},
     ),
@@ -588,6 +589,7 @@ function pushService(
       ...versionInfo(shell),
       ...EXTENSIONS["notification-service"].info,
       nativiumAppGroup: group,
+      nativiumAppID: shell.id,
       ...(isLocal && {
         NSAppTransportSecurity: { NSAllowsLocalNetworking: true },
       }),
@@ -823,6 +825,7 @@ function appInfo(
     ...native.info,
     NSUserActivityTypes: activityTypes(native.info),
     ...(group != null && { nativiumAppGroup: group }),
+    nativiumAppID: shell.id,
     ...(shell.origin != null && { nativiumOrigin: shell.origin }),
     ...(shell.updates != null && { nativiumUpdates: shell.updates }),
     ...(shell.stamp != null && { nativiumSourceStamp: shell.stamp }),

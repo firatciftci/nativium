@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, expect, it } from "vitest";
-import { generateIosProject } from "#ios";
+import { generateIosProject, iosProject } from "#ios";
 import { link } from "#link";
 import { bundleApp } from "nativium/internal/build";
 
@@ -45,6 +45,26 @@ function stubHost(folder: string): string {
   );
   return directory;
 }
+
+it("tells the app and its push extension which app they belong to", async () => {
+  const folder = temporary();
+  const app = await bundleApp(
+    fileURLToPath(new URL("fixtures/capabilities/used", import.meta.url)),
+    { outDir: path.join(folder, "out"), hasBytecode: false },
+  );
+  const { ios } = app.linked;
+  const { plists } = iosProject(
+    { ...app, linked: { ...app.linked, ios: { ...ios, pushService: true } } },
+    { directory: stubHost(folder), checkout: null, version: "0" },
+    path.join(folder, "project"),
+  );
+  const owners = Object.fromEntries(
+    Object.entries(plists)
+      .filter(([, { info }]) => info.nativiumAppGroup != null)
+      .map(([name, { info }]) => [name, info.nativiumAppID]),
+  );
+  expect(owners).toEqual({ [app.product]: app.id, NativiumPush: app.id });
+});
 
 it.runIf(process.platform === "darwin")(
   "writes a project in Xcode's JSON format that Xcode reads, with a library for each package and its extensions",

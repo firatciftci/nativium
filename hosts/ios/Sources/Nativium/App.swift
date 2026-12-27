@@ -183,7 +183,7 @@ public final class NativiumViewController: NativiumHostController {
   public init(bundle: Bundle = .main, launch: URL? = nil, isRestoring: Bool = false, window: String = "main") {
     windowId = window
     Restoration.begin(window, isRestoring: isRestoring)
-    files = BundleUpdates.launch(embedded: bundle.bundleURL.appending(path: "app"))
+    files = BundleUpdates.launch(bundle)
     origin =
       (bundle.object(forInfoDictionaryKey: "nativiumOrigin") as? String).flatMap(URL.init(string:))
       ?? URL(string: "https://localhost")!
@@ -238,7 +238,8 @@ public final class NativiumViewController: NativiumHostController {
       }
       self.hub = hub
       hub.start(view)
-      if let push = UserDefaults.standard.string(forKey: "nativiumServicePush") { ServiceProbe.run(push) }
+      if let push = UserDefaults.standard.string(forKey: "nativiumServicePush") { ServiceProbe.push(push) }
+      if let states = UserDefaults.standard.string(forKey: "nativiumServiceWake") { ServiceProbe.wake(states) }
       return
     }
     let prerenders = Prerenders(controller: self, make: makeView) { [weak self] view in
@@ -266,18 +267,39 @@ public final class NativiumViewController: NativiumHostController {
 
 @MainActor
 enum ServiceProbe {
+  private static let limit = Duration.seconds(25)
+  private nonisolated static let wakes = SyncWakes()
   private static var service: NativiumNotificationService?
 
-  static func run(_ json: String) {
-    guard let data = Data(base64Encoded: json), let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-    else { return }
+  private static func parse(_ json: String) -> [String: Any]? {
+    Data(base64Encoded: json).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+  }
+
+  static func wake(_ json: String) {
+    let states = (parse(json) ?? [:]).compactMapValues { try? JSONSerialization.data(withJSONObject: $0) }
+    wakes.run { @Sendable in
+      wakes.runFetches(states, body: { _, _ in nil }) { log.notice("service probe: woke | ") }
+    }
+  }
+
+  static func push(_ json: String) {
+    guard let info = parse(json) else { return }
+    let original = UNMutableNotificationContent()
+    let alert = (info["aps"] as? [String: Any])?["alert"] as? [String: Any]
+    original.title = alert?["title"] as? String ?? ""
+    original.body = alert?["body"] as? String ?? ""
+    original.userInfo = info
     let service = NativiumNotificationService()
     self.service = service
-    service.serve(info) { @Sendable content in
+    service.serve(original) { @Sendable content in
       log.notice("service probe: \(content.title, privacy: .public) | \(content.body, privacy: .public)")
       guard !content.title.isEmpty else { return }
       let id = content.userInfo[NotificationContents.keyKey] as? String ?? UUID().uuidString
       UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
+    }
+    Task {
+      try? await Task.sleep(for: limit)
+      service.serviceExtensionTimeWillExpire()
     }
   }
 }

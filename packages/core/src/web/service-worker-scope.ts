@@ -27,6 +27,7 @@ import {
   DOMException,
   Event,
   family,
+  listenerFailures,
   missingArguments,
   trust,
 } from "./events.ts";
@@ -797,6 +798,7 @@ export async function dispatchExtendable(
     const handler: unknown = Reflect.get(globalThis, `on${event.type}`);
     if (typeof handler === "function") handler.call(globalThis, event);
   } catch (error) {
+    listenerFailures.count += 1;
     reportError(error);
   } finally {
     slot.isActive = false;
@@ -988,14 +990,17 @@ export function serviceScope({
             ? new ExtendableEvent(String(type))
             : make((init ?? {}) as Record<string, unknown>);
         void (async () => {
-          const outcome = await dispatchExtendable(
+          const failures = listenerFailures.count;
+          const settled = dispatchExtendable(
             scope,
             event as ExtendableEvent,
             reportError,
           );
+          const hasThrown = listenerFailures.count !== failures;
+          const outcome = await settled;
           if (event instanceof BackgroundFetchEvent)
             closeRecords(event.registration);
-          send(["done", eventId, outcome === "fulfilled"]);
+          send(["done", eventId, outcome === "fulfilled", hasThrown]);
         })();
         break;
       }

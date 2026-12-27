@@ -36,6 +36,7 @@ export type LocalService =
       origin: string;
       subscription: StoredSubscription;
       payload: string;
+      hasOriginal?: boolean;
     }
   | { kind: "wake"; origin: string; scope: string }
   | {
@@ -53,7 +54,7 @@ type ServiceHost = {
   load: (key: string) => string | null;
   save: (key: string, value: string | null) => void;
   body: (key: string, index: number) => ArrayBuffer | null;
-  finish: () => void;
+  finish: (isDone: boolean) => void;
 };
 
 type Context = { local: LocalService; fetches: Array<StoredFetch> };
@@ -249,15 +250,17 @@ async function dispatchFetch(
 
 async function finishPush(
   local: Extract<LocalService, { kind: "push" }>,
+  isDone: boolean,
 ): Promise<void> {
   try {
-    await enforceUserVisible(
-      visibility,
-      local.subscription.scope,
-      local.origin,
-    );
+    if (isDone || local.hasOriginal !== true)
+      await enforceUserVisible(
+        visibility,
+        local.subscription.scope,
+        local.origin,
+      );
   } catch {}
-  serviceHost().finish();
+  serviceHost().finish(isDone);
 }
 
 function failureOf(error: unknown): CallFailure {
@@ -300,12 +303,12 @@ export function localService(local: LocalService): {
             serviceHost().save(SYNC_KEY, stored);
           },
         });
-        serviceHost().finish();
+        serviceHost().finish(false);
         return;
       }
       if (local.kind === "fetch") {
         await dispatchFetch(context, local, isFired);
-        serviceHost().finish();
+        serviceHost().finish(false);
         return;
       }
       const data =
@@ -314,7 +317,7 @@ export function localService(local: LocalService): {
           : await decryptPush(local.subscription, fromBase64(local.payload));
       reply(["event", PUSH_EVENT, "push", { data }]);
     } catch {
-      serviceHost().finish();
+      serviceHost().finish(false);
     }
   };
   const send = (value: unknown): void => {
@@ -323,12 +326,13 @@ export function localService(local: LocalService): {
     switch (op) {
       case "evaluated": {
         if (rest[0] === true) void start();
-        else serviceHost().finish();
+        else serviceHost().finish(false);
         break;
       }
       case "done": {
-        const [id, isOk] = rest;
-        if (id === PUSH_EVENT && local.kind === "push") void finishPush(local);
+        const [id, isOk, hasThrown] = rest;
+        if (id === PUSH_EVENT && local.kind === "push")
+          void finishPush(local, isOk === true && hasThrown !== true);
         events.get(Number(id))?.(isOk === true);
         events.delete(Number(id));
         break;

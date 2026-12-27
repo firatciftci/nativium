@@ -4,30 +4,28 @@ import UniformTypeIdentifiers
 @preconcurrency import UserNotifications
 
 public enum AppGroup {
-  public static let infoKey = "nativiumAppGroup"
+  public static let folder: URL = {
+    let info = Bundle.main.infoDictionary
+    let container = (info?["nativiumAppGroup"] as? String).flatMap {
+      FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0)
+    }
+    let app = info?["nativiumAppID"] as? String ?? Bundle.main.bundleIdentifier ?? "app"
+    return (container?.appending(path: "Library") ?? .libraryDirectory).appending(path: "Nativium/\(app)", directoryHint: .isDirectory)
+  }()
 
-  public static var container: URL? {
-    guard let identifier = Bundle.main.object(forInfoDictionaryKey: infoKey) as? String else { return nil }
-    return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: identifier)?
-      .appending(path: "Library", directoryHint: .isDirectory)
-  }
-
-  static var visibleMarker: URL? {
-    container?.appending(path: "Nativium/visible")
-  }
+  private static let visibleMarker = folder.appending(path: "visible")
 
   public static func setVisible(_ isVisible: Bool) {
-    guard let marker = visibleMarker else { return }
     if isVisible {
-      try? FileManager.default.createDirectory(at: marker.deletingLastPathComponent(), withIntermediateDirectories: true)
-      FileManager.default.createFile(atPath: marker.path, contents: Data(String(getpid()).utf8))
+      try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      FileManager.default.createFile(atPath: visibleMarker.path, contents: Data(String(getpid()).utf8))
     } else {
-      try? FileManager.default.removeItem(at: marker)
+      try? FileManager.default.removeItem(at: visibleMarker)
     }
   }
 
   static var isAppVisible: Bool {
-    guard let marker = visibleMarker, let data = FileManager.default.contents(atPath: marker.path),
+    guard let data = FileManager.default.contents(atPath: visibleMarker.path),
       let pid = pid_t(String(decoding: data, as: UTF8.self))
     else { return false }
     return kill(pid, 0) == 0 || errno == EPERM

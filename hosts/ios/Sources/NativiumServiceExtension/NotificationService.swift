@@ -16,15 +16,9 @@ private let runtimePath = "/__nativium/worker-runtime.js"
 public struct SharedCache: Sendable {
   let path: String
 
-  public static var folder: URL? {
-    let base =
-      AppGroup.container
-      ?? (try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true))
-    return base?.appending(path: "Nativium/Engine", directoryHint: .isDirectory)
-  }
+  public static let folder = AppGroup.folder.appending(path: "Engine", directoryHint: .isDirectory)
 
   static func all() -> [SharedCache] {
-    guard let folder else { return [] }
     let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
     return names.filter { $0.hasSuffix(".sqlite") }.map { SharedCache(path: folder.appending(path: $0).path) }
   }
@@ -93,7 +87,9 @@ public enum ServiceOptions {
   static var app: (baseURL: String, files: String) {
     let own = Bundle.main.bundleURL
     let app = own.pathExtension == "appex" ? own.deletingLastPathComponent().deletingLastPathComponent() : own
-    return (Bundle(url: app)?.object(forInfoDictionaryKey: "nativiumOrigin") as? String ?? "", app.appending(path: "app").path)
+    let bundle = Bundle(url: app)
+    let files = bundle.flatMap(UpdateStore.init(app:))?.folder ?? app.appending(path: "app").path
+    return (bundle?.object(forInfoDictionaryKey: "nativiumOrigin") as? String ?? "", files)
   }
 }
 
@@ -109,11 +105,11 @@ struct PushJob {
     for cache in SharedCache.all() {
       guard let text = cache.value(pushKey), let list = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [[String: Any]]
       else { continue }
-      guard let subscription = list.first(where: { $0["id"] as? String == id }) ?? (list.count == 1 ? list.first : nil),
+      guard let subscription = list.first(where: { $0["id"] as? String == id }),
         let scope = subscription["scope"] as? String,
         let registration = ServiceOptions.registrations(cache.value(workersKey)).first(where: { $0["scope"] as? String == scope }),
         let options = ServiceOptions.make(
-          registration, local: ["kind": "push", "subscription": subscription, "payload": body["payload"] as? String ?? ""])
+          registration, local: ["kind": "push", "subscription": subscription, "payload": body["payload"] as? String ?? "", "hasOriginal": true])
       else { continue }
       self.cache = cache
       self.options = options
@@ -129,19 +125,19 @@ final class ServiceBridge: NSObject, SNServiceWorkerHost, @unchecked Sendable {
   private let cache: SharedCache
   private let origin: URL?
   private let files: URL
-  private let isPush: Bool
+  private let original: UNNotificationContent?
   private let body: (@Sendable (String, Int) -> Data?)?
   private var first: UNNotificationContent?
   private var finished: ((UNNotificationContent?) -> Void)?
 
   init(
-    cache: SharedCache, baseURL: String, files: String, isPush: Bool, body: (@Sendable (String, Int) -> Data?)? = nil,
+    cache: SharedCache, baseURL: String, files: String, original: UNNotificationContent? = nil, body: (@Sendable (String, Int) -> Data?)? = nil,
     finished: @escaping (UNNotificationContent?) -> Void
   ) {
     self.cache = cache
     origin = URL(string: baseURL)
     self.files = URL(filePath: files)
-    self.isPush = isPush
+    self.original = original
     self.body = body
     self.finished = finished
   }
@@ -158,7 +154,7 @@ final class ServiceBridge: NSObject, SNServiceWorkerHost, @unchecked Sendable {
       let replaced = NotificationContents.identifiers(of: await center.deliveredNotifications(), keys: [draft.key])
       center.removeDeliveredNotifications(withIdentifiers: replaced)
       let isFirst = lock.withLock {
-        let isFirst = isPush && first == nil && finished != nil
+        let isFirst = original != nil && first == nil && finished != nil
         if isFirst { first = content }
         return isFirst
       }
@@ -207,19 +203,19 @@ final class ServiceBridge: NSObject, SNServiceWorkerHost, @unchecked Sendable {
     cache.set(key, value: value)
   }
 
-  func serviceFinished() {
-    finish()
+  func serviceFinished(_ isDone: Bool) {
+    finish(isDone: isDone)
   }
 
   func serviceBody(_ key: String, index: Int) -> Data? {
     body?(key, index)
   }
 
-  func finish() {
+  func finish(isDone: Bool = false) {
     lock.lock()
     let done = finished
     finished = nil
-    let content = first
+    let content = first ?? (isDone ? UNNotificationContent() : original)
     lock.unlock()
     done?(content)
   }
@@ -234,18 +230,17 @@ open class NativiumNotificationService: UNNotificationServiceExtension, @uncheck
     _ request: UNNotificationRequest, withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void
   ) {
     guard request.content.userInfo["nativium"] != nil, !AppGroup.isAppVisible else { return contentHandler(request.content) }
-    serve(request.content.userInfo, contentHandler: contentHandler)
+    serve(request.content, contentHandler: contentHandler)
   }
 
-  public func serve(_ userInfo: [AnyHashable: Any], contentHandler: @escaping (UNNotificationContent) -> Void) {
-    guard userInfo["nativium"] != nil else { return contentHandler(UNNotificationContent()) }
-    guard let job = PushJob(userInfo) else { return contentHandler(UNNotificationContent()) }
-    let bridge = ServiceBridge(cache: job.cache, baseURL: job.baseURL, files: job.files, isPush: true) { [weak self] content in
+  public func serve(_ original: UNNotificationContent, contentHandler: @escaping (UNNotificationContent) -> Void) {
+    guard let job = PushJob(original.userInfo) else { return contentHandler(original) }
+    let bridge = ServiceBridge(cache: job.cache, baseURL: job.baseURL, files: job.files, original: original) { [weak self] content in
       DispatchQueue.main.async { self?.stop() }
       let peak = SNServiceWorker.peakFootprint()
       log.notice("push handled, footprint \(SNServiceWorker.footprint() / 1_048_576, privacy: .public) MB, peak \(peak / 1_048_576, privacy: .public) MB")
       job.cache.set(footprintKey, value: String(Int(peak)))
-      contentHandler(content ?? UNNotificationContent())
+      contentHandler(content ?? original)
     }
     lock.lock()
     self.bridge = bridge
@@ -347,7 +342,7 @@ public final class SyncWakes: @unchecked Sendable {
   private func next(_ jobs: ArraySlice<(cache: SharedCache, options: String)>, completion: @escaping @Sendable () -> Void) {
     guard let job = jobs.first, !lock.withLock({ isStopped }) else { return completion() }
     let (baseURL, files) = ServiceOptions.app
-    let bridge = ServiceBridge(cache: job.cache, baseURL: baseURL, files: files, isPush: false, body: body) { [weak self] _ in
+    let bridge = ServiceBridge(cache: job.cache, baseURL: baseURL, files: files, body: body) { [weak self] _ in
       DispatchQueue.main.async {
         guard let self else { return completion() }
         self.lock.lock()

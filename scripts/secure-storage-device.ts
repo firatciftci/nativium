@@ -238,10 +238,12 @@ try {
     check("the background fetch is sent", asked.length, 1);
     await delay(2000);
     if (isIos) {
-      const kept = ["data", `group.${id}`].flatMap((name) => {
-        const container = simctl(["get_app_container", udid, id, name]).trim();
-        return filesWith(TOKEN, container).map((file) => ({ file, container }));
-      });
+      const containers = ["data", `group.${id}`].map((name) =>
+        simctl(["get_app_container", udid, id, name]).trim(),
+      );
+      const kept = containers.flatMap((container) =>
+        filesWith(TOKEN, container).map((file) => ({ file, container })),
+      );
       check("the phone keeps the pending request", kept.length > 0, true);
       check(
         "its headers are left out of a backup",
@@ -251,7 +253,7 @@ try {
           .join(","),
         "",
       );
-      const data = simctl(["get_app_container", udid, id, "data"]).trim();
+      const [data = ""] = containers;
       const library = path.join(data, "Library");
       check(
         "the cookie is on the disk",
@@ -293,6 +295,18 @@ try {
         "it doesn't store a cookie for another domain",
         filesWith("planted-foreign", library).length,
         0,
+      );
+      check(
+        "the engine's folder is left out of a backup",
+        containers
+          .filter((container) =>
+            existsSync(path.join(container, "Library/Nativium", id, "Engine")),
+          )
+          .map((container) =>
+            isExcluded(path.join(container, "Library/Nativium", id), container),
+          )
+          .join(","),
+        "true",
       );
       check("a secure value can't move to another phone", items("ck"), movable);
     } else {

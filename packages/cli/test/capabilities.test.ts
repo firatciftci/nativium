@@ -268,9 +268,10 @@ it("writes entitlements, the privacy manifest, extensions, and hook changes into
     "com.apple.developer.associated-domains": ["applinks:example.com"],
     "com.apple.security.application-groups": [`group.${app.id}`],
   });
-  expect(project.plists[app.product]?.info.nativiumAppGroup).toBe(
-    `group.${app.id}`,
-  );
+  expect(project.plists[app.product]?.info).toMatchObject({
+    nativiumAppGroup: `group.${app.id}`,
+    nativiumAppID: app.id,
+  });
   expect(target?.dependencies).toEqual(["NotificationService"]);
   expect(target?.["build-phases"]).toContainEqual({
     kind: "copy",
@@ -290,7 +291,7 @@ it("writes entitlements, the privacy manifest, extensions, and hook changes into
     "target-membership": ["NotificationService"],
   });
   expect(project.plists.NotificationService).toMatchObject({
-    info: { nativiumAppGroup: `group.${app.id}` },
+    info: { nativiumAppGroup: `group.${app.id}`, nativiumAppID: app.id },
     entitlements: {
       "com.apple.security.application-groups": [`group.${app.id}`],
     },

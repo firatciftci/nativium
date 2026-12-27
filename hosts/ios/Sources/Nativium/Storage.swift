@@ -40,9 +40,10 @@ private final class Database {
     return folder
   }
 
-  static func engineFolder() -> URL? {
+  static func engineFolder() -> URL {
     let folder = SharedCache.folder
-    if let folder { Backups.exclude(folder) }
+    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    Backups.exclude(AppGroup.folder)
     return folder
   }
 

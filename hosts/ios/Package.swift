@@ -48,7 +48,7 @@ let sources: [Target] = [
   ),
   .target(
     name: "NativiumServiceExtension",
-    dependencies: ["NativiumEngine"],
+    dependencies: ["NativiumEngine", "NativiumCore"],
     swiftSettings: [.treatAllWarnings(as: .error)],
     linkerSettings: [.linkedLibrary("sqlite3"), .linkedFramework("UserNotifications")]
   ),

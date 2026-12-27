@@ -192,9 +192,7 @@ const visibilityHost: VisibilityHost = {
 
 async function received(delivery: PushDelivery): Promise<void> {
   const list = records.tryRead() ?? [];
-  const stored =
-    list.find((item) => item.id === delivery.subscription) ??
-    (list.length === 1 ? list[0] : undefined);
+  const stored = list.find((item) => item.id === delivery.subscription);
   try {
     if (stored == null) return;
     const body = delivery.payload === "" ? null : fromBase64(delivery.payload);

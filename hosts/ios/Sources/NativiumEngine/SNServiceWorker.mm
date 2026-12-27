@@ -14,6 +14,8 @@ using namespace facebook;
 
 namespace {
 
+constexpr char runtimePath[] = "/__nativium/worker-runtime.js";
+
 struct Root {
   uint32_t id = 0;
   dispatch_queue_t queue = dispatch_queue_create("dev.nativium.service-ports", DISPATCH_QUEUE_SERIAL);
@@ -156,8 +158,8 @@ void install(jsi::Runtime &rt, jsi::Object &host, std::shared_ptr<nativium::Work
     [owner serviceSave:text(rt, args[0]) value:args[1].isString() ? text(rt, args[1]) : nil];
     return jsi::Value::undefined();
   }));
-  service.setProperty(rt, "finish", hostFunction(rt, "finish", 0, [owner](jsi::Runtime &, const jsi::Value &, const jsi::Value *, size_t) {
-    [owner serviceFinished];
+  service.setProperty(rt, "finish", hostFunction(rt, "finish", 1, [owner](jsi::Runtime &, const jsi::Value &, const jsi::Value *args, size_t) {
+    [owner serviceFinished:args[0].getBool()];
     return jsi::Value::undefined();
   }));
   service.setProperty(rt, "body", hostFunction(rt, "body", 2, [owner](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t) {
@@ -196,6 +198,12 @@ void install(jsi::Runtime &rt, jsi::Object &host, std::shared_ptr<nativium::Work
     auto platform = SNMakeWorkerPlatform(baseURL, files, nil);
     platform->native = nullptr;
     platform->isMemoryLimited = true;
+    BOOL isDevApp = baseURL.length == 0;
+    platform->fetch = [load = platform->fetch, host, isDevApp, files = [files copy]](const std::string &url, std::string &redirect) {
+      auto script = isDevApp || [NSFileManager.defaultManager fileExistsAtPath:files] ? load(url, redirect) : nullptr;
+      if (script == nullptr && url.ends_with(runtimePath)) [host serviceFinished:NO];
+      return script;
+    };
     auto life = std::make_shared<Life>();
     _life = life;
     platform->extend = [host, life](jsi::Runtime &rt, jsi::Object &object, std::shared_ptr<nativium::WorkerPort> port) {

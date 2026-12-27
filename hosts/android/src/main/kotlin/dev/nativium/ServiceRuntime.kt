@@ -41,6 +41,8 @@ private fun readCache(context: Context, origin: String): JSONObject? =
     null
   }
 
+private const val RUNTIME = "/__nativium/worker-runtime.js"
+
 internal class ServiceRuntime(private val context: Context, private val origin: String, private val finished: () -> Unit) : NetworkSink {
   private val files = AppFiles(BundleUpdates.peek(context, "app"), "$origin/")
   private val http = Clients.http(context).newBuilder().addInterceptor(files).build()
@@ -77,6 +79,12 @@ internal class ServiceRuntime(private val context: Context, private val origin: 
   @Keep
   fun workerScript(url: String, redirect: Array<String?>): ByteArray? {
     if (isClosed) return null
+    val loaded = load(url, redirect)
+    if (loaded == null && url.endsWith(RUNTIME)) finished()
+    return loaded
+  }
+
+  private fun load(url: String, redirect: Array<String?>): ByteArray? {
     val script = url.substringBefore('?')
     val bytecode = if (script.endsWith(".js") || script.endsWith(".mjs")) files.asset("${script.substringBeforeLast('.')}.hbc") else null
     if (bytecode != null) return files.bytes(bytecode)
@@ -202,7 +210,6 @@ internal object ServiceWorkers {
   private const val PUSH = "nativium:push"
   private const val WORKERS = "nativium:service-workers"
   private const val FETCHES = "nativium:background-fetch"
-  private const val RUNTIME = "/__nativium/worker-runtime.js"
   private const val PUSH_LIMIT = 25L
   private const val WAKE_LIMIT = 240L
   private val main = Handler(Looper.getMainLooper())
@@ -260,7 +267,7 @@ internal object ServiceWorkers {
     val origin = appOrigin(context)
     val cache = readCache(context, origin) ?: return false
     val subscriptions = list(cache, PUSH)
-    val found = subscriptions.firstOrNull { it.optString("id") == subscription } ?: subscriptions.singleOrNull() ?: return false
+    val found = subscriptions.firstOrNull { it.optString("id") == subscription } ?: return false
     val registration = list(cache, WORKERS).firstOrNull { it.optString("scope") == found.optString("scope") } ?: return false
     val local = JSONObject().put("kind", "push").put("subscription", found).put("payload", payload)
     val options = options(context, registration, local) ?: return false

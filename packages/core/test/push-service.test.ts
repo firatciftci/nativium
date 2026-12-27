@@ -76,11 +76,11 @@ type Host = {
   sync: string | null;
   fetches: string | null;
   bodies: Map<string, ArrayBuffer>;
-  finished: Promise<void>;
+  finished: Promise<boolean>;
 };
 
 function install(): Host {
-  const { promise, resolve } = Promise.withResolvers<void>();
+  const { promise, resolve } = Promise.withResolvers<boolean>();
   const host: Host = {
     shown: [],
     budget: null,
@@ -117,8 +117,8 @@ function install(): Host {
       },
       body: (key: string, index: number) =>
         host.bodies.get(`${key} ${index}`) ?? null,
-      finish: () => {
-        resolve();
+      finish: (isDone: boolean) => {
+        resolve(isDone);
       },
     },
   });
@@ -271,11 +271,32 @@ it("lets a silent push through while budget is left", async () => {
   service.attach(() => {});
   service.send(["evaluated", true, false]);
   service.send(["done", 1, true]);
-  await host.finished;
+  expect(await host.finished).toBe(true);
   expect(host.shown).toEqual([]);
   expect(JSON.parse(host.budget ?? "{}")).toMatchObject({
     chunks: [{ amount: 46 }],
   });
+});
+
+it.each([
+  ["whose script is gone", ["evaluated", false, false]],
+  ["whose handler throws", ["done", 1, true, true]],
+  ["whose promise is rejected", ["done", 1, false, false]],
+])("leaves the push's own notification to a worker %s", async (_, message) => {
+  const host = install();
+  const { stored } = await subscription();
+  host.budget = JSON.stringify({ awarded: Date.now(), chunks: [] });
+  const service = localService({
+    kind: "push",
+    origin: "https://example.com",
+    subscription: stored,
+    payload: "",
+    hasOriginal: true,
+  });
+  service.attach(() => {});
+  service.send(message);
+  expect(await host.finished).toBe(false);
+  expect(host.shown).toEqual([]);
 });
 
 it("runs the due syncs of one scope on a wake and keeps Chromium's retry", async () => {

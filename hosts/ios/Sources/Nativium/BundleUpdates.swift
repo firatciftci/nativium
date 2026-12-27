@@ -1,6 +1,6 @@
 import CryptoKit
 import Foundation
-import NativiumCore
+import NativiumServiceExtension
 import UIKit
 
 private struct UpdateFile: Decodable, Sendable {
@@ -96,69 +96,44 @@ private final class UpdateDownload: NSObject, URLSessionDataDelegate, @unchecked
   }
 }
 
-@MainActor enum BundleUpdates {
-  private struct Config: Sendable {
-    let url: URL
-    let keys: [String]
-    let root: String
-    let embedded: URL
-    let manifest: String
-    var running: String?
-
-    @discardableResult nonisolated func ask(_ op: String, _ more: [String: any Sendable] = [:]) throws -> UpdateAnswer? {
-      var request: [String: Any] = ["op": op, "root": root, "embedded": manifest, "keys": keys]
-      if let running { request["running"] = running }
-      request.merge(more) { $1 }
-      let answer = try JSONSerialization.data(withJSONObject: request).withUnsafeBytes { bytes in
-        let answer = sn_updates_run(SnStr(ptr: bytes.bindMemory(to: UInt8.self).baseAddress, len: bytes.count))
-        return Data(UnsafeBufferPointer(start: answer.ptr, count: answer.len))
-      }
-      let decoded = try JSONDecoder().decode(UpdateAnswer?.self, from: answer)
-      if let error = decoded?.error { throw DOMError.named(error.name, error.message) }
-      return decoded
-    }
-
-    nonisolated func signer(of signed: String, _ signature: String) -> Int? {
-      guard let bytes = Data(base64Encoded: signature),
-        let ecdsa = try? P256.Signing.ECDSASignature(derRepresentation: bytes)
-      else { return nil }
-      return keys.firstIndex { text in
-        guard let data = Data(base64Encoded: text), let key = try? P256.Signing.PublicKey(derRepresentation: data)
-        else { return false }
-        return key.isValidSignature(ecdsa, for: Data(signed.utf8))
-      }
-    }
+extension UpdateStore {
+  @discardableResult fileprivate func ask(_ op: String, _ more: [String: any Sendable] = [:]) throws -> UpdateAnswer? {
+    let answer = try JSONDecoder().decode(UpdateAnswer?.self, from: run(op, more))
+    if let error = answer?.error { throw DOMError.named(error.name, error.message) }
+    return answer
   }
 
+  fileprivate func signer(of signed: String, _ signature: String) -> Int? {
+    guard let bytes = Data(base64Encoded: signature),
+      let ecdsa = try? P256.Signing.ECDSASignature(derRepresentation: bytes)
+    else { return nil }
+    return keys.firstIndex { text in
+      guard let data = Data(base64Encoded: text), let key = try? P256.Signing.PublicKey(derRepresentation: data)
+      else { return false }
+      return key.isValidSignature(ecdsa, for: Data(signed.utf8))
+    }
+  }
+}
+
+@MainActor enum BundleUpdates {
   private static let manifestLimit = 9 << 20
   private static let healthyAfter = Duration.seconds(10)
-  private static let store = DispatchQueue(label: "dev.nativium.updates")
-  private static var config: Config?
+  private static let notes = DispatchQueue(label: "dev.nativium.updates")
+  private static var store: UpdateStore?
   private static var isShown = false
   private static var isHidden = false
   private static var isDrawn = false
   private static var checking: Task<BundleVersion?, any Error>?
   private(set) static var files: URL?
 
-  private static func read(embedded: URL) -> Config? {
-    guard let entry = Bundle.main.object(forInfoDictionaryKey: "nativiumUpdates") as? [String: Any],
-      let url = (entry["url"] as? String).flatMap(URL.init(string:)), let keys = entry["publicKeys"] as? [String],
-      let manifest = try? String(contentsOf: embedded.appending(path: "update.json"), encoding: .utf8)
-    else { return nil }
-    let root = URL.applicationSupportDirectory.appending(path: "dev.nativium.updates")
-    Backups.exclude(root)
-    return Config(
-      url: url.hasDirectoryPath ? url : url.appending(path: ""), keys: keys, root: root.path, embedded: embedded,
-      manifest: manifest)
-  }
-
-  static func launch(embedded: URL) -> URL {
+  static func launch(_ app: Bundle) -> URL {
     if let files { return files }
-    config = read(embedded: embedded)
-    let running = try? config?.ask("launch")?.folder
-    config?.running = running
+    store = UpdateStore(app: app)
+    if store != nil { Backups.exclude(AppGroup.folder) }
+    let running = try? store?.ask("launch")?.folder
+    store?.running = running
     if running != nil { watch() }
-    let chosen = running.map { URL(filePath: $0, directoryHint: .isDirectory) } ?? embedded
+    let chosen = running.map { URL(filePath: $0, directoryHint: .isDirectory) } ?? app.bundleURL.appending(path: "app")
     files = chosen
     return chosen
   }
@@ -189,16 +164,16 @@ private final class UpdateDownload: NSObject, URLSessionDataDelegate, @unchecked
   }
 
   private static func note(_ op: String) {
-    guard let config, config.running != nil else { return }
+    guard let store, store.running != nil else { return }
     let task = BackgroundTask(named: "dev.nativium.updates")
-    store.async {
-      _ = try? config.ask(op)
+    notes.async {
+      _ = try? store.ask(op)
       Task { @MainActor in task.end() }
     }
   }
 
   static func ready() {
-    guard config?.running != nil, !isDrawn else { return }
+    guard store?.running != nil, !isDrawn else { return }
     isDrawn = true
     note("drawn")
     Task {
@@ -208,7 +183,7 @@ private final class UpdateDownload: NSObject, URLSessionDataDelegate, @unchecked
   }
 
   private static var versions: UpdateAnswer? {
-    try? config?.ask("versions")
+    try? store?.ask("versions")
   }
 
   private static func version(_ version: UpdateVersion?) -> BundleVersion? {
@@ -221,38 +196,38 @@ private final class UpdateDownload: NSObject, URLSessionDataDelegate, @unchecked
 
   static func check() async throws -> BundleVersion? {
     if let checking { return try await checking.value }
-    guard let config else { return nil }
-    let task = Task { try await install(config) }
+    guard let store else { return nil }
+    let task = Task { try await install(store) }
     checking = task
     defer { checking = nil }
     return try await task.value
   }
 
-  @concurrent private static func install(_ config: Config) async throws -> BundleVersion? {
+  @concurrent private static func install(_ store: UpdateStore) async throws -> BundleVersion? {
     let file = FileManager.default.temporaryDirectory.appending(path: "nativium-update-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: file) }
-    try await UpdateDownload.run(config.url.appending(path: "ios.json"), to: file, limit: manifestLimit)
+    try await UpdateDownload.run(store.url.appending(path: "ios.json"), to: file, limit: manifestLimit)
     let envelope = String(decoding: try Data(contentsOf: file), as: UTF8.self)
-    guard let opened = try config.ask("open", ["envelope": envelope]), let manifest = opened.manifest,
+    guard let opened = try store.ask("open", ["envelope": envelope]), let manifest = opened.manifest,
       let signed = opened.signed, let signature = opened.signature
     else { return nil }
-    let signer = config.signer(of: signed, signature) ?? -1
+    let signer = store.signer(of: signed, signature) ?? -1
     let update: [String: any Sendable] = ["manifest": manifest, "key": signer]
-    defer { _ = try? config.ask("discard", update) }
-    guard let files = try config.ask("accept", update)?.files else { return nil }
+    defer { _ = try? store.ask("discard", update) }
+    guard let files = try store.ask("accept", update)?.files else { return nil }
     for file in files {
       let target = URL(filePath: file.path)
       let copied: [String: any Sendable] = ["path": file.path, "hash": file.hash, "size": file.size]
       if let embedded = file.embedded,
-        (try? FileManager.default.copyItem(at: config.embedded.appending(path: embedded), to: target)) != nil,
-        try config.ask("holds", copied)?.isHeld == true
+        (try? FileManager.default.copyItem(at: store.embedded.appending(path: embedded), to: target)) != nil,
+        try store.ask("holds", copied)?.isHeld == true
       {
         continue
       }
-      try await UpdateDownload.run(config.url.appending(path: "files/\(file.hash)"), to: target, limit: file.size)
+      try await UpdateDownload.run(store.url.appending(path: "files/\(file.hash)"), to: target, limit: file.size)
     }
-    let licenses = try? String(contentsOf: config.embedded.appending(path: "licenses.json"), encoding: .utf8)
-    guard let next = try config.ask("finish", update.merging(["licenses": licenses ?? ""]) { $1 }), let id = next.id,
+    let licenses = try? String(contentsOf: store.embedded.appending(path: "licenses.json"), encoding: .utf8)
+    guard let next = try store.ask("finish", update.merging(["licenses": licenses ?? ""]) { $1 }), let id = next.id,
       let created = next.created
     else { return nil }
     return BundleVersion(id: id, created: created)
