@@ -725,6 +725,65 @@ async function hasSentAfterLeaving(target: Target): Promise<boolean> {
   }
 }
 
+async function hasOwnSnaps(target: Target): Promise<boolean> {
+  const block =
+    '<div style="height: 300px; margin-bottom: 300px; scroll-snap-align: start"></div>';
+  const visit = async (
+    to: string,
+    count: number,
+    snap: string,
+  ): Promise<void> => {
+    await target.read(
+      `globalThis.hasAsked = true; setTimeout(() => { location.href = "/?to=${to}"; }), 1`,
+    );
+    await isShowing(
+      target,
+      '(globalThis.hasAsked === true ? "same page" : "next page") + ", " + location.search',
+      `next page, ?to=${to}`,
+    );
+    await target.read(`(() => {
+      const layer = document.createElement("div");
+      layer.id = "own-snaps";
+      layer.style.cssText = "position: fixed; z-index: 9; left: 0; top: 100px; width: 300px; height: 400px; background: white";
+      if (${snap === "none"}) for (let filler = 0; filler < 100; filler++) document.createElement("i");
+      for (let index = 0; index < ${count}; index++) {
+        if (${snap === "none"}) document.createElement("i");
+        const box = document.createElement("div");
+        box.style.cssText = "position: absolute; left: " + (index % 5) * 60 + "px; top: 0; width: 60px; height: 400px; overflow-y: auto; scroll-snap-type: ${snap}";
+        box.innerHTML = '<div style="height: 40px"></div>${block.repeat(3)}';
+        layer.append(box);
+      }
+      document.body.append(layer);
+      return 1;
+    })()`);
+    await delay(1000);
+  };
+  const dragged = async (column: number): Promise<number> => {
+    const x = String(column * 60 + 30);
+    await target.run?.(["drag", x, "400", x, "280", "600"]);
+    await delay(2500);
+    return Number(
+      await target.read(
+        `Math.round([...document.querySelector("#own-snaps").children].findLast((box) => box.offsetLeft === ${column * 60}).scrollTop)`,
+      ),
+    );
+  };
+  await visit("snaps", 60, "y mandatory");
+  const snapped = await dragged(0);
+  await visit("free", 5, "none");
+  const free: Array<number> = [];
+  for (let column = 0; column < 5; column++) free.push(await dragged(column));
+  await target.read('document.querySelector("#own-snaps").remove(), 1');
+  const isPassing =
+    (snapped === 40 || snapped === 640) &&
+    free.every((top) => top > 60 && top < 500);
+  if (!isPassing)
+    say(
+      `  wanted 40 or 640 in the page that snaps and 60 to 500 in the next one, got ${snapped} and ${free.join(", ")}`,
+    );
+  return isPassing;
+}
+
 function deviceShell(...args: Array<string>): string {
   return run(adb, ["-s", serial ?? "", "shell", ...args]);
 }
@@ -2091,6 +2150,10 @@ const APPS: Record<string, App> = {
             {
               name: "a beacon and a keepalive fetch reach the server after their page is gone",
               check: hasSentAfterLeaving,
+            },
+            {
+              name: "a scroller doesn't snap to the positions of the page before it",
+              check: hasOwnSnaps,
             },
           ]
         : []),

@@ -223,6 +223,10 @@ final class Renderer {
     pinned = []
     kept = []
     proxied = []
+    pins = [:]
+    scrolls = [:]
+    waiting = [:]
+    masks = [:]
     tearing.removeAllObjects()
     highlight.clear()
     realized = 0

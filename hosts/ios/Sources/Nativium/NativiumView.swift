@@ -371,6 +371,10 @@ final class Answer<Value>: @unchecked Sendable {
     env = nil
     pressed = nil
     pendingFocus = nil
+    snaps = [:]
+    settling = []
+    staleCaptures = []
+    wanted = []
     script = nil
     isEvaluated = false
     root.contentOffset = root.offset(for: .zero)
