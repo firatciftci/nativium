@@ -1,4 +1,4 @@
-import "@nativium/ui/alert-dialog";
+import "@nativium/ui/alertdialog";
 import "@nativium/ui/combobox";
 import "@nativium/ui/dialog";
 import "@nativium/ui/link-preview";
@@ -36,10 +36,7 @@ export default function lab(body: HTMLElement): () => void {
     status.textContent = `Last action: ${action}`;
   };
   for (const element of body.querySelectorAll<HTMLElement>("[data-action]"))
-    element.addEventListener(
-      element.localName === "nv-menuitem" ? "select" : "click",
-      () => act(element.dataset.action ?? ""),
-    );
+    element.addEventListener("click", () => act(element.dataset.action ?? ""));
 
   let name = "Ada Lovelace";
   const dialog = one<HTMLElement & { open: boolean }>(body, "#edit-profile");
@@ -61,9 +58,9 @@ export default function lab(body: HTMLElement): () => void {
     if (alert.returnValue === "delete") act("Deleted account");
   });
 
-  const snaps = one<HTMLElement & { snapPoint: string | null }>(body, "#snaps");
+  const snaps = one<HTMLElement & { snapPoint: string }>(body, "#snaps");
   snaps.addEventListener("snap", () => {
-    one(body, ".snap-at").textContent = `At: ${snaps.snapPoint ?? "148px"}`;
+    one(body, ".snap-at").textContent = `At: ${snaps.snapPoint}`;
   });
 
   let isBold = false;

@@ -89,6 +89,18 @@ it("presents one value as a native radio menu anchored to its trigger", () => {
   expect(log).toHaveLength(2);
 });
 
+it("reads null as no value", () => {
+  const app = open();
+  const city = selectOf(app, "city");
+  city.value = null;
+  expect([city.value, city.checkValidity()]).toEqual(["", false]);
+  const toppings = selectOf(app, "toppings");
+  toppings.values = ["Nuts", "Honey"];
+  expect(toppings.values).toEqual(["Nuts", "Honey"]);
+  toppings.values = null;
+  expect(toppings.values).toEqual([]);
+});
+
 it("toggles several values as native checkbox items and stays open", () => {
   const app = open();
   const select = selectOf(app, "toppings");

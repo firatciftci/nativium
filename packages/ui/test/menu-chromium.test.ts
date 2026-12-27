@@ -73,3 +73,54 @@ it("checks a radio item, closes, and returns focus to its button", async () => {
     expanded: "false",
   });
 });
+
+it("keeps the menu open and the item as it was when the click is canceled, wherever that happens", async () => {
+  for (const target of ["#large", "body", "html"]) {
+    await page.evaluate((selector) => {
+      document.querySelector("nv-menu")?.show();
+      document.querySelector(selector)?.addEventListener(
+        "click",
+        (event) => {
+          event.preventDefault();
+        },
+        { once: true },
+      );
+    }, target);
+    await page.locator("#large").click();
+    expect(await state()).toMatchObject({ open: true, large: false });
+  }
+  await page.locator("#large").click();
+  expect(await state()).toMatchObject({ open: false, large: true });
+});
+
+it("doesn't call a disabled item's click handler", async () => {
+  const count = await page.evaluate(() => {
+    let clicks = 0;
+    const item = document.querySelector<HTMLElement>("#billing");
+    item?.addEventListener("click", () => {
+      clicks += 1;
+    });
+    item?.click();
+    return clicks;
+  });
+  expect(count).toBe(0);
+});
+
+it("starts an item as its checked attribute says, and a form reset leaves it alone", async () => {
+  const checked = await page.evaluate(() => {
+    document.body.innerHTML = `<form><nv-menu>
+  <nv-menuitemcheckbox id="bold" checked keepopen>Bold</nv-menuitemcheckbox>
+</nv-menu></form>`;
+    const item = document.querySelector("nv-menuitemcheckbox");
+    const seen = [item?.checked];
+    item?.addEventListener("change", () => {
+      seen.push(item.checked);
+    });
+    item?.click();
+    document.querySelector("form")?.reset();
+    seen.push(item?.checked);
+    item?.click();
+    return seen;
+  });
+  expect(checked).toEqual([true, false, false, true]);
+});

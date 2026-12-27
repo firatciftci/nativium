@@ -21,7 +21,7 @@
     "./menu": "./src/menu.ts",
     "./select": "./src/select.ts",
     "./combobox": "./src/combobox.ts",
-    "./alert-dialog": "./src/alert-dialog.ts",
+    "./alertdialog": "./src/alertdialog.ts",
     "./navigation-bar": "./src/navigation-bar.ts",
     "./element": "./src/native-element.ts",
     "./elements.css": "./src/elements.css",
@@ -70,8 +70,15 @@
   },
   "devDependencies": {
     "@nativium/vite": "workspace:*",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
     "preact": "^11.3.0",
-    "svelte": "^5.60.2"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "svelte": "^5.60.2",
+    "tailwindcss": "4.3.5",
+    "vue": "^3.5.47"
   },
   "peerDependenciesMeta": {
     "preact": {

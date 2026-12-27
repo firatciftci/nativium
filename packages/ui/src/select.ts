@@ -1,16 +1,23 @@
-import { define } from "./element.ts";
-import { NvMenu } from "./menu.ts";
+import { define, missing, reflect, upgrade } from "./element.ts";
+import { MenuBase } from "./menu.ts";
 
-export class NvSelect extends NvMenu {
+const DECORATING = new Set(["value", "multiple", "name", "required"]);
+
+export class NvSelect extends MenuBase {
   static readonly formAssociated = true;
 
   static override get observedAttributes(): Array<string> {
-    return [...super.observedAttributes, "value", "multiple"];
+    return [...super.observedAttributes, ...DECORATING];
   }
 
   readonly #internals = this.attachInternals();
   #values: Array<string> | null = null;
   #observer: MutationObserver | null = null;
+
+  declare name: string;
+  declare multiple: boolean;
+  declare required: boolean;
+  declare disabled: boolean;
 
   #decorate(): void {
     const values = this.values;
@@ -23,15 +30,12 @@ export class NvSelect extends NvMenu {
     this.#internals.ariaMultiSelectable = String(this.multiple);
     if (this.multiple) {
       const data = new FormData();
-      const name = this.getAttribute("name") ?? "";
-      for (const value of values) data.append(name, value);
+      for (const value of values) data.append(this.name, value);
       this.#internals.setFormValue(data);
     } else this.#internals.setFormValue(values.at(0) ?? null);
-    this.#internals.setValidity(
-      this.hasAttribute("required") && values.length === 0
-        ? { valueMissing: true }
-        : {},
-    );
+    if (this.required && values.length === 0)
+      this.#internals.setValidity(...missing("select"));
+    else this.#internals.setValidity({});
   }
 
   protected override itemSelector(): string {
@@ -74,6 +78,7 @@ export class NvSelect extends NvMenu {
   }
 
   override connectedCallback(): void {
+    upgrade(this, ["value", "values"]);
     super.connectedCallback();
     this.#observer ??= new MutationObserver(() => {
       this.#decorate();
@@ -97,7 +102,7 @@ export class NvSelect extends NvMenu {
     previous: string | null,
     next: string | null,
   ): void {
-    if (name === "value" || name === "multiple") this.#decorate();
+    if (DECORATING.has(name)) this.#decorate();
     else super.attributeChangedCallback(name, previous, next);
   }
 
@@ -126,8 +131,8 @@ export class NvSelect extends NvMenu {
       .map((option) => optionValue(option));
   }
 
-  set values(values: Array<string>) {
-    this.#values = this.multiple ? [...values] : values.slice(0, 1);
+  set values(values: Array<string> | null) {
+    this.#values = values?.slice(0, this.multiple ? undefined : 1) ?? [];
     this.#decorate();
   }
 
@@ -135,20 +140,8 @@ export class NvSelect extends NvMenu {
     return this.values.at(0) ?? "";
   }
 
-  set value(value: string) {
-    this.values = value === "" ? [] : [value];
-  }
-
-  get multiple(): boolean {
-    return this.hasAttribute("multiple");
-  }
-
-  set multiple(isMultiple: boolean) {
-    this.toggleAttribute("multiple", isMultiple);
-  }
-
-  get name(): string {
-    return this.getAttribute("name") ?? "";
+  set value(value: string | null) {
+    this.values = value == null || value === "" ? [] : [value];
   }
 
   get form(): HTMLFormElement | null {
@@ -172,6 +165,12 @@ function optionValue(option: Element): string {
   return option.getAttribute("value") ?? option.textContent.trim();
 }
 
+reflect(NvSelect, {
+  name: "",
+  multiple: false,
+  required: false,
+  disabled: false,
+});
 define("nv-select", NvSelect);
 
 declare global {

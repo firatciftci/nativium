@@ -24,7 +24,7 @@ Importing `@nativium/ui` on its own defines all the elements.
 | Element                                             | On iOS               | On Android      | On the web                               |
 | --------------------------------------------------- | -------------------- | --------------- | ---------------------------------------- |
 | `<nv-dialog>`                                       | a sheet              | a Material card | a modal `<dialog>`                       |
-| `<nv-alert-dialog>`                                 | a centered card      | a Material card | a modal `<dialog>`                       |
+| `<nv-alertdialog>`                                  | a centered card      | a Material card | a modal `<dialog>`                       |
 | `<nv-sheet>`                                        | a sheet with detents | a bottom sheet  | a `<dialog>` at the bottom of the screen |
 | `<nv-menu>`, `<nv-select>`                          | `UIMenu`             | `PopupMenu`     | a popover                                |
 | `<nv-popover>`, `<nv-tooltip>`, `<nv-link-preview>` | a popover            | a popup window  | a popover                                |
@@ -35,33 +35,53 @@ Style each element with your own classes. They override the baseline styles beca
 
 The platform draws the container, including its corners and shadow, and dims the area behind it. The element's background color fills the container, but its position, margins, borders, and shadow don't apply.
 
-Use `::part()` to style parts of an element, such as a sheet's handle (`nv-sheet::part(handle)`). To style the dimmed area behind a dialog or sheet, target its `::backdrop` with `nv-dialog::part(dialog)::backdrop` or `nv-sheet::part(dialog)::backdrop`.
+## Attributes, state, and parts
+
+Each attribute is an element's property in lowercase, as in HTML: `keepOpen` is `keepopen`, and `htmlFor` is `for`. A boolean attribute is on when it's present, and none is on by default.
+
+An element's state is in its attributes, such as `open`, `checked`, and `disabled`. Where no attribute says it, `data-state` does: `active` on the combobox option that the arrow keys reached, and `dragging` on a sheet that someone drags by its handle on the web.
+
+Tailwind's `open:` variant matches an open element. `checked:` and `disabled:` match only form controls, such as `nv-select` and the input in a combobox. For a menu item, use `aria-checked:` and `aria-disabled:`.
+
+These are the parts that `::part()` can style:
+
+| Element                             | Parts                                                                  |
+| ----------------------------------- | ---------------------------------------------------------------------- |
+| `<nv-dialog>`, `<nv-alertdialog>`   | `dialog`                                                               |
+| `<nv-sheet>`                        | `dialog`, `handle`                                                     |
+| `<nv-menu>`                         | `menu`                                                                 |
+| `<nv-select>`, `<nv-combobox>`      | `listbox`                                                              |
+| `<nv-popover>`, `<nv-link-preview>` | `popover`                                                              |
+| `<nv-tooltip>`                      | `tooltip`                                                              |
+| `<nv-navigation-bar>`               | `bar`, `back`, `leading`, `title`, `heading`, `subheading`, `trailing` |
+
+For example, `nv-sheet::part(handle)` is a sheet's handle. To style the dimmed area behind a dialog or sheet, target its `::backdrop` with `nv-dialog::part(dialog)::backdrop` or `nv-sheet::part(dialog)::backdrop`.
 
 ## Dialogs and sheets
 
-`<nv-dialog>`, `<nv-alert-dialog>`, and `<nv-sheet>` work like `<dialog>`. They have the `open` property, `show()`, `close()`, `requestClose()`, `closedby`, and `returnValue`, and they fire `beforetoggle`, `toggle`, `cancel`, and `close`.
+`<nv-dialog>`, `<nv-alertdialog>`, and `<nv-sheet>` work like `<dialog>`. They have the `open` property, `show()`, `close()`, `requestClose()`, `closedby`, and `returnValue`, and they fire `beforetoggle`, `toggle`, `cancel`, and `close`.
 
 Submitting a `<form method="dialog">` inside a dialog or sheet closes it with the value of the button that submitted the form. To open or close a dialog or sheet from a button, use `commandfor` with the `--show`, `--close`, `--request-close`, or `--toggle` command.
 
 ```html
 <button commandfor="delete" command="--show">Delete account</button>
-<nv-alert-dialog id="delete" aria-labelledby="delete-title">
+<nv-alertdialog id="delete" aria-labelledby="delete-title">
   <form method="dialog">
     <h2 id="delete-title">Delete your account?</h2>
     <button value="cancel">Cancel</button>
     <button value="delete">Delete</button>
   </form>
-</nv-alert-dialog>
+</nv-alertdialog>
 ```
 
-People can close a dialog or sheet by swiping down, tapping outside, or going back. Each action fires `cancel` first. Canceling the event keeps the dialog or sheet open. An alert dialog closes only from its own buttons unless you set `closedby`.
+People can close a dialog or sheet by swiping down, tapping outside, or going back. Each action fires `cancel` first. Canceling the event keeps the dialog or sheet open. An alert dialog ignores taps outside it, so people close it with its own buttons or by going back. To change that, set `closedby`.
 
-Use `snap-points` to set the heights where a sheet can rest, in pixels or as fractions of the screen. Android allows at most three snap points. The sheet fires `snap` when the current snap point, `snap-point`, changes.
+Use `snappoints` to set the heights where a sheet can rest, in pixels or as fractions of the screen. Android allows at most three snap points. The sheet fires `snap` when the current snap point, `snappoint`, changes. `backdropfrom`, which works on iOS and Android, names the snap point from which the area behind the sheet is dimmed. By default, that's the last one.
 
-With `modal="false"`, the page behind the sheet stays active, which suits a sheet over a map.
+With `nonmodal`, the page behind the sheet stays active, which suits a sheet over a map.
 
 ```html
-<nv-sheet snap-points="148px 0.5 1" modal="false">…</nv-sheet>
+<nv-sheet snappoints="148px 0.5 1" nonmodal>…</nv-sheet>
 ```
 
 ## Menus and selects
@@ -76,11 +96,13 @@ A menu can contain `<nv-menuitem>`, `<nv-menuitemcheckbox>`, `<nv-menuitemradio>
   <nv-menuitem>Edit <kbd>⌘E</kbd></nv-menuitem>
   <nv-menuitemcheckbox checked keepopen>Pinned</nv-menuitemcheckbox>
   <hr />
-  <nv-menuitem variant="destructive">Delete</nv-menuitem>
+  <nv-menuitem destructive>Delete</nv-menuitem>
 </nv-menu>
 ```
 
-Choosing a menu item fires `click` and then `select` on the item. Canceling `select` prevents the item from changing and keeps the menu open. Otherwise, a checkbox item toggles or a radio item becomes checked, and each fires `change`. The menu then closes unless the item has `keepopen`.
+Choosing a menu item fires `click` on it. A checkbox or radio item changes before the event, as an `<input>` does, so the handler reads its new `checked`. Canceling the event changes the item back and keeps the menu open. Otherwise, an item that changed fires `change`, and the menu closes unless the item has `keepopen`.
+
+A menu item can't contain a link. To open a page, navigate in the item's `click` handler.
 
 The platform draws the whole menu, so it displays only the text of each item, an `<svg>` at the start of an item, a `<kbd>` shortcut, check marks, headings, separators, and submenus.
 
@@ -88,7 +110,7 @@ The platform draws the whole menu, so it displays only the text of each item, an
 
 ## Popovers and comboboxes
 
-`<nv-popover for="storage">` holds your own markup and opens when someone taps its anchor. Use `placement`, `distance`, and `skidding` to position it.
+`<nv-popover for="storage">` holds your own markup and opens when someone taps its anchor. Use `placement`, `distance`, and `skidding` to position it. `left` and `right` are the same sides in a right-to-left page.
 
 Phones don't have hover, so `<nv-tooltip>` and `<nv-link-preview>` open on a long press. A short tap still clicks the anchor.
 
@@ -111,7 +133,7 @@ Give every item both text and a `symbol` (the name of an SF Symbol). iOS draws t
 
 Use `priority="high"` to keep an item in the bar or `priority="low"` to move it to the overflow menu first.
 
-When the page's history can go back, the bar shows a back button. Tapping it fires a cancelable `back` event on the bar, then calls `history.back()`. Add `back-hidden` to hide the button.
+When the page's history can go back, the bar shows a back button. Tapping it fires a cancelable `back` event on the bar, then calls `history.back()`. Add `backhidden` to hide the button.
 
 On Android, set `viewport-fit=cover` in the page's viewport meta tag so the safe area inset includes the bar.
 

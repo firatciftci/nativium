@@ -7,7 +7,16 @@ import type {
 } from "@nativium/core/native";
 import { viewShape } from "@nativium/core/internal/view-shape";
 import { beforeFlush, platform } from "#platform";
-import { adopt, Base, upgrade } from "./element.ts";
+import {
+  accessor,
+  adopt,
+  attributeOf,
+  Base,
+  fromAttribute,
+  toAttribute,
+  upgrade,
+  writeAttribute,
+} from "./element.ts";
 
 type Default = string | number | boolean | null;
 type Value = Default | Element;
@@ -42,23 +51,6 @@ beforeFlush(() => {
   }
 });
 
-function kebab(name: string): string {
-  return name.replaceAll(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
-}
-
-function convert(
-  fallback: string | number | boolean,
-  attribute: string | null,
-): Value {
-  if (typeof fallback === "boolean") return attribute != null;
-  if (attribute == null) return fallback;
-  if (typeof fallback === "number") {
-    const number = Number(attribute);
-    return attribute.trim() === "" || Number.isNaN(number) ? fallback : number;
-  }
-  return attribute;
-}
-
 function textOf(root: Node, ids: string): string {
   if (!(root instanceof Document || root instanceof ShadowRoot)) return "";
   const parts: Array<string> = [];
@@ -72,11 +64,12 @@ function textOf(root: Node, ids: string): string {
 function install(target: Constructor & { prototype: object }): void {
   if (installed.has(target)) return;
   installed.add(target);
-  for (const name of Object.keys(target.props)) {
-    if (Object.hasOwn(target.prototype, name)) continue;
-    Object.defineProperty(target.prototype, name, {
-      configurable: true,
-      enumerable: true,
+  for (const [name, fallback] of Object.entries(target.props)) {
+    if (fallback === true)
+      throw new TypeError(
+        `the prop "${name}" is true by default, and leaving out an attribute can't mean true. Name the opposite and make it false by default`,
+      );
+    accessor(target, name, {
       get(this: NativeElement<ViewSpec>): unknown {
         return this.getProp(name);
       },
@@ -94,7 +87,7 @@ export abstract class NativeElement<Spec extends ViewSpec> extends Base {
 
   static get observedAttributes(): Array<string> {
     return [
-      ...Object.keys(this.props).map((name) => kebab(name)),
+      ...Object.keys(this.props).map((name) => attributeOf(name)),
       "aria-label",
       "aria-labelledby",
       "class",
@@ -277,9 +270,9 @@ export abstract class NativeElement<Spec extends ViewSpec> extends Base {
     const value = this.#values.get(name);
     if (value != null) return value;
     if (name === LABEL && !this.hasAttribute(LABEL)) return this.#label();
-    const attribute = this.getAttribute(kebab(name));
+    const attribute = this.getAttribute(attributeOf(name));
     if (fallback === null) return this.#reference(attribute);
-    return convert(fallback, attribute);
+    return fromAttribute(fallback, attribute);
   }
 
   protected setProp(name: string, value: Value): void {
@@ -291,20 +284,13 @@ export abstract class NativeElement<Spec extends ViewSpec> extends Base {
       this.#changed(name);
       return;
     }
-    const next =
-      typeof fallback === "number"
-        ? Number(value)
-        : typeof fallback === "boolean"
-          ? Boolean(value)
-          : String(value);
+    const next = toAttribute(fallback, value);
     if (this.#isBindable(name)) {
       this.#dirty.add(name);
-      this.#values.set(name, next);
+      this.#values.set(name, fromAttribute(fallback, next));
     } else {
       this.#isApplying = true;
-      if (typeof fallback === "boolean")
-        this.toggleAttribute(kebab(name), next === true);
-      else this.setAttribute(kebab(name), String(next));
+      writeAttribute(this, attributeOf(name), next);
       this.#isApplying = false;
     }
     this.#changed(name);
@@ -333,7 +319,7 @@ export abstract class NativeElement<Spec extends ViewSpec> extends Base {
       return;
     }
     const prop = Object.keys(this.#type.props).find(
-      (each) => kebab(each) === name,
+      (each) => attributeOf(each) === name,
     );
     if (prop != null) {
       if (this.#dirty.has(prop)) return;

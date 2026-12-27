@@ -1,4 +1,4 @@
-import "./alert-dialog.ts";
+import "./alertdialog.ts";
 import "./combobox.ts";
 import "./dialog.ts";
 import "./link-preview.ts";

@@ -60,3 +60,40 @@ it("shows a tooltip above its anchor on hover and hides it when the pointer leav
   await page.waitForTimeout(400);
   expect(await geometry("nv-tooltip", "info")).toMatchObject({ open: false });
 });
+
+it.each(["ltr", "rtl"])(
+  "keeps left and right on their own sides in a page that runs %s",
+  async (dir) => {
+    const gaps = await page.evaluate((direction) => {
+      document.documentElement.dir = direction;
+      document.body.innerHTML = `<button id="b" style="margin: 200px 150px; width: 60px; height: 60px">b</button>
+<nv-popover for="b" distance="8"><div style="width: 40px; height: 20px"></div></nv-popover>`;
+      const popover = document.querySelector("nv-popover");
+      const surface = popover?.shadowRoot?.querySelector("[popover]");
+      const anchor = document.querySelector("#b")?.getBoundingClientRect();
+      const found: Array<Array<number>> = [];
+      for (const placement of ["left", "right", "left-start", "right-end"]) {
+        popover?.close();
+        popover?.setAttribute("placement", placement);
+        popover?.show();
+        const box = surface?.getBoundingClientRect();
+        if (box == null || anchor == null) continue;
+        found.push([
+          placement.startsWith("left")
+            ? anchor.left - box.right
+            : box.left - anchor.right,
+          box.top - anchor.top,
+          anchor.bottom - box.bottom,
+        ]);
+      }
+      document.documentElement.dir = "";
+      return found;
+    }, dir);
+    const [left, right, leftStart, rightEnd] = gaps;
+    expect(left?.[0]).toBe(8);
+    expect(left?.[1]).toBe(left?.[2]);
+    expect(right).toEqual(left);
+    expect(leftStart?.slice(0, 2)).toEqual([8, 0]);
+    expect([rightEnd?.[0], rightEnd?.[2]]).toEqual([8, 0]);
+  },
+);

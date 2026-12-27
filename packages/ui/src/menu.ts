@@ -5,7 +5,15 @@ import type {
 } from "@nativium/core/internal/native";
 import type { ViewProps } from "@nativium/core/native";
 import { menuItems, MenuView, raiseView, trackView } from "#platform";
-import { adopt, Base, BOX, define, forward, upgrade } from "./element.ts";
+import {
+  adopt,
+  Base,
+  BOX,
+  define,
+  forward,
+  reflect,
+  upgrade,
+} from "./element.ts";
 import { entries, find } from "./menu-entries.ts";
 import { NativeElement } from "./native-element.ts";
 
@@ -23,26 +31,49 @@ const STYLE = `
   position-area: block-end span-inline-end;
   position-try-fallbacks: flip-block, flip-inline;
 }
-:host([data-sub]) [popover] {
+[popover][data-sub] {
   position-area: inline-end span-block-end;
 }
 `;
 
 const ITEMS = "nv-menuitem, nv-menuitemcheckbox, nv-menuitemradio";
 const LONG_PRESS = 500;
-
 const OWNERS = "nv-menu, nv-select";
+const RADIO_GROUP = "fieldset, nv-menu";
+const picks = new WeakSet<Event>();
 
 function isEnabled(item: HTMLElement): boolean {
   return !item.hasAttribute("disabled");
 }
 
-export class NvMenu extends NativeElement<Menu> {
+function checkedRadios(item: HTMLElement): Array<Element> {
+  const group = item.closest(RADIO_GROUP);
+  const radios = group?.querySelectorAll("nv-menuitemradio[checked]") ?? [];
+  return [...radios].filter(
+    (radio) => radio !== item && radio.closest(RADIO_GROUP) === group,
+  );
+}
+
+function press(item: HTMLElement): (() => void) | null {
+  const isRadio = item.localName === "nv-menuitemradio";
+  if (!isRadio && item.localName !== "nv-menuitemcheckbox") return null;
+  const wasChecked = item.hasAttribute("checked");
+  const cleared = isRadio ? checkedRadios(item) : [];
+  if (isRadio && wasChecked && cleared.length === 0) return null;
+  item.toggleAttribute("checked", isRadio || !wasChecked);
+  for (const radio of cleared) radio.removeAttribute("checked");
+  return () => {
+    item.toggleAttribute("checked", wasChecked);
+    for (const radio of cleared) radio.setAttribute("checked", "");
+  };
+}
+
+export class MenuBase extends NativeElement<Menu> {
   static override readonly view = MenuView;
   static override readonly presents = true;
 
   static override get observedAttributes(): Array<string> {
-    return [...super.observedAttributes, "open", "for", "context"];
+    return [...super.observedAttributes, "open", "for"];
   }
 
   readonly #surface: HTMLElement;
@@ -56,6 +87,10 @@ export class NvMenu extends NativeElement<Menu> {
   #isLongPressed = false;
   #isReflecting = false;
   #pressedOpen: boolean | null = null;
+  #isSub = false;
+
+  declare open: boolean;
+  declare htmlFor: string;
 
   constructor() {
     super();
@@ -63,7 +98,7 @@ export class NvMenu extends NativeElement<Menu> {
     if (root == null) throw new Error("the element has no shadow root");
     adopt(root, STYLE);
     this.#surface = document.createElement("div");
-    this.#surface.part.add("menu");
+    this.#surface.part.add(this.popup());
     this.#surface.setAttribute("role", this.popup());
     this.#surface.append(document.createElement("slot"));
     root.append(this.#surface);
@@ -71,9 +106,13 @@ export class NvMenu extends NativeElement<Menu> {
       this.#surface.addEventListener(type, (event) => {
         this.#inner(event);
       });
-    this.addEventListener("click", (event) => {
-      this.#activate(event);
-    });
+    this.addEventListener(
+      "click",
+      (event) => {
+        this.#activate(event);
+      },
+      { capture: true },
+    );
     this.addEventListener("keydown", (event) => {
       this.#key(event);
     });
@@ -101,11 +140,7 @@ export class NvMenu extends NativeElement<Menu> {
   }
 
   #isNativeMenu(): boolean {
-    return (
-      this.#anchor != null &&
-      !Object.hasOwn(this.dataset, "sub") &&
-      this.isNative
-    );
+    return this.#anchor != null && !this.#isSub && this.isNative;
   }
 
   #items(): Array<MenuItem> {
@@ -174,14 +209,11 @@ export class NvMenu extends NativeElement<Menu> {
 
   #choose(item: HTMLElement): boolean {
     const event = new MouseEvent("click", { bubbles: true, cancelable: true });
-    if (!item.dispatchEvent(event)) return item.hasAttribute("keepopen");
-    return this.#select(item);
-  }
-
-  #select(item: HTMLElement): boolean {
-    const event = new Event("select", { bubbles: true, cancelable: true });
-    if (!item.dispatchEvent(event)) return true;
-    return this.perform(item);
+    picks.add(event);
+    const undo = press(item);
+    if (item.dispatchEvent(event)) return this.perform(item, undo != null);
+    undo?.();
+    return true;
   }
 
   #activate(event: MouseEvent): void {
@@ -201,8 +233,21 @@ export class NvMenu extends NativeElement<Menu> {
         ?.show();
       return;
     }
-    if (event.defaultPrevented || this.#isNativeMenu() || this.#select(item))
-      return;
+    if (this.#isNativeMenu() || picks.has(event)) return;
+    const undo = press(item);
+    let isSettled = false;
+    const settle = (current?: Event): void => {
+      if (isSettled || (current != null && current !== event)) return;
+      isSettled = true;
+      removeEventListener("click", settle);
+      if (event.defaultPrevented) undo?.();
+      else if (!this.perform(item, undo != null)) this.#leave();
+    };
+    addEventListener("click", settle);
+    setTimeout(settle, 0);
+  }
+
+  #leave(): void {
     this.close();
     for (
       let menu = this.parentElement?.closest("nv-menu") ?? null;
@@ -247,7 +292,7 @@ export class NvMenu extends NativeElement<Menu> {
         break;
       }
       case "ArrowLeft": {
-        if (!Object.hasOwn(this.dataset, "sub")) return;
+        if (!this.#isSub) return;
         this.close();
         this.#anchor?.focus();
         break;
@@ -279,12 +324,13 @@ export class NvMenu extends NativeElement<Menu> {
     this.#listeners = [];
     const parent = this.parentElement;
     const isSub = parent?.localName === "nv-submenu";
-    this.toggleAttribute("data-sub", isSub);
-    const id = this.getAttribute("for");
+    this.#isSub = isSub;
+    this.#surface.toggleAttribute("data-sub", isSub);
+    const id = this.htmlFor;
     const root = this.getRootNode();
     this.#anchor = isSub
       ? parent.querySelector<HTMLElement>(":scope > nv-menuitem")
-      : id == null || !(root instanceof Document || root instanceof ShadowRoot)
+      : id === "" || !(root instanceof Document || root instanceof ShadowRoot)
         ? null
         : root.querySelector<HTMLElement>(`#${CSS.escape(id)}`);
     this.refresh();
@@ -359,7 +405,7 @@ export class NvMenu extends NativeElement<Menu> {
   }
 
   protected mode(): "dropdown" | "context" | "select" {
-    return this.hasAttribute("context") ? "context" : "dropdown";
+    return "dropdown";
   }
 
   protected checked(item: HTMLElement): boolean {
@@ -370,26 +416,14 @@ export class NvMenu extends NativeElement<Menu> {
     return items.at(0);
   }
 
-  protected perform(item: HTMLElement): boolean {
-    if (item.localName === "nv-menuitemcheckbox") {
-      item.toggleAttribute("checked");
-      item.dispatchEvent(new Event("change", { bubbles: true }));
-    } else if (item.localName === "nv-menuitemradio") {
-      const scope = item.closest("fieldset, nv-menu");
-      const radios = scope?.querySelectorAll("nv-menuitemradio") ?? [];
-      for (const other of radios)
-        if (other !== item) other.removeAttribute("checked");
-      if (!item.hasAttribute("checked")) {
-        item.setAttribute("checked", "");
-        item.dispatchEvent(new Event("change", { bubbles: true }));
-      }
-    }
+  protected perform(item: HTMLElement, hasChanged: boolean): boolean {
+    if (hasChanged) item.dispatchEvent(new Event("change", { bubbles: true }));
     return item.hasAttribute("keepopen");
   }
 
   protected override viewProps(): Partial<ViewProps<Menu>> {
     return {
-      anchor: Object.hasOwn(this.dataset, "sub") ? null : this.#anchor,
+      anchor: this.#isSub ? null : this.#anchor,
       mode: this.mode(),
       onrequest: () => {
         this.#isShown = true;
@@ -411,10 +445,7 @@ export class NvMenu extends NativeElement<Menu> {
   }
 
   protected override wantsView(): boolean {
-    return (
-      !Object.hasOwn(this.dataset, "sub") &&
-      (this.open || this.mode() === "context")
-    );
+    return !this.#isSub && (this.open || this.mode() === "context");
   }
 
   protected override updated(name: string | null): void {
@@ -425,7 +456,6 @@ export class NvMenu extends NativeElement<Menu> {
   }
 
   override connectedCallback(): void {
-    upgrade(this, ["open"]);
     super.connectedCallback();
     this.#surface.popover = "auto";
     this.#bind();
@@ -467,14 +497,6 @@ export class NvMenu extends NativeElement<Menu> {
     }
   }
 
-  get open(): boolean {
-    return this.hasAttribute("open");
-  }
-
-  set open(isOpen: boolean) {
-    this.toggleAttribute("open", isOpen);
-  }
-
   show(): void {
     this.open = true;
   }
@@ -489,50 +511,65 @@ export class NvMenu extends NativeElement<Menu> {
   }
 }
 
+export class NvMenu extends MenuBase {
+  static override get observedAttributes(): Array<string> {
+    return [...super.observedAttributes, "context"];
+  }
+
+  declare context: boolean;
+
+  protected override mode(): "dropdown" | "context" {
+    return this.context ? "context" : "dropdown";
+  }
+}
+
 class NvMenuItem extends Base {
   static readonly observedAttributes = ["checked", "disabled"];
   protected readonly itemRole: string = "menuitem";
 
+  declare disabled: boolean;
+  declare keepOpen: boolean;
+  declare label: string;
+  declare destructive: boolean;
+
   connectedCallback(): void {
+    upgrade(this);
     if (!this.hasAttribute("role")) this.setAttribute("role", this.itemRole);
     if (!this.hasAttribute("tabindex")) this.tabIndex = -1;
-    if (this.itemRole !== "menuitem" && this.hasAttribute("defaultchecked"))
-      this.toggleAttribute("checked", true);
     this.attributeChangedCallback();
   }
 
   attributeChangedCallback(): void {
     if (this.itemRole !== "menuitem")
       this.setAttribute("aria-checked", String(this.hasAttribute("checked")));
-    this.ariaDisabled = this.hasAttribute("disabled") ? "true" : null;
-  }
-
-  get checked(): boolean {
-    return this.hasAttribute("checked");
-  }
-
-  set checked(isChecked: boolean) {
-    this.toggleAttribute("checked", isChecked);
-  }
-
-  get disabled(): boolean {
-    return this.hasAttribute("disabled");
-  }
-
-  set disabled(isDisabled: boolean) {
-    this.toggleAttribute("disabled", isDisabled);
+    this.ariaDisabled = this.disabled ? "true" : null;
   }
 }
 
 class NvMenuItemCheckbox extends NvMenuItem {
   protected override readonly itemRole = "menuitemcheckbox";
+
+  declare checked: boolean;
 }
 
 class NvMenuItemRadio extends NvMenuItem {
   protected override readonly itemRole = "menuitemradio";
+
+  declare checked: boolean;
 }
 
 class NvSubmenu extends Base {}
+
+reflect(MenuBase, { open: false, htmlFor: "" });
+reflect(NvMenu, { context: false });
+reflect(NvMenuItem, {
+  disabled: false,
+  keepOpen: false,
+  label: "",
+  destructive: false,
+});
+reflect(NvMenuItemCheckbox, { checked: false });
+reflect(NvMenuItemRadio, { checked: false });
 
 define("nv-menu", NvMenu);
 define("nv-menuitem", NvMenuItem);

@@ -19,7 +19,7 @@ function open(style = ""): Headless {
 <button id="options">Options</button>
 <nv-menu for="options">
   <nv-menuitem class="profile">Profile <kbd>⌘P</kbd></nv-menuitem>
-  <nv-menuitem disabled>Billing</nv-menuitem>
+  <nv-menuitem disabled destructive>Billing</nv-menuitem>
   <hr>
   <nv-menuitemcheckbox class="bold" keepopen>Bold</nv-menuitemcheckbox>
   <fieldset>
@@ -29,7 +29,7 @@ function open(style = ""): Headless {
   </fieldset>
   <nv-submenu>
     <nv-menuitem>Share</nv-menuitem>
-    <nv-menu><nv-menuitem class="mail">Mail</nv-menuitem></nv-menu>
+    <nv-menu><nv-menuitem class="mail">Mail</nv-menuitem><nv-menuitemcheckbox>Copy me</nv-menuitemcheckbox></nv-menu>
   </nv-submenu>
 </nv-menu>
 <p id="saved">Saved</p>
@@ -39,10 +39,10 @@ function open(style = ""): Headless {
       const target = event.target as Element;
       if (target.localName.startsWith("nv-menuitem"))
         log.push(`click:${target.textContent.trim().split(" ", 1).join("")}`);
-    });
-    root?.addEventListener("select", (event) => {
-      const target = event.target as Element;
       if (target.classList.contains("profile")) event.preventDefault();
+    });
+    root?.addEventListener("select", () => {
+      log.push("select");
     });
     root?.addEventListener("change", (event) => {
       log.push(`change:${(event.target as Element).textContent.trim()}`);
@@ -62,7 +62,7 @@ it("builds a native menu from its items and runs the one the user picks", () => 
       kind: "section",
       children: [
         { kind: "item", title: "Profile", shortcut: "⌘P" },
-        { kind: "item", title: "Billing", disabled: true },
+        { kind: "item", title: "Billing", disabled: true, destructive: true },
       ],
     },
     {
@@ -80,7 +80,7 @@ it("builds a native menu from its items and runs the one the user picks", () => 
     {
       kind: "section",
       children: [
-        { kind: "submenu", title: "Share", children: [{ title: "Mail" }] },
+        { kind: "submenu", title: "Share", children: [{ title: "Mail" }, {}] },
       ],
     },
   ]);
@@ -103,6 +103,67 @@ it("builds a native menu from its items and runs the one the user picks", () => 
     app.find((element) => element.localName === "nv-menu").hasAttribute("open"),
   ).toBe(false);
 });
+
+it("toggles a checkbox in a native submenu once", () => {
+  const app = open();
+  app.tap(app.find((element) => element.id === "options"));
+  app.select("Copy me");
+  expect(log).toEqual(["click:Copy", "change:Copy me"]);
+  expect(app.surfaces()).toEqual([]);
+});
+
+it.each([false, true])(
+  "gives a click handler the item's new state in a native menu, and takes it back when the click is canceled: %s",
+  async (isCanceled) => {
+    const app = launch((body) => {
+      body.innerHTML = `<button id="style">Style</button><nv-menu for="style">
+  <nv-menuitemcheckbox keepopen>Bold</nv-menuitemcheckbox>
+  <nv-menuitemradio keepopen checked>Small</nv-menuitemradio>
+  <nv-menuitemradio keepopen>Large</nv-menuitemradio>
+</nv-menu>`;
+      for (const type of ["click", "change"])
+        body.querySelector("nv-menu")?.addEventListener(type, (event) => {
+          const item =
+            event.target as HTMLElementTagNameMap["nv-menuitemcheckbox"];
+          const { checked } = item;
+          log.push(`${type}:${item.textContent}:${checked}`);
+          if (isCanceled) event.preventDefault();
+          else
+            queueMicrotask(() => {
+              item.checked = checked;
+            });
+        });
+    });
+    apps.push(app);
+    app.tap(app.find((element) => element.id === "style"));
+    const checked = (): Array<string> =>
+      app
+        .surfaces()[0]
+        ?.items?.filter((item) => "checked" in item && item.checked)
+        .map((item) => item.title ?? "") ?? [];
+    app.select("Bold");
+    app.select("Large");
+    await Promise.resolve();
+    expect(checked()).toEqual(isCanceled ? ["Small"] : ["Bold", "Large"]);
+    const menu = app.find((element) => element.localName === "nv-menu");
+    expect(
+      Array.from(
+        menu.querySelectorAll("[checked]"),
+        (item) => item.textContent,
+      ),
+    ).toEqual(checked());
+    expect(log).toEqual(
+      isCanceled
+        ? ["click:Bold:true", "click:Large:true"]
+        : [
+            "click:Bold:true",
+            "change:Bold:true",
+            "click:Large:true",
+            "change:Large:true",
+          ],
+    );
+  },
+);
 
 it("mounts a dropdown's native menu when it first opens, and a context menu's at once", () => {
   const app = open();

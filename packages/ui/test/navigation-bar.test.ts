@@ -43,7 +43,7 @@ it("hands the native bar its title, items, and back button", async () => {
         title: "Edit",
         symbol: "pencil",
         placement: "leading",
-        priority: "standard",
+        priority: "auto",
         disabled: false,
       },
       {
@@ -66,7 +66,7 @@ it("hands the native bar its title, items, and back button", async () => {
   });
   const bar = barOf(app);
   bar.heading = "Archive";
-  bar.barItems[1]?.replaceChildren("Write");
+  bar.querySelectorAll("nv-bar-item")[1]?.replaceChildren("Write");
   await Promise.resolve();
   expect(app.natives.view("@nativium/ui/NvNavigationBar").props).toMatchObject({
     heading: "Archive",
@@ -86,7 +86,7 @@ it("takes no box on the page while the native bar shows", () => {
 it("clicks an item when the native bar reports a tap, and never a disabled one", () => {
   const app = start(BAR);
   const clicks: Array<string> = [];
-  for (const item of barOf(app).barItems)
+  for (const item of barOf(app).querySelectorAll("nv-bar-item"))
     item.addEventListener("click", () => {
       clicks.push(item.textContent);
     });
@@ -121,14 +121,13 @@ it("shows the back button once there is an entry to go back to, and goes back un
   );
   const view = app.natives.view("@nativium/ui/NvNavigationBar");
   app.natives.emit(view, "back");
+  await new Promise((resolve) => setTimeout(resolve, 50));
   expect(location.hash).toBe("#message");
   bar.addEventListener("back", () => {
     events.push("back");
   });
   app.natives.emit(view, "back");
-  await new Promise((resolve) => {
-    setTimeout(resolve, 50);
-  });
+  await new Promise((resolve) => setTimeout(resolve, 50));
   expect(events).toEqual(["canceled", "back"]);
   expect(location.hash).toBe("");
 });

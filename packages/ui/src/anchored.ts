@@ -1,7 +1,7 @@
 import type { ViewProps } from "@nativium/core/native";
 import { trackView } from "#platform";
 import type { NvPopover as PopoverSpec } from "./popover.native.ts";
-import { adopt, BOX, forward, upgrade } from "./element.ts";
+import { adopt, BOX, forward, reflect, writeAttribute } from "./element.ts";
 import { NativeElement } from "./native-element.ts";
 import PopoverView from "./popover.native.ts";
 
@@ -34,6 +34,22 @@ const LONG_PRESS = 500;
 const HOVER_OPEN = 500;
 const HOVER_CLOSE = 250;
 
+export const PLACEMENTS = [
+  "top",
+  "top-start",
+  "top-end",
+  "bottom",
+  "bottom-start",
+  "bottom-end",
+  "left",
+  "left-start",
+  "left-end",
+  "right",
+  "right-start",
+  "right-end",
+] as const;
+
+export type Placement = (typeof PLACEMENTS)[number];
 type Side = "top" | "bottom" | "left" | "right";
 type Align = "start" | "center" | "end";
 
@@ -48,34 +64,16 @@ const AREAS: Record<Side, Record<Align, string>> = {
     center: "block-end",
     end: "block-end span-inline-start",
   },
-  left: {
-    start: "inline-start span-block-end",
-    center: "inline-start",
-    end: "inline-start span-block-start",
-  },
-  right: {
-    start: "inline-end span-block-end",
-    center: "inline-end",
-    end: "inline-end span-block-start",
-  },
+  left: { start: "left span-bottom", center: "left", end: "left span-top" },
+  right: { start: "right span-bottom", center: "right", end: "right span-top" },
 };
 
 const MARGINS: Record<Side, string> = {
-  top: "margin-block-end",
-  bottom: "margin-block-start",
-  left: "margin-inline-end",
-  right: "margin-inline-start",
+  top: "margin-bottom",
+  bottom: "margin-top",
+  left: "margin-right",
+  right: "margin-left",
 };
-
-const SIDES: ReadonlyArray<Side> = ["top", "bottom", "left", "right"];
-
-function sideOf(value: string): Side {
-  return SIDES.find((side) => side === value) ?? "bottom";
-}
-
-function alignOf(value: string | undefined): Align {
-  return value === "start" || value === "end" ? value : "center";
-}
 
 export class NvAnchored extends NativeElement<PopoverSpec> {
   static override readonly view = PopoverView;
@@ -89,7 +87,6 @@ export class NvAnchored extends NativeElement<PopoverSpec> {
       "placement",
       "distance",
       "skidding",
-      "arrow",
     ];
   }
 
@@ -110,13 +107,17 @@ export class NvAnchored extends NativeElement<PopoverSpec> {
   };
   protected readonly kind: "popover" | "tooltip" | "link-preview" = "popover";
 
+  declare open: boolean;
+  declare htmlFor: string;
+  declare distance: number;
+  declare skidding: number;
+
   constructor() {
     super();
     const root = this.shadowRoot;
     if (root == null) throw new Error("the element has no shadow root");
     adopt(root, STYLE);
     this.#surface = document.createElement("div");
-    this.#surface.part.add("popover");
     this.#surface.append(document.createElement("slot"));
     root.append(this.#surface);
     for (const type of ["beforetoggle", "toggle"])
@@ -241,24 +242,20 @@ export class NvAnchored extends NativeElement<PopoverSpec> {
   }
 
   #placement(): { side: Side; align: Align } {
-    const fallback = this.kind === "tooltip" ? "top" : "bottom";
-    const [side = fallback, align] = (
-      this.getAttribute("placement") ?? fallback
-    ).split("-", 2);
-    return { side: sideOf(side), align: alignOf(align) };
-  }
-
-  #number(name: string): number {
-    const value = Number(this.getAttribute(name) ?? 0);
-    return Number.isFinite(value) ? value : 0;
+    const [side, align = "center"] = this.placement.split("-") as [
+      Side,
+      Align?,
+    ];
+    return { side, align };
   }
 
   #layout(): void {
     const { side, align } = this.#placement();
     const style = this.#surface.style;
     style.setProperty("position-area", AREAS[side][align]);
-    style.setProperty(MARGINS[side], `${this.#number("distance")}px`);
-    const skidding = this.#number("skidding");
+    style.margin = "";
+    style.setProperty(MARGINS[side], `${this.distance}px`);
+    const { skidding } = this;
     style.translate =
       side === "top" || side === "bottom"
         ? `${skidding}px 0`
@@ -287,10 +284,10 @@ export class NvAnchored extends NativeElement<PopoverSpec> {
     for (const [type, listener] of this.#listeners)
       this.#anchor?.removeEventListener(type, listener, true);
     this.#listeners = [];
-    const id = this.getAttribute("for");
+    const id = this.htmlFor;
     const root = this.getRootNode();
     this.#anchor =
-      id == null || !(root instanceof Document || root instanceof ShadowRoot)
+      id === "" || !(root instanceof Document || root instanceof ShadowRoot)
         ? null
         : root.querySelector<HTMLElement>(`#${CSS.escape(id)}`);
     const anchor = this.#anchor;
@@ -386,8 +383,8 @@ export class NvAnchored extends NativeElement<PopoverSpec> {
       anchor: this.#anchor,
       side,
       align,
-      sideOffset: this.#number("distance"),
-      alignOffset: this.#number("skidding"),
+      sideOffset: this.distance,
+      alignOffset: this.skidding,
       haptic: this.kind !== "popover",
       ondismissrequest: () => this.#request(),
       ondismissed: () => {
@@ -409,8 +406,11 @@ export class NvAnchored extends NativeElement<PopoverSpec> {
   }
 
   override connectedCallback(): void {
-    upgrade(this, ["open"]);
     super.connectedCallback();
+    this.#surface.setAttribute(
+      "part",
+      this.kind === "tooltip" ? "tooltip" : "popover",
+    );
     this.#surface.popover = this.#mode();
     const role = ROLES[this.kind];
     if (role != null) this.#surface.setAttribute("role", role);
@@ -446,12 +446,16 @@ export class NvAnchored extends NativeElement<PopoverSpec> {
     this.updated(name);
   }
 
-  get open(): boolean {
-    return this.hasAttribute("open");
+  get placement(): Placement {
+    const value = this.getAttribute("placement")?.toLowerCase();
+    return (
+      PLACEMENTS.find((placement) => placement === value) ??
+      (this.kind === "tooltip" ? "top" : "bottom")
+    );
   }
 
-  set open(isOpen: boolean) {
-    this.toggleAttribute("open", isOpen);
+  set placement(value: string | null) {
+    writeAttribute(this, "placement", value);
   }
 
   show(): void {
@@ -467,3 +471,11 @@ export class NvAnchored extends NativeElement<PopoverSpec> {
     return this.open;
   }
 }
+
+reflect(NvAnchored, {
+  open: false,
+  htmlFor: "",
+  placement: "",
+  distance: 0,
+  skidding: 0,
+});

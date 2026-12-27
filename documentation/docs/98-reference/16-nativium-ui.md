@@ -6,7 +6,7 @@ On iOS and Android, `@nativium/ui` custom elements use the platform's native con
 
 <!-- generated: ui-components -->
 
-- `<nv-alert-dialog>`
+- `<nv-alertdialog>`
 - `<nv-bar-item>`
 - `<nv-combobox>`
 - `<nv-dialog>`

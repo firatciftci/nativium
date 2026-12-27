@@ -1,4 +1,4 @@
-import "@nativium/ui/alert-dialog";
+import "@nativium/ui/alertdialog";
 import "@nativium/ui/menu";
 import type { SubmitEventHandler, VNode } from "preact";
 import { useState } from "preact/hooks";
@@ -56,11 +56,11 @@ function Item({
         <nv-menu for={more}>
           <nv-menuitem
             class="pin"
-            onselect={() => onchange({ isPinned: !note.isPinned })}
+            onClick={() => onchange({ isPinned: !note.isPinned })}
           >
             {note.isPinned ? "Unpin" : "Pin"}
           </nv-menuitem>
-          <nv-menuitem class="delete" variant="destructive" onselect={onremove}>
+          <nv-menuitem class="delete" destructive onClick={onremove}>
             Delete
           </nv-menuitem>
         </nv-menu>
@@ -119,7 +119,7 @@ export function App(): VNode {
           />
         ))}
       </ul>
-      <nv-alert-dialog
+      <nv-alertdialog
         open={removing != null}
         aria-labelledby="remove-title"
         onclose={(event) => {
@@ -141,7 +141,7 @@ export function App(): VNode {
             </button>
           </div>
         </form>
-      </nv-alert-dialog>
+      </nv-alertdialog>
     </main>
   );
 }

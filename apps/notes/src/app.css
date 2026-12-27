@@ -102,7 +102,7 @@ ul {
 }
 
 nv-menu,
-nv-alert-dialog {
+nv-alertdialog {
   padding: 8px;
   border: none;
   border-radius: 16px;
@@ -120,12 +120,12 @@ nv-menuitem {
     background: oklch(0.95 0.03 90);
   }
 
-  &[variant="destructive"] {
+  &[destructive] {
     color: oklch(0.55 0.2 27);
   }
 }
 
-nv-alert-dialog {
+nv-alertdialog {
   width: min(100% - 32px, 360px);
   padding: 20px;
 

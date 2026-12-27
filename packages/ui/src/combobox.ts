@@ -1,4 +1,13 @@
-import { adopt, Base, BOX, define, forward, upgrade } from "./element.ts";
+import {
+  adopt,
+  Base,
+  BOX,
+  define,
+  forward,
+  missing,
+  reflect,
+  upgrade,
+} from "./element.ts";
 
 const STYLE = `
 :host {
@@ -40,7 +49,7 @@ function isEnabled(option: Element): boolean {
 }
 
 export class NvCombobox extends Base {
-  static readonly observedAttributes = ["open", "for", "value"];
+  static readonly observedAttributes = ["open", "for", "value", "required"];
   static readonly formAssociated = true;
 
   readonly #internals = this.attachInternals();
@@ -50,7 +59,6 @@ export class NvCombobox extends Base {
   #active: HTMLElement | null = null;
   #listeners: Array<[string, (event: Event) => void]> = [];
   #observer: MutationObserver | null = null;
-  #isReflecting = false;
   readonly #inset = (): void => {
     if (visualViewport == null) return;
     const { offsetTop, height } = visualViewport;
@@ -58,6 +66,11 @@ export class NvCombobox extends Base {
     this.#surface.style.setProperty("--nv-above", `${offsetTop}px`);
     this.#surface.style.setProperty("--nv-below", `${Math.max(below, 0)}px`);
   };
+
+  declare open: boolean;
+  declare htmlFor: string;
+  declare name: string;
+  declare required: boolean;
 
   constructor() {
     super();
@@ -97,22 +110,21 @@ export class NvCombobox extends Base {
       option.setAttribute("role", "option");
       option.ariaSelected = String(optionValue(option) === value);
       option.ariaDisabled = isEnabled(option) ? null : "true";
-      option.toggleAttribute("data-active", option === this.#active);
     }
     if (this.#active != null && !this.#active.isConnected) this.#activate(null);
     this.#internals.setFormValue(value === "" ? null : value);
-    this.#internals.setValidity(
-      value === "" && this.hasAttribute("required")
-        ? { valueMissing: true }
-        : {},
-    );
+    if (value === "" && this.required)
+      this.#internals.setValidity(...missing("input"));
+    else this.#internals.setValidity({});
   }
 
   #activate(option: HTMLElement | null): void {
-    this.#active?.removeAttribute("data-active");
+    this.#active?.removeAttribute("data-state");
     this.#active = option;
-    option?.toggleAttribute("data-active", true);
-    option?.scrollIntoView({ block: "nearest" });
+    if (option != null) {
+      option.dataset.state = "active";
+      option.scrollIntoView({ block: "nearest" });
+    }
     if (this.#input != null && "ariaActiveDescendantElement" in this.#input)
       Reflect.set(this.#input, "ariaActiveDescendantElement", option);
   }
@@ -171,10 +183,10 @@ export class NvCombobox extends Base {
     for (const [type, listener] of this.#listeners)
       this.#input?.removeEventListener(type, listener);
     this.#listeners = [];
-    const id = this.getAttribute("for");
+    const id = this.htmlFor;
     const root = this.getRootNode();
     const found =
-      id == null || !(root instanceof Document || root instanceof ShadowRoot)
+      id === "" || !(root instanceof Document || root instanceof ShadowRoot)
         ? null
         : root.querySelector(`#${CSS.escape(id)}`);
     this.#input = found instanceof HTMLInputElement ? found : null;
@@ -223,7 +235,7 @@ export class NvCombobox extends Base {
   }
 
   connectedCallback(): void {
-    upgrade(this, ["open", "value"]);
+    upgrade(this, ["value"]);
     this.#surface.popover = "manual";
     this.#observer ??= new MutationObserver(() => {
       this.#decorate();
@@ -244,8 +256,8 @@ export class NvCombobox extends Base {
 
   attributeChangedCallback(name: string): void {
     if (name === "for") this.#bind();
-    else if (name === "value") this.#decorate();
-    else if (!this.#isReflecting) this.#sync();
+    else if (name === "value" || name === "required") this.#decorate();
+    else this.#sync();
   }
 
   formResetCallback(): void {
@@ -253,25 +265,13 @@ export class NvCombobox extends Base {
     this.#decorate();
   }
 
-  get open(): boolean {
-    return this.hasAttribute("open");
-  }
-
-  set open(isOpen: boolean) {
-    this.toggleAttribute("open", isOpen);
-  }
-
   get value(): string {
     return this.#value ?? this.getAttribute("value") ?? "";
   }
 
-  set value(value: string) {
-    this.#value = value;
+  set value(value: string | null) {
+    this.#value = value ?? "";
     this.#decorate();
-  }
-
-  get name(): string {
-    return this.getAttribute("name") ?? "";
   }
 
   get form(): HTMLFormElement | null {
@@ -291,6 +291,7 @@ export class NvCombobox extends Base {
   }
 }
 
+reflect(NvCombobox, { open: false, htmlFor: "", name: "", required: false });
 define("nv-combobox", NvCombobox);
 
 declare global {

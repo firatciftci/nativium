@@ -56,3 +56,29 @@ it("opens on its selected option and picks another with the keyboard", async () 
     selected: "Oslo",
   });
 });
+
+it("is missing a value until someone chooses one, when it's required", async () => {
+  const states = await page.evaluate(() => {
+    document.body.innerHTML = `<form><nv-select name="size" required>
+  <option value="small">Small</option>
+</nv-select></form>`;
+    const select = document.querySelector("nv-select");
+    const form = document.querySelector("form");
+    const read = (): Array<boolean | undefined> => [
+      select?.validity.valueMissing,
+      form?.checkValidity(),
+    ];
+    const seen = [read()];
+    if (select != null) select.required = false;
+    seen.push(read());
+    if (select != null) select.required = true;
+    select?.querySelector("option")?.click();
+    seen.push(read());
+    return seen;
+  });
+  expect(states).toEqual([
+    [true, false],
+    [false, true],
+    [false, true],
+  ]);
+});

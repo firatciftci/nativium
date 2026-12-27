@@ -53,9 +53,7 @@ function item(element: Element): MenuEntry {
     id: keyOf(element),
     title: element.getAttribute("label") ?? title,
     ...(element.hasAttribute("disabled") && { disabled: true }),
-    ...(element.getAttribute("variant") === "destructive" && {
-      destructive: true,
-    }),
+    ...(element.hasAttribute("destructive") && { destructive: true }),
     ...(kind !== "item" && { checked: element.hasAttribute("checked") }),
     ...(shortcut !== "" && { shortcut }),
     ...(kind === "item" && icon != null && { icon }),

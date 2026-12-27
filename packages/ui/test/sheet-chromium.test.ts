@@ -13,7 +13,7 @@ async function stage(attributes: string): Promise<void> {
     const sheet = document.querySelector("nv-sheet");
     sheet?.addEventListener("snap", () => {
       document.body.dataset.snaps =
-        `${document.body.dataset.snaps ?? ""} ${sheet.snapPoint ?? ""}`.trim();
+        `${document.body.dataset.snaps ?? ""} ${sheet.snapPoint}`.trim();
     });
     sheet?.show();
   }, `<button id="page">Page</button><nv-sheet ${attributes}><p style="height: 120px">Filters</p></nv-sheet>`);
@@ -57,7 +57,7 @@ async function state(): Promise<{
 }
 
 it("sits on the bottom edge at its first snap point and moves between them with the handle", async () => {
-  await stage(`snap-points="148px 355px 1"`);
+  await stage(`snappoints="148px 355px 1"`);
   await page.waitForTimeout(400);
   expect(await state()).toMatchObject({
     open: true,
@@ -74,7 +74,7 @@ it("sits on the bottom edge at its first snap point and moves between them with 
 });
 
 it("springs back from a short drag, and a non-modal sheet keeps the page usable", async () => {
-  await stage(`modal="false"`);
+  await stage(`nonmodal`);
   await drag(20);
   expect(await state()).toMatchObject({ open: true, modal: false, bottom: 0 });
   await page.locator("#page").click();

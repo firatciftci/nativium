@@ -9,10 +9,10 @@ export class NvAlertDialog extends NvDialog {
   }
 }
 
-define("nv-alert-dialog", NvAlertDialog);
+define("nv-alertdialog", NvAlertDialog);
 
 declare global {
   interface HTMLElementTagNameMap {
-    "nv-alert-dialog": NvAlertDialog;
+    "nv-alertdialog": NvAlertDialog;
   }
 }

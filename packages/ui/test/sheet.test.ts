@@ -20,7 +20,7 @@ function open(attributes: string): Headless {
 <nv-sheet aria-label="Filters" ${attributes}><p>Filters</p></nv-sheet>`;
     const sheet = body.querySelector("nv-sheet");
     sheet?.addEventListener("snap", () => {
-      log.push(`snap:${sheet.snapPoint ?? ""}`);
+      log.push(`snap:${sheet.snapPoint}`);
     });
     sheet?.show();
   });
@@ -46,7 +46,7 @@ function isPageExposed(app: Headless): boolean {
 }
 
 it("presents a native sheet with detents and follows the one the user picks", async () => {
-  const app = open(`snap-points="0.5 355px"`);
+  const app = open(`snappoints="0.5 355px"`);
   await frame(app);
   const [sheet] = app.surfaces();
   expect(sheet?.name).toBe("sheet");
@@ -71,8 +71,21 @@ it("presents a native sheet with detents and follows the one the user picks", as
   expect(app.dismiss("outside")).toBe(true);
 });
 
+it("dims from the snap point that backdropfrom names, or from the last", async () => {
+  const app = open(`snappoints="148px 0.5 1"`);
+  await frame(app);
+  const sheet = sheetOf(app);
+  const fades = [app.surfaces()[0]?.props.fade];
+  for (const point of ["0.5", "148px", "2"]) {
+    sheet.backdropFrom = point;
+    await frame(app);
+    fades.push(app.surfaces()[0]?.props.fade);
+  }
+  expect(fades).toEqual([2, 1, 0, 2]);
+});
+
 it("leaves the page usable and ignores taps outside when it isn't modal", async () => {
-  const app = open(`modal="false"`);
+  const app = open(`nonmodal`);
   await frame(app);
   expect(app.surfaces()[0]?.props.modal).toBe(false);
   expect(isPageExposed(app)).toBe(true);

@@ -2,7 +2,15 @@ import type { ViewProps } from "@nativium/core/native";
 import { trackView } from "#platform";
 import type { NvDialog as DialogSpec } from "./dialog.native.ts";
 import DialogView from "./dialog.native.ts";
-import { adopt, BOX, define, forward, upgrade } from "./element.ts";
+import {
+  adopt,
+  BOX,
+  define,
+  forward,
+  reflect,
+  upgrade,
+  writeAttribute,
+} from "./element.ts";
 import { NativeElement } from "./native-element.ts";
 
 const STYLE = `
@@ -32,7 +40,7 @@ dialog[data-nativium-surface]::backdrop {
 
 const FORWARDED = ["beforetoggle", "toggle", "cancel", "close"];
 const LABELS = new Set(["aria-label", "aria-labelledby", "aria-describedby"]);
-const CLOSED_BY = ["any", "closerequest", "none"] as const;
+export const CLOSED_BY = ["any", "closerequest", "none"] as const;
 const dialogs: { HTMLDialogElement?: typeof HTMLDialogElement } = globalThis;
 const hasClosedBy =
   dialogs.HTMLDialogElement != null &&
@@ -77,6 +85,8 @@ export class NvDialog extends NativeElement<DialogSpec> {
   #untrack: (() => void) | null = null;
   protected readonly kind: "dialog" | "alert" | "sheet" = "dialog";
   protected readonly dialog: HTMLDialogElement;
+
+  declare open: boolean;
 
   constructor() {
     super();
@@ -256,7 +266,7 @@ export class NvDialog extends NativeElement<DialogSpec> {
   }
 
   override connectedCallback(): void {
-    upgrade(this, ["open", "closedBy", "returnValue"]);
+    upgrade(this, ["returnValue"]);
     super.connectedCallback();
     this.#closedBy();
     if (this.kind === "alert") this.dialog.setAttribute("role", "alertdialog");
@@ -282,14 +292,6 @@ export class NvDialog extends NativeElement<DialogSpec> {
     else this.updated(name);
   }
 
-  get open(): boolean {
-    return this.hasAttribute("open");
-  }
-
-  set open(isOpen: boolean) {
-    this.toggleAttribute("open", isOpen);
-  }
-
   get closedBy(): ClosedBy {
     const value = this.getAttribute("closedby")?.toLowerCase();
     return (
@@ -298,8 +300,8 @@ export class NvDialog extends NativeElement<DialogSpec> {
     );
   }
 
-  set closedBy(value: string) {
-    this.setAttribute("closedby", value);
+  set closedBy(value: string | null) {
+    writeAttribute(this, "closedby", value);
   }
 
   get returnValue(): string {
@@ -385,6 +387,7 @@ export class NvDialog extends NativeElement<DialogSpec> {
   }
 }
 
+reflect(NvDialog, { open: false, closedBy: "" });
 define("nv-dialog", NvDialog);
 
 declare global {

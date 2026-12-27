@@ -2,7 +2,7 @@ import "./setup.ts";
 import type { Headless } from "@nativium/core/headless";
 import { launch, walk } from "@nativium/core/headless";
 import { afterEach, expect, it } from "vitest";
-import "@nativium/ui/alert-dialog";
+import "@nativium/ui/alertdialog";
 
 const apps: Array<Headless> = [];
 
@@ -13,10 +13,10 @@ afterEach(async () => {
 function open(): Headless {
   const app = launch((body) => {
     body.innerHTML = `
-<nv-alert-dialog id="confirm" aria-label="Delete your account?">
+<nv-alertdialog id="confirm" aria-label="Delete your account?">
   <form method="dialog"><button class="cancel" value="cancel">Cancel</button></form>
-</nv-alert-dialog>`;
-    body.querySelector("nv-alert-dialog")?.show();
+</nv-alertdialog>`;
+    body.querySelector("nv-alertdialog")?.show();
   });
   apps.push(app);
   return app;

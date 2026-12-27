@@ -169,7 +169,7 @@ customElements.define("volume-slider", VolumeSlider);
 <volume-slider aria-label="Volume" max="10"></volume-slider>
 ```
 
-`props` sets the default value for each prop. Each prop becomes both a property and an attribute, so `max="10"` and `slider.max = 10` do the same thing. A `Bindable` prop, such as `value`, works like an input's `value`: the attribute sets the initial value, and the property holds the current selection.
+`props` sets the default value for each prop. Each prop becomes both a property and an attribute, so `max="10"` and `slider.max = 10` do the same thing. The attribute is the prop's name in lowercase, as in HTML: `maxValue` is `maxvalue`. A boolean prop must be `false` by default, because leaving out an attribute turns it off. A `Bindable` prop, such as `value`, works like an input's `value`: the attribute sets the initial value, and the property holds the current selection.
 
 Each event fires on the element as a DOM event, with details in `event.detail`, after `value` updates. You can cancel an event whose result is `boolean`: if a listener calls `preventDefault()`, the native side gets `false`.
 
@@ -205,7 +205,7 @@ MaterialTheme(colorScheme = if (accent == null) scheme else scheme.copy(primary 
 
 An Android `View` that implements `NativeStyled` gets the same values in a `NativeStyle`.
 
-The skeleton names its parts with the `part` attribute and stores its state in `data-state` on the element. A page can style those parts with `::part()` selectors.
+The skeleton names its parts with the `part` attribute and stores any state that no attribute shows in `data-state` on the element. A page can style those parts with `::part()` selectors.
 
 Use those selectors in a separate stylesheet for the skeleton's appearance. Keep only the styles the skeleton needs to work in the shadow root. That way, an app can omit the stylesheet and still get a working skeleton.
 

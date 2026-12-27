@@ -2,8 +2,7 @@ import "./setup.ts";
 import type { Headless } from "@nativium/core/headless";
 import { launch } from "@nativium/core/headless";
 import { afterEach, expect, it } from "vitest";
-import type { NvProbe } from "./fixtures/probe.ts";
-import "./fixtures/probe.ts";
+import { NvProbe } from "./fixtures/probe.ts";
 
 const apps: Array<Headless> = [];
 
@@ -74,6 +73,22 @@ it("updates the view when a property or attribute changes", () => {
     (call) => call.name === "@nativium/ui/Probe" && call.method === "update",
   );
   expect(updates.map((call) => call.args[0])).toEqual([0, 2, 8, 4]);
+});
+
+it("refuses a prop that is true by default, and gives each prop its lowercase name", () => {
+  class NvLoud extends NvProbe {
+    static override readonly props = { ...NvProbe.props, isLoud: true };
+  }
+  customElements.define("nv-loud", NvLoud);
+  expect(() => new NvLoud()).toThrow(`the prop "isLoud" is true by default`);
+  class NvQuiet extends NvProbe {
+    static override readonly props = { ...NvProbe.props, isLoud: false };
+  }
+  customElements.define("nv-quiet", NvQuiet);
+  const quiet = new NvQuiet();
+  Reflect.set(quiet, "isloud", true);
+  expect(quiet.outerHTML).toBe(`<nv-quiet isloud=""></nv-quiet>`);
+  expect(Reflect.get(quiet, "isLoud")).toBe(true);
 });
 
 it("treats a bindable prop like an input's value", () => {

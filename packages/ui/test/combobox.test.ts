@@ -80,11 +80,13 @@ it("moves through options with the arrow keys and picks with Enter", () => {
   app.press(input, "ArrowDown");
   app.press(input, "ArrowDown");
   expect(
-    app.find((element) => Object.hasOwn(element.dataset, "active")).textContent,
+    app.find((element) => element.dataset.state === "active").textContent,
   ).toBe("Austria");
   app.press(input, "Enter");
   expect(combobox.value).toBe("Austria");
   expect(combobox.open).toBe(false);
+  combobox.value = null;
+  expect(combobox.value).toBe("");
 });
 
 it.each([3, 60])(

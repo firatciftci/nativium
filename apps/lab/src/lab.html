@@ -28,7 +28,7 @@
 </div>
 </nv-dialog>
 <button class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2 text-center text-sm font-medium disabled:opacity-50 bg-destructive text-white alert-trigger" commandfor="delete-account" command="--show">Delete account</button>
-<nv-alert-dialog id="delete-account" class="w-full max-w-[calc(100%-2rem)] rounded-lg border border-border bg-background p-6 text-foreground shadow-lg sm:max-w-lg" aria-labelledby="delete-account-title" aria-describedby="delete-account-description">
+<nv-alertdialog id="delete-account" class="w-full max-w-[calc(100%-2rem)] rounded-lg border border-border bg-background p-6 text-foreground shadow-lg sm:max-w-lg" aria-labelledby="delete-account-title" aria-describedby="delete-account-description">
 <form method="dialog" class="grid gap-4">
 <div class="flex flex-col gap-2 text-center sm:text-left">
 <h2 id="delete-account-title" class="text-lg leading-none font-semibold">Delete your account?</h2>
@@ -39,7 +39,7 @@
 <button class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2 text-center text-sm font-medium disabled:opacity-50 bg-destructive text-white confirm" value="delete">Delete</button>
 </div>
 </form>
-</nv-alert-dialog>
+</nv-alertdialog>
 </div>
 </section>
 
@@ -62,14 +62,14 @@
 </div>
 </nv-sheet>
 <button class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2 text-center text-sm font-medium disabled:opacity-50 border border-border bg-background snap-trigger self-start" commandfor="snaps" command="--show">Snap points</button>
-<nv-sheet id="snaps" class="w-full rounded-t-[10px] border border-border bg-background p-4 text-foreground" aria-labelledby="snaps-title" snap-points="148px 355px 1" snap-point="148px">
+<nv-sheet id="snaps" class="w-full rounded-t-[10px] border border-border bg-background p-4 text-foreground" aria-labelledby="snaps-title" snappoints="148px 355px 1" snappoint="148px">
 <div class="flex flex-col gap-1.5 pb-2">
 <h2 id="snaps-title" class="font-semibold">Snap points</h2>
 <p class="snap-at text-sm text-muted-foreground">At: 148px</p>
 </div>
 </nv-sheet>
 <button class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2 text-center text-sm font-medium disabled:opacity-50 border border-border bg-background player-trigger self-start" commandfor="player" command="--show">Mini player</button>
-<nv-sheet id="player" class="w-full rounded-t-[10px] border border-border bg-background p-4 text-foreground" aria-labelledby="player-title" modal="false">
+<nv-sheet id="player" class="w-full rounded-t-[10px] border border-border bg-background p-4 text-foreground" aria-labelledby="player-title" nonmodal>
 <div class="flex flex-col gap-1.5 pb-2">
 <h2 id="player-title" class="font-semibold">Now playing</h2>
 <p class="text-sm text-muted-foreground">The page behind stays usable.</p>
@@ -104,14 +104,14 @@
 </nv-menu>
 </nv-submenu>
 <hr>
-<nv-menuitem variant="destructive" data-action="Signed out"><svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 17 5-5-5-5"></path><path d="M21 12H9"></path><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path></svg>Sign out</nv-menuitem>
+<nv-menuitem destructive data-action="Signed out"><svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 17 5-5-5-5"></path><path d="M21 12H9"></path><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path></svg>Sign out</nv-menuitem>
 </nv-menu>
 <div id="press-area" class="area flex h-24 items-center justify-center rounded-md border border-dashed border-border text-sm text-muted-foreground">Press and hold here</div>
 <nv-menu for="press-area" context class="w-48 rounded-md border border-border bg-popover p-1 text-foreground shadow-md">
 <nv-menuitem data-action="Copied">Copy</nv-menuitem>
 <nv-menuitem data-action="Pasted">Paste</nv-menuitem>
 <hr>
-<nv-menuitem variant="destructive" data-action="Removed">Remove</nv-menuitem>
+<nv-menuitem destructive data-action="Removed">Remove</nv-menuitem>
 </nv-menu>
 </section>
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import "@nativium/ui/alert-dialog";
+  import "@nativium/ui/alertdialog";
   import "@nativium/ui/elements.css";
   import "@nativium/ui/baseline.css";
   import type {} from "@nativium/ui/svelte";
@@ -14,7 +14,7 @@
   </p>
   <button onclick={() => count++}>Count: {count}</button>
   <button class="secondary" commandfor="reset" command="--show">Reset</button>
-  <nv-alert-dialog
+  <nv-alertdialog
     id="reset"
     class="dialog"
     aria-labelledby="reset-title"
@@ -30,7 +30,7 @@
         <button value="reset">Reset</button>
       </div>
     </form>
-  </nv-alert-dialog>
+  </nv-alertdialog>
 </main>
 
 <style>

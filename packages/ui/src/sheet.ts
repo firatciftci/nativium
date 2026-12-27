@@ -1,6 +1,6 @@
 import type { ClosedBy, Presentation } from "./dialog.ts";
 import { NvDialog } from "./dialog.ts";
-import { adopt, define } from "./element.ts";
+import { adopt, define, reflect } from "./element.ts";
 
 const STYLE = `
 :host {
@@ -15,7 +15,7 @@ dialog {
   margin: auto 0 0;
   transition: translate 0.3s ease, height 0.3s ease;
 }
-dialog.dragging {
+:host([data-state="dragging"]) dialog {
   transition: none;
 }
 .handle {
@@ -57,10 +57,10 @@ export class NvSheet extends NvDialog {
   static override get observedAttributes(): Array<string> {
     return [
       ...super.observedAttributes,
-      "snap-points",
-      "snap-point",
-      "modal",
-      "backdrop-from",
+      "snappoints",
+      "snappoint",
+      "nonmodal",
+      "backdropfrom",
     ];
   }
 
@@ -72,6 +72,11 @@ export class NvSheet extends NvDialog {
   } | null = null;
 
   protected override readonly kind = "sheet";
+
+  declare snapPoints: string;
+  declare snapPoint: string;
+  declare nonModal: boolean;
+  declare backdropFrom: string;
 
   constructor() {
     super();
@@ -97,15 +102,19 @@ export class NvSheet extends NvDialog {
   }
 
   #points(): Array<string> {
-    return (this.getAttribute("snap-points") ?? "")
-      .split(/\s+/)
-      .filter((point) => point !== "");
+    return this.snapPoints.split(/\s+/).filter((point) => point !== "");
   }
 
   #selected(): number {
     const points = this.#points();
-    const index = points.indexOf(this.snapPoint ?? "");
+    const index = points.indexOf(this.snapPoint);
     return index === -1 && points.length > 0 ? 0 : index;
+  }
+
+  #fade(): number {
+    const points = this.#points();
+    const index = points.indexOf(this.backdropFrom);
+    return index === -1 ? points.length - 1 : index;
   }
 
   #snap(index: number): void {
@@ -122,7 +131,7 @@ export class NvSheet extends NvDialog {
 
   #start(event: PointerEvent, handle: HTMLElement): void {
     handle.setPointerCapture(event.pointerId);
-    this.dialog.classList.add("dragging");
+    this.dataset.state = "dragging";
     this.#drag = {
       y: event.clientY,
       height: this.dialog.getBoundingClientRect().height,
@@ -172,7 +181,7 @@ export class NvSheet extends NvDialog {
 
   #settle(): void {
     this.#drag = null;
-    this.dialog.classList.remove("dragging");
+    delete this.dataset.state;
     this.dialog.style.translate = "";
     this.#layout();
   }
@@ -182,24 +191,12 @@ export class NvSheet extends NvDialog {
     this.#layout();
   }
 
-  get snapPoint(): string | null {
-    return this.getAttribute("snap-point");
-  }
-
-  set snapPoint(value: string | null) {
-    if (value == null) {
-      this.removeAttribute("snap-point");
-      return;
-    }
-    this.setAttribute("snap-point", value);
-  }
-
   protected override defaultClosedBy(): ClosedBy {
     return this.isModal() ? "any" : "closerequest";
   }
 
   protected override isModal(): boolean {
-    return this.getAttribute("modal") !== "false";
+    return !this.nonModal;
   }
 
   protected override presentation(): Presentation {
@@ -214,9 +211,7 @@ export class NvSheet extends NvDialog {
         ) ?? [],
         Number,
       ),
-      fade:
-        Number(this.getAttribute("backdrop-from") ?? points.length - 1) &
-        0xff_ff_ff_ff,
+      fade: this.#fade(),
       grabber: true,
       dismissible: this.closedBy !== "none",
     };
@@ -232,6 +227,12 @@ export class NvSheet extends NvDialog {
   }
 }
 
+reflect(NvSheet, {
+  snapPoints: "",
+  snapPoint: "",
+  nonModal: false,
+  backdropFrom: "",
+});
 define("nv-sheet", NvSheet);
 
 declare global {

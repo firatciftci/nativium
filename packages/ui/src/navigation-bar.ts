@@ -3,7 +3,14 @@ import type {
   BarItem,
   NvNavigationBar as NavigationBarSpec,
 } from "./navigation-bar.native.ts";
-import { adopt, Base, define } from "./element.ts";
+import {
+  adopt,
+  Base,
+  define,
+  reflect,
+  upgrade,
+  writeAttribute,
+} from "./element.ts";
 import { NativeElement } from "./native-element.ts";
 import NavigationBarView from "./navigation-bar.native.ts";
 
@@ -12,7 +19,9 @@ const SKELETON = `:host { display: block !important; }
 [part="bar"] { display: flex; align-items: center; }
 [part="title"] { flex: 1; min-width: 0; }
 [part="back"][hidden], [part="subheading"]:empty { display: none; }`;
-const PRIORITIES = new Set(["high", "low"]);
+
+export const PRIORITIES = ["high", "auto", "low"] as const;
+export type Priority = (typeof PRIORITIES)[number];
 
 type History = { canGoBack?: boolean };
 
@@ -25,8 +34,11 @@ function canGoBack(): boolean {
 
 export class NvBarItem extends Base {
   static get observedAttributes(): Array<string> {
-    return ["slot", "symbol", "priority", "disabled"];
+    return ["disabled"];
   }
+
+  declare symbol: string;
+  declare disabled: boolean;
 
   constructor() {
     super();
@@ -45,42 +57,23 @@ export class NvBarItem extends Base {
     this.tabIndex = this.disabled ? -1 : 0;
   }
 
-  get symbol(): string {
-    return this.getAttribute("symbol") ?? "";
+  get priority(): Priority {
+    const value = this.getAttribute("priority")?.toLowerCase();
+    return PRIORITIES.find((priority) => priority === value) ?? "auto";
   }
 
-  set symbol(value: string) {
-    this.setAttribute("symbol", value);
-  }
-
-  get priority(): string {
-    const value = this.getAttribute("priority") ?? "";
-    return PRIORITIES.has(value) ? value : "standard";
-  }
-
-  set priority(value: string) {
-    this.setAttribute("priority", value);
-  }
-
-  get disabled(): boolean {
-    return this.hasAttribute("disabled");
-  }
-
-  set disabled(value: boolean) {
-    this.toggleAttribute("disabled", value);
-  }
-
-  get placement(): "leading" | "trailing" {
-    return this.slot === "leading" ? "leading" : "trailing";
+  set priority(value: string | null) {
+    writeAttribute(this, "priority", value);
   }
 
   connectedCallback(): void {
+    upgrade(this);
     if (!this.hasAttribute("role")) this.setAttribute("role", "button");
     this.#syncDisabled();
   }
 
-  attributeChangedCallback(name: string): void {
-    if (name === "disabled") this.#syncDisabled();
+  attributeChangedCallback(): void {
+    this.#syncDisabled();
   }
 }
 
@@ -89,7 +82,7 @@ export class NvNavigationBar extends NativeElement<NavigationBarSpec> {
   static override readonly props = { heading: "", subheading: "" };
 
   static override get observedAttributes(): Array<string> {
-    return [...super.observedAttributes, "back-hidden"];
+    return [...super.observedAttributes, "backhidden"];
   }
 
   readonly #observer: MutationObserver | null =
@@ -109,6 +102,7 @@ export class NvNavigationBar extends NativeElement<NavigationBarSpec> {
 
   declare heading: string;
   declare subheading: string;
+  declare backHidden: boolean;
 
   constructor() {
     super();
@@ -121,19 +115,16 @@ export class NvNavigationBar extends NativeElement<NavigationBarSpec> {
     this.updated(null);
   }
 
+  #goBack(): void {
+    const event = new Event("back", { cancelable: true });
+    if (this.dispatchEvent(event)) history.back();
+  }
+
   #isBackShown(): boolean {
     return !this.backHidden && canGoBack();
   }
 
-  get backHidden(): boolean {
-    return this.hasAttribute("back-hidden");
-  }
-
-  set backHidden(value: boolean) {
-    this.toggleAttribute("back-hidden", value);
-  }
-
-  get barItems(): Array<NvBarItem> {
+  #items(): Array<NvBarItem> {
     return [...this.children].filter(
       (child): child is NvBarItem => child instanceof NvBarItem,
     );
@@ -169,20 +160,15 @@ export class NvNavigationBar extends NativeElement<NavigationBarSpec> {
     next: string | null,
   ): void {
     super.attributeChangedCallback(name, previous, next);
-    if (name === "back-hidden" && previous !== next) this.#changed();
-  }
-
-  goBack(): void {
-    const event = new Event("back", { cancelable: true });
-    if (this.dispatchEvent(event)) history.back();
+    if (name === "backhidden" && previous !== next) this.#changed();
   }
 
   protected override viewProps(): Partial<ViewProps<NavigationBarSpec>> {
-    const items: Array<BarItem> = Array.from(this.barItems, (item, id) => ({
+    const items: Array<BarItem> = Array.from(this.#items(), (item, id) => ({
       id,
       title: item.textContent.trim(),
       symbol: item.symbol,
-      placement: item.placement,
+      placement: item.slot === "leading" ? "leading" : "trailing",
       priority: item.priority,
       disabled: item.disabled,
     }));
@@ -190,11 +176,11 @@ export class NvNavigationBar extends NativeElement<NavigationBarSpec> {
       back: this.#isBackShown(),
       items,
       onitem: ({ id }) => {
-        const item = this.barItems[id];
+        const item = this.#items()[id];
         if (item != null && !item.disabled) item.click();
       },
       onback: () => {
-        this.goBack();
+        this.#goBack();
       },
     };
   }
@@ -208,7 +194,7 @@ export class NvNavigationBar extends NativeElement<NavigationBarSpec> {
     back.part.add("back");
     back.textContent = "Back";
     back.addEventListener("click", () => {
-      this.goBack();
+      this.#goBack();
     });
     const leading = document.createElement("div");
     leading.part.add("leading");
@@ -251,6 +237,8 @@ export class NvNavigationBar extends NativeElement<NavigationBarSpec> {
   }
 }
 
+reflect(NvBarItem, { symbol: "", priority: "", disabled: false });
+reflect(NvNavigationBar, { backHidden: false });
 define("nv-bar-item", NvBarItem);
 define("nv-navigation-bar", NvNavigationBar);
 

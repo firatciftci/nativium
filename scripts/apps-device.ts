@@ -296,7 +296,7 @@ function reads(pattern: RegExp): Step {
   return { name: `the screen reader reads ${pattern}`, check: isRead };
 }
 
-const SETTLED = `![...document.querySelectorAll("nv-dialog, nv-alert-dialog, nv-sheet, nv-popover, nv-tooltip, nv-link-preview")].some((each) => each.shadowRoot?.querySelector("[data-nativium-surface]") != null)`;
+const SETTLED = `![...document.querySelectorAll("nv-dialog, nv-alertdialog, nv-sheet, nv-popover, nv-tooltip, nv-link-preview")].some((each) => each.shadowRoot?.querySelector("[data-nativium-surface]") != null)`;
 
 const settles: Step = {
   name: "every surface closes",
@@ -401,7 +401,7 @@ const SAMPLES = [0.25, 0.5, 0.75].map((x) => [x, 0.3] as const);
 
 async function isShaded(target: Target): Promise<boolean> {
   await target.read(
-    `(() => { scrollTo(0, 0); const style = document.createElement("style"); style.className = "shade-check"; style.textContent = "#snaps::part(dialog)::backdrop { background-color: rgb(${SHADE.slice(0, 3).join(" ")} / ${SHADE[3]}) }"; document.head.append(style); document.querySelector("#snaps").setAttribute("backdrop-from", "0"); return 1; })()`,
+    `(() => { scrollTo(0, 0); const style = document.createElement("style"); style.className = "shade-check"; style.textContent = "#snaps::part(dialog)::backdrop { background-color: rgb(${SHADE.slice(0, 3).join(" ")} / ${SHADE[3]}) }"; document.head.append(style); document.querySelector("#snaps").setAttribute("backdropfrom", "148px"); return 1; })()`,
   );
   await delay(500);
   const before = screen();
@@ -432,7 +432,7 @@ async function isShaded(target: Target): Promise<boolean> {
     if (hasShade) break;
   }
   await target.read(
-    'document.querySelector("#snaps").close(), document.querySelector(".shade-check").remove(), document.querySelector("#snaps").removeAttribute("backdrop-from"), 1',
+    'document.querySelector("#snaps").close(), document.querySelector(".shade-check").remove(), document.querySelector("#snaps").removeAttribute("backdropfrom"), 1',
   );
   if (!hasShade)
     say(
@@ -1991,13 +1991,13 @@ const APPS: Record<string, App> = {
             settles,
             holds(
               "#autosave",
-              'document.querySelector("nv-tooltip").shadowRoot.querySelector("[part=popover]").dataset.nativiumSurface ?? "none"',
+              'document.querySelector("nv-tooltip").shadowRoot.querySelector("[part=tooltip]").dataset.nativiumSurface ?? "none"',
               "fit",
             ),
             reads(/Changes save automatically/),
             acts(
               ["eval", 'document.querySelector("nv-tooltip").open = false'],
-              'document.querySelector("nv-tooltip").shadowRoot.querySelector("[part=popover]").dataset.nativiumSurface ?? "none"',
+              'document.querySelector("nv-tooltip").shadowRoot.querySelector("[part=tooltip]").dataset.nativiumSurface ?? "none"',
               "none",
             ),
             settles,
