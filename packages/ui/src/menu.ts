@@ -88,6 +88,8 @@ export class MenuBase extends NativeElement<Menu> {
   #isReflecting = false;
   #pressedOpen: boolean | null = null;
   #isSub = false;
+  #toggledFrom: "closed" | "open" | null = null;
+  #toggling: ReturnType<typeof setTimeout> | null = null;
 
   declare open: boolean;
   declare htmlFor: string;
@@ -174,20 +176,53 @@ export class MenuBase extends NativeElement<Menu> {
     this.#untrack = trackView(this.#tracked);
   }
 
+  #announce(isOpening: boolean): boolean {
+    const oldState = isOpening ? "closed" : "open";
+    const newState = isOpening ? "open" : "closed";
+    const before = new ToggleEvent("beforetoggle", {
+      oldState,
+      newState,
+      cancelable: isOpening,
+    });
+    if (!this.dispatchEvent(before) || this.open !== isOpening) return false;
+    this.#toggledFrom ??= oldState;
+    if (this.#toggling != null) clearTimeout(this.#toggling);
+    this.#toggling = setTimeout(() => {
+      const from = this.#toggledFrom ?? oldState;
+      this.#toggling = null;
+      this.#toggledFrom = null;
+      this.dispatchEvent(
+        new ToggleEvent("toggle", { oldState: from, newState }),
+      );
+    }, 0);
+    return true;
+  }
+
+  #opened(): boolean {
+    if (!this.#announce(true)) {
+      this.#reflect(false);
+      return false;
+    }
+    this.#isShown = true;
+    this.#raise();
+    return true;
+  }
+
   #closed(): void {
+    if (!this.#isShown) return;
     this.#isShown = false;
     this.#reflect(false);
+    this.#announce(false);
   }
 
   #sync(): void {
     if (!this.isConnected) return;
     if (this.#isNativeMenu()) {
       if (this.open === this.#isShown) return;
-      this.#isShown = this.open;
-      if (this.open) {
-        this.#raise();
-        this.methods?.show(this.#items());
-      } else this.methods?.dismiss();
+      if (!this.open) {
+        this.methods?.dismiss();
+        this.#closed();
+      } else if (this.#opened()) this.methods?.show(this.#items());
       return;
     }
     const isShown = this.#surface.matches(":popover-open");
@@ -376,7 +411,7 @@ export class MenuBase extends NativeElement<Menu> {
         event.stopImmediatePropagation();
         return;
       }
-      if (!isContext) this.open = !wasOpen;
+      if (!isContext && !this.matches(":disabled")) this.open = !wasOpen;
     });
     on("contextmenu", (event) => {
       if (!isContext) return;
@@ -426,10 +461,8 @@ export class MenuBase extends NativeElement<Menu> {
       anchor: this.#isSub ? null : this.#anchor,
       mode: this.mode(),
       onrequest: () => {
-        this.#isShown = true;
-        this.#raise();
         this.#reflect(true);
-        return this.#items();
+        return this.#isShown || this.#opened() ? this.#items() : [];
       },
       onselect: ({ id }) => {
         const element = find(this, id);

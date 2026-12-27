@@ -439,7 +439,7 @@ export class HeadlessNatives implements HeadlessNativeTools {
       userDismiss: (reason: string) => this.dismiss(view.handle, reason),
       show: (items: Array<MenuItem>) => {
         view.items = nest(items);
-        if (view.phase !== "idle") return;
+        if (view.phase === "presented") return;
         view.phase = "presented";
         this.raise(view);
       },
@@ -609,6 +609,7 @@ export class HeadlessNatives implements HeadlessNativeTools {
     const items = view.emit("request", undefined) as
       | Array<MenuItem>
       | undefined;
+    if (items?.length === 0) return;
     view.items = items == null ? null : nest(items);
     view.phase = "presented";
     this.raise(view);

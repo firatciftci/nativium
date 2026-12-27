@@ -68,7 +68,7 @@ internal class SnMenuView(context: Context, private val events: SnMenuEvents) : 
   }
 
   private fun dismissed() {
-    handler.post { if (!isClosed) events.dismissed() }
+    handler.post { if (!isClosed && !isOpen) events.dismissed() }
   }
 
   private fun theme(): Context {
@@ -88,7 +88,7 @@ internal class SnMenuView(context: Context, private val events: SnMenuEvents) : 
 
   private fun open(at: IntArray?) {
     if (popup != null || isClosed) return
-    items = events.request() ?: return
+    items = events.request()?.ifEmpty { null } ?: return
     if (isClosed) return
     showMenu(at)
   }

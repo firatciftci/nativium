@@ -118,3 +118,22 @@ it("toggles several values as native checkbox items and stays open", () => {
   ) as HTMLFormElement;
   expect(new FormData(form).getAll("toppings")).toEqual(["Honey"]);
 });
+
+it("stays closed when its button is tapped while it's disabled, by itself or by its fieldset", () => {
+  const app = open();
+  const select = selectOf(app, "city");
+  const trigger = app.find((element) => element.id === "city");
+  select.disabled = true;
+  app.tap(trigger);
+  expect([select.open, app.surfaces()]).toEqual([false, []]);
+  select.disabled = false;
+  const fieldset = document.createElement("fieldset");
+  fieldset.disabled = true;
+  select.replaceWith(fieldset);
+  fieldset.append(select);
+  app.tap(trigger);
+  expect([select.open, app.surfaces()]).toEqual([false, []]);
+  fieldset.disabled = false;
+  app.tap(trigger);
+  expect([select.open, app.surfaces().length]).toEqual([true, 1]);
+});

@@ -57,6 +57,18 @@ it("opens on its selected option and picks another with the keyboard", async () 
   });
 });
 
+it("stays closed when its button is clicked while it's disabled", async () => {
+  for (const isDisabled of [true, false]) {
+    await page.evaluate((value) => {
+      const select = document.querySelector("nv-select");
+      if (select != null) select.disabled = value;
+    }, isDisabled);
+    await page.locator("#city").click();
+    expect(await state()).toMatchObject({ open: !isDisabled });
+  }
+  await page.keyboard.press("Escape");
+});
+
 it("is missing a value until someone chooses one, when it's required", async () => {
   const states = await page.evaluate(() => {
     document.body.innerHTML = `<form><nv-select name="size" required>

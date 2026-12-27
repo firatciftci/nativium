@@ -1942,12 +1942,24 @@ const APPS: Record<string, App> = {
       ...(isPhone
         ? [
             settles,
+            acts(
+              [
+                "eval",
+                'globalThis.menuEvents = []; for (const type of ["beforetoggle", "toggle"]) document.querySelector("nv-menu[for=options]").addEventListener(type, (event) => { menuEvents.push([type, event.newState].join(" ")); })',
+              ],
+              "menuEvents.length",
+              "0",
+            ),
             opensOptions,
             ...(platform === "android" ? [reads(/Profile/)] : []),
             picks("Profile", text(".status"), "Last action: Opened profile"),
             shows(
               'document.querySelector("nv-menu[for=options]").open',
               "false",
+            ),
+            shows(
+              "menuEvents.join()",
+              "beforetoggle open,toggle open,beforetoggle closed,toggle closed",
             ),
             settles,
             opensOptions,
@@ -1968,6 +1980,38 @@ const APPS: Record<string, App> = {
             opensOptions,
             picks("Email", text(".status"), "Last action: Shared by email"),
             settles,
+            opensOptions,
+            {
+              ...acts(
+                [
+                  "eval",
+                  'for (const isOpen of [false, true]) document.querySelector("nv-menu[for=options]").open = isOpen',
+                ],
+                'document.querySelector("nv-menu[for=options]").open',
+                "true",
+              ),
+              name: "a menu closed and opened again in one task stays open",
+            },
+            picks("Bold", text(".formatting"), "Bold: off, size: large"),
+            picks("Medium", text(".formatting"), "Bold: off, size: medium"),
+            settles,
+            acts(
+              [
+                "eval",
+                'document.querySelector("nv-menu[for=press-area]").addEventListener("beforetoggle", (event) => { event.preventDefault(); globalThis.isMenuCanceled = true; }, { once: true })',
+              ],
+              "globalThis.isMenuCanceled ?? false",
+              "false",
+            ),
+            {
+              ...holds(
+                "#press-area",
+                '[globalThis.isMenuCanceled, document.querySelector("nv-menu[for=press-area]").open].join(" ")',
+                "true false",
+              ),
+              name: "a context menu whose beforetoggle is canceled stays closed",
+            },
+            settles,
             holds(
               "#press-area",
               'document.querySelector("nv-menu[for=press-area]").open',
@@ -1975,6 +2019,24 @@ const APPS: Record<string, App> = {
             ),
             picks("Copy", text(".status"), "Last action: Copied"),
             settles,
+            acts(
+              ["eval", 'document.querySelector("nv-select").disabled = true'],
+              'document.querySelector("nv-select").matches(":disabled")',
+              "true",
+            ),
+            {
+              ...acts(
+                ["tap", "#city"],
+                'document.querySelector("nv-select").open',
+                "false",
+              ),
+              name: "a disabled select stays closed",
+            },
+            acts(
+              ["eval", 'document.querySelector("nv-select").disabled = false'],
+              'document.querySelector("nv-select").matches(":disabled")',
+              "false",
+            ),
             acts(
               ["tap", "#city"],
               'document.querySelector("nv-select").open',

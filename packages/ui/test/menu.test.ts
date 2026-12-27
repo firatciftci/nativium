@@ -206,3 +206,94 @@ it("opens a context menu from a long press", () => {
   app.select("Rename");
   expect(log).toEqual(["click:Rename"]);
 });
+
+function toggles(menu: Element): void {
+  for (const type of ["beforetoggle", "toggle"])
+    menu.addEventListener(type, (event) => {
+      if (event instanceof ToggleEvent)
+        log.push(`${type}:${event.oldState}-${event.newState}`);
+    });
+}
+
+it.each(["", "nv-menu { appearance: base; }"])(
+  "fires beforetoggle and toggle as it opens and closes, with the style %j",
+  async (style) => {
+    const app = open(style);
+    const menu = app.find((element) => element.localName === "nv-menu");
+    toggles(menu);
+    const tick = async (): Promise<void> => {
+      app.settle();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      app.settle();
+    };
+    app.tap(app.find((element) => element.id === "options"));
+    await tick();
+    menu.toggleAttribute("open", false);
+    await tick();
+    expect(log).toEqual([
+      "beforetoggle:closed-open",
+      "toggle:closed-open",
+      "beforetoggle:open-closed",
+      "toggle:open-closed",
+    ]);
+    log.length = 0;
+    for (const isOpen of [true, false, true])
+      menu.toggleAttribute("open", isOpen);
+    await tick();
+    expect(log).toEqual([
+      "beforetoggle:closed-open",
+      "beforetoggle:open-closed",
+      "beforetoggle:closed-open",
+      "toggle:closed-open",
+    ]);
+  },
+);
+
+it("fires them when the user picks an item or dismisses a native menu, and opens nothing when beforetoggle is canceled", async () => {
+  const app = open();
+  const menu = app.find((element) => element.localName === "nv-menu");
+  const context = app.find((element) => element.hasAttribute("context"));
+  const tick = async (): Promise<void> => {
+    app.settle();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  };
+  const button = app.find((element) => element.id === "options");
+  const saved = app.find((element) => element.id === "saved");
+  toggles(menu);
+  toggles(context);
+  app.tap(button);
+  await tick();
+  log.length = 0;
+  app.select("Mail");
+  await tick();
+  expect(log).toEqual([
+    "click:Mail",
+    "beforetoggle:open-closed",
+    "toggle:open-closed",
+  ]);
+  log.length = 0;
+  app.longPress(saved);
+  await tick();
+  app.dismiss();
+  await tick();
+  expect(log).toEqual([
+    "beforetoggle:closed-open",
+    "toggle:closed-open",
+    "beforetoggle:open-closed",
+    "toggle:open-closed",
+  ]);
+  for (const each of [menu, context])
+    each.addEventListener("beforetoggle", (event) => {
+      event.preventDefault();
+    });
+  log.length = 0;
+  app.tap(button);
+  app.longPress(saved);
+  await tick();
+  expect(app.surfaces()).toEqual([]);
+  expect([menu, context].map((each) => each.hasAttribute("open"))).toEqual([
+    false,
+    false,
+  ]);
+  expect(log).toEqual(["beforetoggle:closed-open", "beforetoggle:closed-open"]);
+});

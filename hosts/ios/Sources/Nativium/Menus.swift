@@ -121,7 +121,7 @@ final class SnMenuView: UIView, SnMenuViewSpec, NativeFrameObserver, NativePrese
       items = pending
       self.pending = nil
     } else {
-      guard let entries = events.request() else { return nil }
+      guard let entries = events.request(), !entries.isEmpty else { return nil }
       items = entries
     }
     isShowing = true
