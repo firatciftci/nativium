@@ -21,10 +21,11 @@ const TOKEN = Symbol("launch");
 const params = slotted<Params>();
 const queues = slotted<{ consumer: Consumer | null }>();
 const pending: Array<LaunchParams> = [];
-const state: { queue: LaunchQueue | null; off: (() => void) | null } = {
-  queue: null,
-  off: null,
-};
+const state: {
+  queue: LaunchQueue | null;
+  off: (() => void) | null;
+  taken: Promise<Array<LaunchRecord>>;
+} = { queue: null, off: null, taken: Promise.resolve([]) };
 
 export class LaunchParams {
   constructor(token?: symbol, values?: Params) {
@@ -191,10 +192,21 @@ async function launched(
   }
 }
 
+export async function didLaunchAt(href: string): Promise<boolean> {
+  const records = await state.taken;
+  const record = records.at(-1);
+  const url = record?.isLink === true ? URL.parse(record.url) : null;
+  if (url == null) return false;
+  url.username = "";
+  url.password = "";
+  return url.href === href;
+}
+
 export function installLaunch(): Record<string, unknown> {
   state.queue = null;
   state.off?.();
   state.off = null;
+  state.taken = Promise.resolve([]);
   pending.length = 0;
   Object.defineProperty(globalThis, "launchQueue", {
     get: launchQueue,
@@ -205,7 +217,8 @@ export function installLaunch(): Record<string, unknown> {
     state.off = Native.on("focused", (record) => {
       void launched(record, true);
     });
-    void Native.take()
+    state.taken = Native.take();
+    void state.taken
       .then(async (records) => {
         for (const record of records) await launched(record);
       })

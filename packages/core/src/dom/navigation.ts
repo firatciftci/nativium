@@ -51,7 +51,14 @@ import {
 } from "#web/events";
 import { idl, slotted } from "#web/idl";
 import { fromCodeUnits } from "#web/keys";
-import { answers, ask, canStartAtOnce, elsewhere, placeOf } from "#web/load";
+import {
+  answers,
+  ask,
+  canStartAtOnce,
+  elsewhere,
+  engine,
+  placeOf,
+} from "#web/load";
 import { navigationTiming } from "#web/performance";
 import { beforeActivation, isPrerendering } from "#web/prerender";
 import { urlChanged } from "#web/rendering";
@@ -190,7 +197,10 @@ function connected(): Host {
 
 function initialURL(): URL {
   const host = nativeHost();
-  return new URL(host?.url ?? host?.baseURL ?? "about:blank");
+  const url = new URL(host?.url ?? host?.baseURL ?? "about:blank");
+  url.username = "";
+  url.password = "";
+  return url;
 }
 
 function withoutHash(url: URL): string {
@@ -2791,7 +2801,7 @@ function topSession(): SessionHistory {
   return session;
 }
 
-function leaveTopPage(url: URL): void {
+export function leaveTopPage(url: URL): void {
   if (/^https?:$/u.test(url.protocol)) dropPrerendered();
   leaveApp(url, (arrival) => {
     dropPrerendered();
@@ -2867,6 +2877,13 @@ export function settleServerEntry(url: URL, isShown: boolean): void {
     history.replaceState(history.state, "", url);
   session.current.isServed = isShown;
   session.save();
+}
+
+export function openAt(home: string): void {
+  engine.home = home;
+  const { pathname, search, hash } = session.current.url;
+  if (pathname === "/")
+    history.replaceState(history.state, "", home + search + hash);
 }
 
 export function installNavigation(): void {

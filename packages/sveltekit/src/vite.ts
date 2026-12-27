@@ -2,7 +2,7 @@ import type { Integration } from "@nativium/vite/integration";
 import type { Plugin } from "vite";
 import { svelteIntegration } from "@nativium/svelte/internal/vite";
 import { previewOrigin, restrict, scoped } from "@nativium/vite/integration";
-import { cpSync, existsSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, globSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { cwd } from "node:process";
@@ -52,12 +52,46 @@ function lazy(modules: Record<string, string>): string {
     .join(", ");
 }
 
+function partsOf(id: string): Array<string> {
+  return id.split("/").filter((part) => part !== "" && !/^\(.*\)$/u.test(part));
+}
+
+function isOpen(part = ""): boolean {
+  return part.includes("[[") || part.includes("[...");
+}
+
+function canBothMatch(page: Array<string>, handler: Array<string>): boolean {
+  for (const [index, part] of page.entries()) {
+    const other = handler[index];
+    if (isOpen(part) || isOpen(other)) return true;
+    if (other == null) return false;
+    if (part !== other && !part.includes("[") && !other.includes("["))
+      return false;
+  }
+  return page.length === handler.length || isOpen(handler[page.length]);
+}
+
+function sharedPages(folder: string): Array<string> {
+  const routes = (pattern: string): Array<string> =>
+    globSync(pattern, { cwd: folder }).map(
+      (file) => `/${normalizePath(path.dirname(file)).replace(/^\.$/u, "")}`,
+    );
+  const pages = new Set(routes("**/+page*.{svelte,js,ts}"));
+  const handlers = routes("**/+server.{js,ts}").filter((id) => !pages.has(id));
+  return [...pages].filter(
+    (page) =>
+      page.includes("[") &&
+      handlers.some((handler) => canBothMatch(partsOf(page), partsOf(handler))),
+  );
+}
+
 function entryPlugin(kit: Kit): Plugin {
   let root = "";
   let client = "";
   let generated = "";
   let files: Array<string> = [];
   let appTemplate = "";
+  let routes = "";
   let isBuild = false;
   return {
     name: "nativium:kit-entry",
@@ -78,6 +112,7 @@ function entryPlugin(kit: Kit): Plugin {
         path.join(outDir, "output", "prerendered", "dependencies"),
         path.resolve(resolved.root, config.files.assets),
       ];
+      routes = path.resolve(resolved.root, config.files.routes);
       appTemplate = path.resolve(
         resolved.root,
         config.files.appTemplate ?? path.join(config.files.src, "app.html"),
@@ -132,13 +167,14 @@ function entryPlugin(kit: Kit): Plugin {
         assets: config.paths.assets,
         version: config.version.name,
         appDir: config.appDir,
+        shared: sharedPages(routes),
         template: templateOf(readFileSync(appTemplate, "utf8")),
       };
       return [
         ...(isBuild ? [] : ['import "/@vite/client";']),
         `import { init, start } from ${JSON.stringify(path.posix.join(root, "src/runtime/client/entry.js"))};`,
         `import { startKit } from ${JSON.stringify(START)};`,
-        `void startKit({ init, start, ${lazy({ app, client, state: path.posix.join(root, "src/runtime/app/state/client.svelte.js"), forms: path.posix.join(root, "src/runtime/app/forms/shared.js") })} }, ${JSON.stringify(payload)});`,
+        `void startKit({ init, start, ${lazy({ app, client, parse: path.posix.join(root, "src/runtime/client/parse.js"), state: path.posix.join(root, "src/runtime/app/state/client.svelte.js"), forms: path.posix.join(root, "src/runtime/app/forms/shared.js") })} }, ${JSON.stringify(payload)});`,
       ].join("\n");
     },
   };

@@ -99,9 +99,6 @@ export async function startReactRouter(
   modules: Modules,
   { manifest, pages, basename, ssr: isServerRendered, future }: Payload,
 ): Promise<void> {
-  if (await didShowServerPage("__reactRouterContext", { canReadForms: true }))
-    return;
-  registerModules(modules);
   const isSpaMode = !isServerRendered;
   const routeModules: RouteModules = {};
   const table = createClientRoutes(
@@ -111,6 +108,19 @@ export async function startReactRouter(
     isServerRendered,
     isSpaMode,
   );
+  const page = ({ pathname }: URL): string | null => {
+    const found = matchRoutes(table, pathname, basename) ?? [];
+    return pages.includes(found.at(-1)?.route.id ?? "")
+      ? found.map(({ route }) => route.path ?? "").join("/")
+      : null;
+  };
+  if (
+    await didShowServerPage("__reactRouterContext", page, {
+      canReadForms: true,
+    })
+  )
+    return;
+  registerModules(modules);
   const matched = matchRoutes(table, location, basename);
   await Promise.all(
     (matched?.map(({ route }) => route.id) ?? ["root"]).map(async (id) => {
@@ -193,12 +203,7 @@ export async function startReactRouter(
     match: ({ pathname }) => pathname.endsWith(".data"),
     types: ["text/x-script"],
     headers: /^x-remix-/u,
-    page: ({ pathname }) => {
-      const found = matchRoutes(table, pathname, basename) ?? [];
-      return pages.includes(found.at(-1)?.route.id ?? "")
-        ? found.map(({ route }) => route.path ?? "").join("/")
-        : null;
-    },
+    page,
     pages: () => pages.map((id) => addressOf(id, manifest.routes, basename)),
     pageData: ({ pathname }) =>
       pathname.endsWith("/") ? `${pathname}_.data` : `${pathname}.data`,

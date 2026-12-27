@@ -1,9 +1,12 @@
 import { serverData } from "@nativium/core/integration";
 import {
+  didOpenFirstPage,
   didShowServerPage,
   holdTo,
   loadAppPage,
+  settleLink,
   showPage,
+  takeLinkAnswer,
 } from "@nativium/core/internal/navigation";
 
 type Props = Record<string, unknown>;
@@ -337,6 +340,7 @@ export async function start({
     else if (found.kind === "page" && found.data.isFallback !== true)
       await render(await pages(), found, isCurrent);
   });
+  await settleLink();
   const found = await find(requests, app != null, isTrusted);
   if (found.kind === "outside") {
     location.assign(found.url);
@@ -383,15 +387,28 @@ async function didLeave(request: typeof fetch): Promise<boolean> {
   return true;
 }
 
-export function showServedPages(isTrusted: boolean): void {
+export function showServedPages(isTrusted: boolean, base: string): void {
   const network = fetch;
   let isStarting = true;
   const shown: typeof fetch = async (input, init) => {
     if (!isStarting || new Headers(init?.headers).get("rsc") !== "1")
       return network(input, init);
     isStarting = false;
-    if (await didShowServerPage("vinext.navigationRuntime"))
+    const { href } = location;
+    const isShown = await didShowServerPage(
+      "vinext.navigationRuntime",
+      async (url) => pageOf(url, base),
+    );
+    if (isShown) return new Promise<never>(() => {});
+    const answer = takeLinkAnswer();
+    if (answer != null) {
+      void showOther(answer);
       return new Promise<never>(() => {});
+    }
+    if (didOpenFirstPage() || location.href !== href) {
+      location.reload();
+      return new Promise<never>(() => {});
+    }
     let response: Response;
     try {
       response = await network(input, init);
@@ -431,18 +448,26 @@ function segmentsOf({ pathname }: URL, base: string): Array<string> | null {
     : null;
 }
 
+function rankOf(part: string): string {
+  if (!part.startsWith(":")) return "0";
+  return /[*+]$/u.test(part) ? "2" : "1";
+}
+
 function patternFor(
   segments: Array<string>,
   routes: Iterable<Route>,
 ): string | null {
-  let found: string | null = null;
+  let best: { rank: string; pattern: string | null } | null = null;
   for (const { patternParts, pageId } of routes) {
     if (!isMatch(patternParts, segments)) continue;
-    const pattern = `/${patternParts.join("/")}`;
-    if (!pattern.includes(":")) return pageId == null ? null : pattern;
-    if (pageId != null) found = pattern;
+    const rank = patternParts.map((part) => rankOf(part)).join("");
+    if (best == null || rank < best.rank)
+      best = {
+        rank,
+        pattern: pageId == null ? null : `/${patternParts.join("/")}`,
+      };
   }
-  return found;
+  return best?.pattern ?? null;
 }
 
 function routeOfFile(pageId: string): Route {

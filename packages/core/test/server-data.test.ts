@@ -873,8 +873,8 @@ it("tells which addresses are the app's own pages from the patterns that the fra
         "fixed",
         "parametric",
         "parametric",
-        "parametric",
-        "parametric",
+        "catch-all",
+        "catch-all",
         null,
       ]);
     }

@@ -854,6 +854,7 @@ export interface HeadlessLaunch {
     options?: {
       files?: Array<HeadlessLaunchFile>;
       share?: { title?: string; text?: string; target: object } | null;
+      isLink?: boolean;
     },
   ): HeadlessLaunchRecord;
   focus(record: HeadlessLaunchRecord): void;
@@ -885,6 +886,7 @@ A launch record built by `app.launches.record()`. `files` lists the launched fil
 export type HeadlessLaunchRecord = {
   url: string;
   isShare: boolean;
+  isLink: boolean;
   title: string;
   text: string;
   files: Array<HeadlessLaunchFile>;

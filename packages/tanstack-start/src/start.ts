@@ -69,8 +69,18 @@ function onGlobal<Value>(
   });
 }
 
-export async function startTanStack(): Promise<void> {
-  if (await didShowServerPage("$_TSR")) return;
+function pageOf(router: Router | null, { pathname }: URL): string | null {
+  const route = router?.getMatchedRoutes(pathname)[2];
+  return route != null && isPage(route) ? route.fullPath : null;
+}
+
+export async function startTanStack(
+  routes: () => Promise<Router>,
+): Promise<void> {
+  const isShown = await didShowServerPage("$_TSR", async (url) =>
+    pageOf(await routes(), url),
+  );
+  if (isShown) return;
   Reflect.set(globalThis, "$_TSR", {
     router: { matches: [] },
     buffer: [],
@@ -100,10 +110,7 @@ export async function startTanStack(): Promise<void> {
     match: (_, headers) => running.pageFetch && headers.has("x-tsr-serverfn"),
     types: ["application/json"],
     headers: /^x-tss-/u,
-    page: ({ pathname }) => {
-      const route = router?.getMatchedRoutes(pathname)[2];
-      return route != null && isPage(route) ? route.fullPath : null;
-    },
+    page: (url) => pageOf(router, url),
     pages: () =>
       Object.values(router?.routesById ?? {})
         .filter((route) => isPage(route))

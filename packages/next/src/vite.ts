@@ -121,7 +121,7 @@ function modulesOf(
     [SETUP]: [
       'import { showServedPages } from "@nativium/next/start";',
       ...address,
-      `showServedPages(${trusted});`,
+      `showServedPages(${trusted}, ${BASE});`,
       "globalThis.__webpack_chunk_load__ = async () => {};",
       'document.documentElement.id = "__next_error__";',
     ],

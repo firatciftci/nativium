@@ -9,6 +9,7 @@ import {
   admit,
   answers,
   ask,
+  askAtLaunch,
   engine,
   load,
   loadAppPage,
@@ -148,19 +149,23 @@ const ANSWERS = {
 async function landing(
   page: Page | null | typeof engine.pageAt,
   answer: keyof typeof ANSWERS,
-): Promise<[landing: Landing, requests: number]> {
+  isLaunch = false,
+): Promise<[landing: Landing | null, requests: number]> {
   const { pageAt } = engine;
   const { current } = browserFetch;
   const fetched = vi.fn(ANSWERS[answer]);
   engine.pageAt = typeof page === "function" ? page : () => page;
   browserFetch.current = fetched;
+  const url = new URL(`${APP}/page`);
   try {
-    const found = await ask({
-      url: new URL(`${APP}/page`),
-      initiator: sourceOf(document),
-      body: null,
-      signal: new AbortController().signal,
-    });
+    const found = isLaunch
+      ? await askAtLaunch(url)
+      : await ask({
+          url,
+          initiator: sourceOf(document),
+          body: null,
+          signal: new AbortController().signal,
+        });
     return [found, fetched.mock.calls.length];
   } finally {
     engine.pageAt = pageAt;
@@ -249,6 +254,37 @@ it("stays on the page when the answer has no content", async () => {
     { kind: "stay", isFailed: false },
     1,
   ]);
+});
+
+it("asks the server about a link only when the build has no page for it or only a catch-all, and not without a connection", async () => {
+  for (const page of ["fixed", "parametric"] as const)
+    expect(await landing(page, "page", true)).toEqual([null, 0]);
+  for (const page of ["catch-all", null] as const)
+    expect(await landing(page, "page", true)).toMatchObject([
+      { kind: "start", answer: { status: 200 } },
+      1,
+    ]);
+  const isOnline = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  try {
+    expect(await landing("catch-all", "page", true)).toEqual([null, 0]);
+    expect(await landing(null, "page", true)).toEqual([
+      { kind: "stay", isFailed: true },
+      0,
+    ]);
+  } finally {
+    isOnline.mockRestore();
+  }
+});
+
+it("asks the server about a link once and starts without it after 10 seconds", async () => {
+  vi.useFakeTimers();
+  try {
+    const waiting = landing("catch-all", "never", true);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await waiting).toEqual([{ kind: "stay", isFailed: true }, 1]);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 const MARK = "__web_build";

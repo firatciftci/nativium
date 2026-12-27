@@ -94,6 +94,7 @@ const REPORTING = modulePath("web/crash-reporting");
 const UNDECLARED_ENDPOINTS = 'const REPORTING_ENDPOINTS = "";';
 const UNDECLARED_DOCUMENT_POLICY = 'const DOCUMENT_POLICY = "";';
 const DOM = modulePath("dom/index");
+const NAVIGATION = modulePath("dom/navigation");
 const STYLESHEET = modulePath("dom/stylesheet");
 const IMPORTED_STYLES = modulePath("dom/imported-styles");
 const SHEET_HREF = "__NATIVIUM_SHEET_HREF__";
@@ -492,7 +493,7 @@ function nativeSource(source: Source): Array<Plugin> {
           const address = resolved == null ? "/" : source.addressOf(resolved);
           return address === "/"
             ? ""
-            : `if (location.pathname === "/") history.replaceState(history.state, "", ${JSON.stringify(address)} + location.search + location.hash);`;
+            : `import { openAt } from ${JSON.stringify(NAVIGATION)};\nopenAt(${JSON.stringify(address)});`;
         }
         if (id !== `\0${DOCUMENT_MODULE}`) return null;
         if (!existsSync(page)) return "";

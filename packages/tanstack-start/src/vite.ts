@@ -49,7 +49,7 @@ function entryPlugin(): Plugin {
       return [
         ...(isBuild ? [] : ['import "/@vite/client";', `import "${REFRESH}";`]),
         `import { startTanStack } from ${JSON.stringify(START)};`,
-        "void startTanStack();",
+        'void startTanStack(async () => (await import("#tanstack-router-entry")).getRouter());',
       ].join("\n");
     },
   };

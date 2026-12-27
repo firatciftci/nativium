@@ -50,7 +50,8 @@ open class NativiumAppDelegate: UIResponder, UIApplicationDelegate {
   }
 
   open func application(_ application: UIApplication, didDiscardSceneSessions sessions: Set<UISceneSession>) {
-    for session in sessions { Restoration.discard(session.persistentIdentifier) }
+    let open = Set(application.connectedScenes.map(\.session.persistentIdentifier))
+    for id in sessions.map(\.persistentIdentifier) where !open.contains(id) { Restoration.discard(id) }
   }
 }
 
@@ -62,12 +63,12 @@ public final class NativiumSceneDelegate: UIResponder, UIWindowSceneDelegate {
   ) {
     guard let scene = scene as? UIWindowScene else { return }
     let window = UIWindow(windowScene: scene)
-    let launch =
-      options.urlContexts.first?.url ?? options.userActivities.lazy.compactMap(\.webpageURL).first
-      ?? options.shortcutItem.flatMap { URL(string: $0.type) }
+    let link = options.urlContexts.first?.url ?? options.userActivities.lazy.compactMap(\.webpageURL).first
+    let launch = link ?? options.shortcutItem.flatMap { URL(string: $0.type) }
     let isRestoring = launch == nil && session.stateRestorationActivity?.activityType == Restoration.activityType
     window.rootViewController = NativiumNavigationController(
-      root: NativiumViewController(launch: launch, isRestoring: isRestoring, window: session.persistentIdentifier))
+      root: NativiumViewController(
+        launch: launch, isShortcut: link == nil, isRestoring: isRestoring, window: session.persistentIdentifier))
     window.makeKeyAndVisible()
     self.window = window
   }
@@ -93,7 +94,7 @@ public final class NativiumSceneDelegate: UIResponder, UIWindowSceneDelegate {
     completionHandler: @escaping (Bool) -> Void
   ) {
     let url = URL(string: item.type)
-    if let url { controller?.open(url) }
+    if let url { controller?.open(url, isShortcut: true) }
     completionHandler(url != nil)
   }
 }
@@ -180,7 +181,9 @@ public final class NativiumViewController: NativiumHostController {
   private let launch: URL?
   private let windowId: String
 
-  public init(bundle: Bundle = .main, launch: URL? = nil, isRestoring: Bool = false, window: String = "main") {
+  public init(
+    bundle: Bundle = .main, launch: URL? = nil, isShortcut: Bool = false, isRestoring: Bool = false, window: String = "main"
+  ) {
     windowId = window
     Restoration.begin(window, isRestoring: isRestoring)
     files = BundleUpdates.launch(bundle)
@@ -191,8 +194,9 @@ public final class NativiumViewController: NativiumHostController {
       bundle.object(forInfoDictionaryKey: "nativiumDriver") as? Bool == true
       ? UserDefaults.standard.string(forKey: "nativiumServer").flatMap(URL.init(string:)) : nil
     web = WebAppLaunch(bundle: bundle, origin: origin)
-    launches = LaunchConfig(bundle: bundle, web: web)
-    let pending = launch.flatMap(launches.launch(for:))
+    let launches = LaunchConfig(bundle: bundle, web: web)
+    self.launches = launches
+    let pending = launch.flatMap { launches.launch(for: $0, isShortcut: isShortcut) }
     self.launch = pending?.url
     super.init(nibName: nil, bundle: nil)
     Launches.begin(isRestoring: isRestoring)
@@ -207,8 +211,8 @@ public final class NativiumViewController: NativiumHostController {
     web.display == "fullscreen" || super.prefersHomeIndicatorAutoHidden
   }
 
-  func open(_ url: URL) {
-    guard let pending = launches.launch(for: url) else { return }
+  func open(_ url: URL, isShortcut: Bool = false) {
+    guard let pending = launches.launch(for: url, isShortcut: isShortcut) else { return }
     if launches.isFocusExisting, isViewLoaded {
       Restoration.state(windowId).focused.deliver(pending)
       return

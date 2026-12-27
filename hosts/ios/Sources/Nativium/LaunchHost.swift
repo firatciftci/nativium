@@ -10,6 +10,7 @@ struct LaunchSource: Sendable {
 struct PendingLaunch: Sendable {
   var url: URL
   var isShare = false
+  var isLink = false
   var title = ""
   var text = ""
   var files: [LaunchSource] = []
@@ -51,10 +52,10 @@ struct LaunchConfig {
     group = bundle.object(forInfoDictionaryKey: "nativiumAppGroup") as? String
   }
 
-  func launch(for url: URL) -> PendingLaunch? {
+  func launch(for url: URL, isShortcut: Bool) -> PendingLaunch? {
     if let scheme = url.scheme?.lowercased(), scheme == shareScheme { return shared(url) }
     if url.isFileURL { return opened(url) }
-    return web.target(for: url).map { PendingLaunch(url: $0) }
+    return web.target(for: url).map { PendingLaunch(url: $0, isLink: !isShortcut) }
   }
 
   private struct SharedFile: Decodable {
@@ -167,7 +168,8 @@ enum Launches {
     }
     if let leftover = launch.leftover { try? FileManager.default.removeItem(at: leftover) }
     return LaunchRecord(
-      url: launch.url.absoluteString, isShare: launch.isShare, title: launch.title, text: launch.text, files: files,
+      url: launch.url.absoluteString, isShare: launch.isShare, isLink: launch.isLink, title: launch.title, text: launch.text,
+      files: files,
       target: launch.target)
   }
 }

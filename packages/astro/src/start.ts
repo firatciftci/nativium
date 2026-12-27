@@ -1,5 +1,9 @@
 import { serverData } from "@nativium/core/integration";
-import { loadAppPage, showPage } from "@nativium/core/internal/navigation";
+import {
+  loadAppPage,
+  settleLink,
+  showPage,
+} from "@nativium/core/internal/navigation";
 import { hydrateAfter, load, register } from "./islands.ts";
 
 const pages = new Set<string>();
@@ -12,6 +16,11 @@ function isPageData({ href }: URL): boolean {
       (link) => link.rel === "stylesheet" && link.href === href,
     )
   );
+}
+
+async function open(runtime: Array<string>): Promise<void> {
+  await settleLink();
+  await show(runtime);
 }
 
 async function show(runtime: Array<string>): Promise<void> {
@@ -63,5 +72,5 @@ export function start(
         await show(runtime);
     },
   });
-  void show(runtime);
+  void open(runtime);
 }

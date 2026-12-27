@@ -25,6 +25,7 @@ import org.json.JSONObject
 internal class PendingLaunch(
   val url: String,
   val isShare: Boolean = false,
+  val isLink: Boolean = false,
   val title: String = "",
   val text: String = "",
   val files: List<Pair<Uri, String?>> = emptyList(),
@@ -65,7 +66,7 @@ internal class LaunchConfig(metaData: android.os.Bundle?) {
         val encoded = query.build().toString()
         if (encoded.isEmpty()) action else Uri.parse(action).buildUpon().encodedQuery(encoded.replace("%20", "+").substring(1)).build().toString()
       }
-    return PendingLaunch(url, true, title, text, streams(intent).map { it to null }, shareTarget.orEmpty())
+    return PendingLaunch(url, true, false, title, text, streams(intent).map { it to null }, shareTarget.orEmpty())
   }
 
   fun opened(context: Context, intent: Intent): PendingLaunch? {
@@ -140,7 +141,7 @@ internal object Launches {
           LaunchFile("${folder.name}/$name", name, type)
         }.getOrNull()
       }
-    return LaunchRecord(launch.url, launch.isShare, launch.title, launch.text, files, launch.target)
+    return LaunchRecord(launch.url, launch.isShare, launch.isLink, launch.title, launch.text, files, launch.target)
   }
 }
 

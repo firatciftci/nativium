@@ -166,6 +166,16 @@ navigation.addEventListener("navigateerror", () => {
 
 When a page your build knows redirects only on the server, such as `/dashboard` to `/login` for someone who's signed out, the app doesn't see that redirect. Check the sign-in state when the page loads its data.
 
+### Links that open the app
+
+A link that opens your app from an email, a message, or another app works the same way. The app asks your server before it starts if your build has no page at the address, or only a page that matches every address under a path, such as `/docs/[...slug]`. A one-time sign-in link or the address that a provider sends people back to therefore reaches your server, with the headers of a link on another site: `SameSite=Lax` cookies go with it, and `SameSite=Strict` cookies don't. A page with a parameter, such as `/posts/[id]`, starts right away.
+
+A page that matches every address asks for its own data after that first request, so handle a one-time code in a server route, not in such a page. Opening the app from its icon or a home screen shortcut isn't a link.
+
+The app sends that request once. If the server doesn't answer within 10 seconds, the app starts at the address. If the framework can't show that address without the server (Next.js and Astro), the app opens its first page. When the system ends the app and later restores it, the app opens on the page it was on. If Android has no saved state to restore, such as after the phone restarts, opening the app from the list of recent apps shows its first page. A restored page that comes from your server (with Astro and the Next.js Pages Router, every page) is asked for again, as when a browser reloads a tab. So once a server route has used a one-time code, let it redirect to a page that people can open twice.
+
+A link with your app's own scheme, such as `web+myapp:`, opens the URL that your manifest's `protocol_handlers` gives for it, on your app's origin. The whole link replaces `%s` in that URL, and the app then treats the URL like any other link.
+
 ### Content security policies
 
 The app holds its pages to the `Content-Security-Policy` and `Content-Security-Policy-Report-Only` headers in your Vite config: `server.headers` in development and `preview.headers` in a release build. They always apply, to every page.

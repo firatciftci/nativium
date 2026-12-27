@@ -176,6 +176,7 @@ export class HeadlessHost {
   private readonly session = new Map<string, Map<string, string>>();
   private readonly realms = new WeakSet<object>();
   private isDiscarded = false;
+  private opened: { url: string; isLink: boolean } | null = null;
 
   latency = 0;
 
@@ -427,6 +428,10 @@ export class HeadlessHost {
     web.wasDiscarded = this.isDiscarded;
     this.isDiscarded = false;
     run.web = web;
+    const { opened } = this;
+    this.opened = null;
+    if (opened != null)
+      web.launches.pending.push(web.launches.record(opened.url, opened));
     let isStepping = false;
     const step = (): void => {
       if (isStepping) return;
@@ -719,6 +724,11 @@ export class HeadlessHost {
 
   async start(): Promise<void> {
     await this.launch(this.run);
+  }
+
+  async open(url: string, { isLink = true } = {}): Promise<void> {
+    this.opened = { url, isLink };
+    await this.restart(url);
   }
 
   async openWindow(url = this.url): Promise<HeadlessHost> {

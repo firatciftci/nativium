@@ -43,7 +43,12 @@ const pages = () =>
   );`;
 }
 
-function entryPlugin(entry: string, setup: () => string): Plugin {
+function entryPlugin(
+  entry: string,
+  base: string,
+  setup: () => string,
+  hasPages: () => boolean,
+): Plugin {
   return {
     name: "nativium:nuxt-entry",
     applyToEnvironment: (environment) => environment.name === NATIVE,
@@ -53,8 +58,21 @@ function entryPlugin(entry: string, setup: () => string): Plugin {
       if (id !== `\0${ENTRY}`) return null;
       return [
         'import { didShowServerPage } from "@nativium/core/internal/navigation";',
+        "async function pageAt({ pathname }) {",
+        ...(hasPages()
+          ? [
+              '  const { createRouterMatcher } = await import("vue-router");',
+              '  const { default: routes } = await import("#build/routes");',
+              `  const base = ${JSON.stringify(base)};`,
+              "  const path = '/' + pathname.slice(base.length);",
+              "  if (!pathname.startsWith(base)) return null;",
+              "  const { matched } = createRouterMatcher(routes, {}).resolve({ path }, { path: '/' });",
+              "  return matched.at(-1)?.path ?? null;",
+            ]
+          : ['  return pathname === "/" ? "/" : null;']),
+        "}",
         "async function start() {",
-        '  if (await didShowServerPage("__NUXT_")) return;',
+        '  if (await didShowServerPage("__NUXT_", pageAt)) return;',
         `  await import(${JSON.stringify(SETUP)});`,
         `  await import(${JSON.stringify(entry)});`,
         "}",
@@ -102,6 +120,10 @@ export default defineNuxtModule<Options>({
       references.push({ path: CLIENT_TYPES });
     });
     const files = publicFiles(nuxt);
+    let hasPages = false;
+    nuxt.hook("pages:resolved", () => {
+      hasPages = true;
+    });
     nuxt.hook("vite:extend", async ({ config }) => {
       const entry = await resolvePath(path.join(nuxt.options.appDir, "entry"));
       const { app, runtimeConfig } = nuxt.options;
@@ -137,7 +159,7 @@ export default defineNuxtModule<Options>({
       config.plugins = [
         ...(config.plugins ?? []),
         ...(await nativium(options)),
-        entryPlugin(entry, setup),
+        entryPlugin(entry, app.baseURL, setup, () => hasPages),
         files,
       ];
     });

@@ -1,6 +1,5 @@
 import type { HostStorage } from "./host.ts";
 import type { Recorded } from "./routes.ts";
-import type { Page } from "./web/load.ts";
 import { nativeHost } from "./connection.ts";
 import { isDevelopment } from "./dev/state.ts";
 import {
@@ -15,7 +14,7 @@ import { bundledRoutes, PAGE_DATA, PAGE_POLICIES } from "./routes.ts";
 import { exempt } from "./web/csp.ts";
 import { dropStoredRecords, storedRecords } from "./web/engine-records.ts";
 import { manualRedirect, redirectTargetOf, setResponse } from "./web/fetch.ts";
-import { appOrigin, engine, isAppAnswer } from "./web/load.ts";
+import { appOrigin, engine, isAppAnswer, kindOf } from "./web/load.ts";
 import { essenceOf } from "./web/page.ts";
 
 type Entry = Recorded & { version: string; time: number };
@@ -166,17 +165,6 @@ async function withoutServer(
     : setResponse(response, { url: url.href, redirected: true });
 }
 
-function kindOf(pattern: string | null): Page | null {
-  if (pattern == null) return null;
-  return /[$*:[]/u.test(pattern) ? "parametric" : "fixed";
-}
-
-async function laterKindOf(
-  pattern: Promise<string | null>,
-): Promise<Page | null> {
-  return kindOf(await pattern);
-}
-
 export function serverData({
   match,
   isForEveryone = () => false,
@@ -239,8 +227,7 @@ export function serverData({
   engine.pageAt = async (url) => {
     const recorded = responses[url.pathname + url.search];
     if (recorded != null && typeOf(recorded) === "text/html") return "fixed";
-    const pattern = page?.(url) ?? null;
-    return pattern instanceof Promise ? laterKindOf(pattern) : kindOf(pattern);
+    return kindOf((await page?.(url)) ?? null);
   };
 
   const canChangeServer = (
@@ -412,7 +399,7 @@ export function serverData({
     if (kind == null) return;
     await checkPolicies({
       url: launchPage,
-      hasParameters: kind === "parametric",
+      hasParameters: kind !== "fixed",
       hasData: pageData != null,
       headers: (await launchHeaders()) ?? new Headers(),
     });

@@ -2,6 +2,7 @@ package dev.nativium
 
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ShortcutManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -51,7 +52,8 @@ public open class NativiumActivity : ComponentActivity() {
       load(target(intent))
       return
     }
-    val launch = launchOf(intent) ?: PendingLaunch(start ?: "$origin/")
+    val isRepeated = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+    val launch = (if (isRepeated) null else launchOf(intent)) ?: PendingLaunch(start ?: "$origin/")
     windowState.queue(launch)
     load(launch.url)
   }
@@ -76,7 +78,10 @@ public open class NativiumActivity : ComponentActivity() {
   }
 
   private fun launchOf(intent: Intent): PendingLaunch? =
-    launchConfig.shared(intent) ?: launchConfig.opened(this, intent) ?: target(intent)?.let(::PendingLaunch)
+    launchConfig.shared(intent) ?: launchConfig.opened(this, intent) ?: target(intent)?.let { PendingLaunch(it, isLink = !isShortcut(it)) }
+
+  private fun isShortcut(url: String): Boolean =
+    getSystemService(ShortcutManager::class.java)?.manifestShortcuts.orEmpty().any { it.intent?.dataString == url }
 
   override fun onPause() {
     super.onPause()

@@ -124,7 +124,7 @@ const ACCEPT: Record<string, string | undefined> = {
 const KEPT_PRELOADS = new Set(["style", "script", "module", "fetch"]);
 const APP_ANSWERS = new Set<ResponseType>(["basic", "default"]);
 
-export type Page = "fixed" | "parametric";
+export type Page = "fixed" | "parametric" | "catch-all";
 type Known = Page | null;
 
 export const engine: {
@@ -133,12 +133,16 @@ export const engine: {
   changed: () => void;
   mark: string | null;
   isServerPage: boolean;
+  isLinkUnanswered: boolean;
+  home: string;
 } = {
   address: () => "about:blank",
   pageAt: () => "parametric",
   changed: () => {},
   mark: null,
   isServerPage: false,
+  isLinkUnanswered: false,
+  home: "/",
 };
 
 export function framedSchemes(): Array<string> {
@@ -391,6 +395,14 @@ function takeAnswer(url: URL): Response | null {
   return new Response(body, { status, headers });
 }
 
+export function kindOf(pattern: string | null): Known {
+  if (pattern == null) return null;
+  if (!/[$*:[]/u.test(pattern)) return "fixed";
+  return /\*|\+$|\[\.{3}|\/\$(?:\/|$)/u.test(pattern)
+    ? "catch-all"
+    : "parametric";
+}
+
 async function settled(known: Promise<Known>): Promise<Known> {
   try {
     return await known;
@@ -408,6 +420,10 @@ function pageOf(url: URL): Known | Promise<Known> {
   } catch {
     return null;
   }
+}
+
+function canBeServers(known: Known): boolean {
+  return known == null || known === "catch-all";
 }
 
 export function canStartAtOnce(url: URL): boolean {
@@ -479,7 +495,7 @@ async function read(
   return { headers, bytes, text, markup };
 }
 
-function canShowAnswers(): boolean {
+export function canShowAnswers(): boolean {
   return engine.mark != null && (isDevelopment() || isSecureContext);
 }
 
@@ -524,7 +540,7 @@ async function landed(
     return { kind: "start", url, answer: null, isAnswered: true };
   const isShown =
     !answers.isRead &&
-    (isPost || (await pageOf(url)) == null) &&
+    (isPost || canBeServers(await pageOf(url))) &&
     isServersOwn(url, response, markup, {
       isCertain: !engine.isServerPage,
       isPost,
@@ -606,6 +622,27 @@ export async function ask({
   }
 }
 
+export async function askAtLaunch(url: URL): Promise<Landing | null> {
+  const known = await pageOf(url);
+  if (!canBeServers(known)) return null;
+  if (!navigator.onLine) return known == null ? FAILED : null;
+  try {
+    const landing = await ask({
+      url,
+      initiator: elsewhere,
+      body: null,
+      signal: AbortSignal.timeout(KNOWN_PAGE_LIMIT),
+    });
+    if (landing.kind !== "start") return landing;
+    if (!landing.isAnswered) return FAILED;
+    const isLost =
+      landing.answer == null && (await pageOf(landing.url)) == null;
+    return isLost ? DONE : landing;
+  } catch {
+    return FAILED;
+  }
+}
+
 export async function prerenderTarget(
   url: URL,
   initiator: Source,
@@ -619,8 +656,8 @@ export async function prerenderTarget(
       null,
       async (next) => {
         const known = next.origin === origin ? await pageOf(next) : null;
-        if (known === "parametric") return null;
-        return { url: known == null ? null : next };
+        if (known == null) return { url: null };
+        return known === "fixed" ? { url: next } : null;
       },
       navigationFetch(initiator, signal, "prefetch;prerender"),
     );

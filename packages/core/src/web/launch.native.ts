@@ -10,6 +10,7 @@ export interface LaunchFile {
 export interface LaunchRecord {
   url: string;
   isShare: boolean;
+  isLink: boolean;
   title: string;
   text: string;
   files: Array<LaunchFile>;

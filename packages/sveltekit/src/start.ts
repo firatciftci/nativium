@@ -20,6 +20,7 @@ type Payload = {
   assets?: string;
   version: string;
   appDir: string;
+  shared: Array<string>;
   template: Template;
 };
 type Env = Record<string, string>;
@@ -36,10 +37,6 @@ type Client = {
     result: ActionResult,
     shouldRefreshAll: boolean,
   ) => Promise<void>;
-  get_navigation_intent: (
-    url: URL,
-    isInvalidating: boolean,
-  ) => Promise<{ route: { id: string } } | undefined>;
   handle_error: (
     error: unknown,
     event: { params: Record<string, string>; route: { id: null }; url: URL },
@@ -47,10 +44,25 @@ type Client = {
 };
 type State = { notify_version: (version: string | null) => void };
 type Forms = { deserialize: (text: string) => unknown };
+type App = {
+  dictionary: Record<string, unknown>;
+  hooks: {
+    reroute: (event: {
+      url: URL;
+      fetch: typeof fetch;
+    }) => string | void | Promise<string | void>;
+  };
+};
+type Parser = {
+  parse_routes: (
+    app: App,
+  ) => Array<{ id: string; exec: (path: string) => unknown }>;
+};
 export type Kit = {
   init: (payload: Payload) => void;
-  start: (app: unknown, target: unknown) => Promise<void>;
-  app: () => Promise<{ dictionary: Record<string, unknown> }>;
+  start: (app: App, target: unknown) => Promise<void>;
+  app: () => Promise<App>;
+  parse: () => Promise<Parser>;
   client: () => Promise<Client>;
   state: () => Promise<State>;
   forms: () => Promise<Forms>;
@@ -175,8 +187,28 @@ async function submit(form: FormPost, kit: Kit): Promise<void> {
   );
 }
 
+async function routeAt(
+  url: URL,
+  kit: Kit,
+  { base, shared }: Payload,
+): Promise<string | null> {
+  if (url.pathname !== base && !url.pathname.startsWith(`${base}/`))
+    return null;
+  const app = await kit.app();
+  const { parse_routes: parse } = await kit.parse();
+  const pathname =
+    (await app.hooks.reroute({ url: new URL(url), fetch })) ?? url.pathname;
+  const path = pathname
+    .slice(base.length)
+    .split("%25")
+    .map((part) => decodeURI(part))
+    .join("%25");
+  const id = parse(app).find((route) => route.exec(path || "/") != null)?.id;
+  if (id == null) return null;
+  return shared.includes(id) ? `${id}/[...server]` : id;
+}
+
 export async function startKit(kit: Kit, payload: Payload): Promise<void> {
-  if (await didShowServerPage("__sveltekit_")) return;
   servePrefetches();
   const ready = Promise.withResolvers<void>();
   const folder = `${payload.base}/${payload.appDir}`;
@@ -186,11 +218,6 @@ export async function startKit(kit: Kit, payload: Payload): Promise<void> {
       isData(url) || isEnv(url) || url.pathname.startsWith(`${folder}/remote/`),
     isForEveryone: isEnv,
     types: DATA_TYPES,
-    page: async (url) => {
-      const client = await kit.client();
-      const intent = await client.get_navigation_intent(url, false);
-      return intent?.route.id ?? null;
-    },
     pages: async () => {
       const { dictionary } = await kit.app();
       return Object.keys(dictionary).map((id) => pageOf(id, payload.base));
@@ -203,9 +230,20 @@ export async function startKit(kit: Kit, payload: Payload): Promise<void> {
       await client.invalidateAll();
     },
   });
-  const env = { ...payload, env: await publicEnv(payload) };
-  Object.assign(globalThis, { __nativium_kit: env });
-  kit.init(env);
+  let preparing: Promise<void> | null = null;
+  const prepare = async (): Promise<void> => {
+    const env = { ...payload, env: await publicEnv(payload) };
+    Object.assign(globalThis, { __nativium_kit: env });
+    kit.init(env);
+  };
+  const pageAt = async (url: URL): Promise<string | null> => {
+    preparing ??= prepare();
+    await preparing;
+    return routeAt(url, kit, payload);
+  };
+  if (await didShowServerPage("__sveltekit_", pageAt)) return;
+  preparing ??= prepare();
+  await preparing;
   const { template } = payload;
   assign(document.documentElement, template.html);
   assign(document.body, template.body);

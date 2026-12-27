@@ -9,6 +9,7 @@ export type HeadlessLaunchFile = { path: string; name: string; type: string };
 export type HeadlessLaunchRecord = {
   url: string;
   isShare: boolean;
+  isLink: boolean;
   title: string;
   text: string;
   files: Array<HeadlessLaunchFile>;
@@ -48,14 +49,17 @@ export class HeadlessLaunch {
     {
       files = [],
       share = null,
+      isLink = files.length === 0 && share == null,
     }: {
       files?: Array<HeadlessLaunchFile>;
       share?: { title?: string; text?: string; target: object } | null;
+      isLink?: boolean;
     } = {},
   ): HeadlessLaunchRecord {
     return {
       url,
       isShare: share != null,
+      isLink,
       title: share?.title ?? "",
       text: share?.text ?? "",
       files,
