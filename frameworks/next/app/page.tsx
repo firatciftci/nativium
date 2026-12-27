@@ -10,7 +10,6 @@ export default async function Home() {
       <h1>Next.js</h1>
       <Counter />
       <Echo />
-      <Leave />
       <ul>
         {items.map((item) => (
           <li key={item}>{item}</li>
@@ -19,6 +18,7 @@ export default async function Home() {
       <Link className="about" href="/about">
         About
       </Link>
+      <Leave />
     </main>
   );
 }
