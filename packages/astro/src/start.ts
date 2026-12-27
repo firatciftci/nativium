@@ -1,5 +1,6 @@
 import { serverData } from "@nativium/core/integration";
 import {
+  leaveEmptyPage,
   loadAppPage,
   settleLink,
   showPage,
@@ -33,7 +34,7 @@ async function show(runtime: Array<string>): Promise<void> {
       return fetch(url, init);
     },
   );
-  if (page.kind === "outside") location.assign(page.url);
+  if (page.kind === "outside") leaveEmptyPage(page.url);
   if (page.kind !== "engine") return;
   if (page.url.href !== location.href)
     history.replaceState(history.state, "", page.url);

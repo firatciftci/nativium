@@ -1,4 +1,5 @@
 export { canLoad } from "./dom/csp.ts";
+export { leaveEmptyPage } from "./dom/navigation.ts";
 export {
   didOpenFirstPage,
   didShowServerPage,

@@ -3,6 +3,7 @@ import {
   didOpenFirstPage,
   didShowServerPage,
   holdTo,
+  leaveEmptyPage,
   loadAppPage,
   settleLink,
   showPage,
@@ -343,7 +344,7 @@ export async function start({
   await settleLink();
   const found = await find(requests, app != null, isTrusted);
   if (found.kind === "outside") {
-    location.assign(found.url);
+    leaveEmptyPage(found.url);
     return;
   }
   if (found.kind !== "nothing") moveTo(found.url);
@@ -374,7 +375,7 @@ function addressOf({ redirected, url }: Response): URL {
 
 async function showOther(response: Response): Promise<void> {
   const page = await loadAppPage(addressOf(response), async () => response);
-  if (page.kind === "outside") location.assign(page.url);
+  if (page.kind === "outside") leaveEmptyPage(page.url);
   if (page.kind !== "engine") return;
   moveTo(page.url);
   showPage(page, () => null);
@@ -383,7 +384,7 @@ async function showOther(response: Response): Promise<void> {
 async function didLeave(request: typeof fetch): Promise<boolean> {
   const page = await loadAppPage(new URL(location.href), request);
   if (page.kind !== "outside") return false;
-  location.assign(page.url);
+  leaveEmptyPage(page.url);
   return true;
 }
 

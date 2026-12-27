@@ -418,6 +418,7 @@ class SessionHistory {
     from: null,
   };
   pending: Activation | null = null;
+  wentBack: string | null = null;
   isPrivate = false;
   hasLeft = false;
   isClosed = false;
@@ -2801,13 +2802,45 @@ function topSession(): SessionHistory {
   return session;
 }
 
-export function leaveTopPage(url: URL): void {
+export function leaveTopPage(
+  url: URL,
+  stay: (isAway: boolean) => void = () => {},
+): void {
   if (/^https?:$/u.test(url.protocol)) dropPrerendered();
-  leaveApp(url, (arrival) => {
-    dropPrerendered();
-    dropPrefetched();
-    abortOngoing(session.view);
-    leaveTo(session, arrival, "push", elsewhere);
+  leaveApp(
+    url,
+    (arrival) => {
+      dropPrerendered();
+      dropPrefetched();
+      abortOngoing(session.view);
+      leaveTo(session, arrival, "push", elsewhere);
+    },
+    stay,
+  );
+}
+
+function reloadOnReturn(isAway: boolean): void {
+  let wasAway = isAway;
+  const changed = (): void => {
+    if (document.visibilityState === "hidden") wasAway = true;
+    else if (wasAway) {
+      document.removeEventListener("visibilitychange", changed);
+      reloadNavigation(session, null);
+    }
+  };
+  document.addEventListener("visibilitychange", changed);
+}
+
+export function leaveEmptyPage(url: URL): void {
+  if (session.wentBack != null) {
+    reloadOnReturn(session.wentBack === "away");
+    return;
+  }
+  leaveTopPage(url, (isAway) => {
+    if (joint.step > 0) {
+      carry("back", isAway ? "away" : "here");
+      traverseBy(-1, true);
+    } else reloadOnReturn(isAway);
   });
 }
 
@@ -2934,7 +2967,7 @@ export function installNavigation(): void {
   };
 }
 
-type Carried = "transition" | "answer" | "policies";
+type Carried = "transition" | "answer" | "policies" | "back";
 
 function carry(key: Carried, text: string | null): void {
   if (Storage.supported) Storage.setSession(SESSION_HISTORY, key, text);
@@ -2951,6 +2984,7 @@ function reveal(): void {
   const transition = carried("transition");
   if (transition != null) holdIncoming(transition);
   answers.carried = JSON.parse(carried("answer") ?? "null") as Answer | null;
+  session.wentBack = carried("back");
   afterEntry(() => {
     unheldFrame(() => {
       const viewTransition = incomingTransition(transition);

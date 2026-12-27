@@ -54,13 +54,19 @@ export function cancelAuthentication(): void {
   if (Native.supported) Native.cancel();
 }
 
-export function leaveApp(url: URL, arrive: (url: URL) => void): void {
+export function leaveApp(
+  url: URL,
+  arrive: (url: URL) => void,
+  stay: (isAway: boolean) => void,
+): void {
   const redirect = redirectOf(url);
   if (redirect == null || !Native.supported) {
     nativeHost()?.openURL?.(url.href);
+    stay(true);
     return;
   }
   void authenticate(url, redirect).then((result) => {
-    if (result != null) arrive(result);
+    if (result == null) stay(false);
+    else arrive(result);
   });
 }
