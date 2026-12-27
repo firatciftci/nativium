@@ -488,62 +488,83 @@ const HIDDEN_CLIP = `(async () => {
   spacer.remove();
   return JSON.stringify(wrong);
 })()`;
-const SEEKS = `(async () => {
-  const once = (video, name) => new Promise((done) => video.addEventListener(name, done, { once: true }));
-  const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+const SOUGHT: Array<
+  [
+    name: string,
+    elements: number,
+    isShown: boolean,
+    isPlaying: boolean,
+    times: Array<number>,
+  ]
+> = [
+  ["paused, on the screen", 1, true, false, [2, 4, 1, 3, 5.5, 3.5, 0.2]],
+  [
+    "playing, on the screen",
+    1,
+    true,
+    true,
+    [2, 3.5, 1, 3, 0.2, 2, 3.5, 1, 3, 0.2],
+  ],
+  ["paused, off it", 1, false, false, [2, 4, 1, 3, 5.5, 3.5, 0.2]],
+  ["playing, off it", 1, false, true, [2, 3.5, 1, 3, 0.2, 2, 3.5, 1, 3, 0.2]],
+  [
+    "paused, to the clip's end, where the last picture comes late, in three more elements, since the first one after a launch hides it",
+    3,
+    true,
+    false,
+    [4, 1, 5.5, 2, 4, 3, 5.5],
+  ],
+];
+const seeks = (
+  isShown: boolean,
+  isPlaying: boolean,
+  times: Array<number>,
+): string => `(async () => {
+  const once = (name) => new Promise((done) => video.addEventListener(name, done, { once: true }));
   const canvas = document.createElement("canvas");
   canvas.width = 320;
   canvas.height = 180;
   const context = canvas.getContext("2d", { willReadFrequently: true });
+  const video = document.createElement("video");
+  video.muted = true;
+  video.playsInline = true;
+  video.preload = "auto";
+  video.style.cssText = "position: absolute; left: 0; top: 0; width: 160px; height: 90px";
+  if (${isShown}) document.body.append(video);
+  video.src = "/media/clip.mp4";
+  await once("loadeddata");
+  if (${isPlaying}) await video.play();
+  const read = () => {
+    context.drawImage(video, 0, 0);
+    return context.getImageData(0, 0, 320, 180).data;
+  };
   const apart = (one, other) => {
     let sum = 0;
     for (let at = 0; at < one.length; at += 1) sum += Math.abs(one[at] - other[at]);
     return sum;
   };
-  const isOld = (before, drawn, wanted) => apart(drawn, before) * 2 < apart(before, wanted);
-  const old = {};
-  for (const [place, isShown] of [["on the screen", true], ["off it", false]]) {
-    const video = document.createElement("video");
-    video.muted = true;
-    video.playsInline = true;
-    video.preload = "auto";
-    video.style.cssText = "position: absolute; left: 0; top: 0; width: 160px; height: 90px";
-    if (isShown) document.body.append(video);
-    video.src = "/media/clip.mp4";
-    await once(video, "loadeddata");
-    const read = () => {
-      context.drawImage(video, 0, 0);
-      return context.getImageData(0, 0, 320, 180).data;
-    };
-    const seek = async (time) => {
-      const before = read();
-      const seeked = once(video, "seeked");
-      video.currentTime = time;
-      await seeked;
-      return [before, read()];
-    };
-    const pictures = {};
-    let paused = 0;
-    for (const time of [2, 4, 1, 3, 5.5, 3.5, 0.2]) {
-      const [before, drawn] = await seek(time);
-      await pause(400);
-      pictures[time] = read();
-      if (isOld(before, drawn, pictures[time])) paused += 1;
+  const settled = async () => {
+    const end = performance.now() + 150;
+    while (performance.now() < end) {
+      await new Promise((done) => setTimeout(done, 5));
+      read();
     }
-    await video.play();
-    let playing = 0;
-    for (let count = 0; count < 20; count += 1) {
-      const time = [2, 3.5, 1, 3, 0.2][count % 5];
-      await pause(120);
-      const [before, drawn] = await seek(time);
-      if (isOld(before, drawn, pictures[time])) playing += 1;
-    }
-    video.pause();
-    video.remove();
-    old["paused, " + place] = [paused, 7];
-    old["playing, " + place] = [playing, 20];
+    return read();
+  };
+  let old = 0;
+  let before = await settled();
+  for (const time of ${JSON.stringify(times)}) {
+    const seeked = once("seeked");
+    video.currentTime = time;
+    await seeked;
+    const drawn = read();
+    const after = await settled();
+    if (apart(drawn, before) * 2 < apart(before, after)) old += 1;
+    before = after;
   }
-  return JSON.stringify(old);
+  video.pause();
+  video.remove();
+  return String(old);
 })()`;
 const SETUP = `(() => {
   document.body.style.margin = "0";
@@ -943,6 +964,15 @@ async function native(): Promise<Shot> {
     ready: LAB_READY,
   });
   try {
+    const sought: Record<string, [number, number]> = {};
+    for (const [name, elements, isShown, isPlaying, times] of SOUGHT) {
+      let old = 0;
+      for (let element = 0; element < elements; element += 1)
+        old += Number(
+          JSON.parse(await drive(dev, seeks(isShown, isPlaying, times))),
+        );
+      sought[name] = [old, elements * times.length];
+    }
     if (
       !(await isEventually(async () => {
         await drive(dev, SETUP);
@@ -1020,9 +1050,6 @@ async function native(): Promise<Shot> {
     const hidden = JSON.parse(
       JSON.parse(await drive(dev, HIDDEN_CLIP)) as string,
     ) as Record<string, number>;
-    const sought = JSON.parse(
-      JSON.parse(await drive(dev, SEEKS)) as string,
-    ) as Record<string, [number, number]>;
     await drive(dev, CUE);
     for (let attempt = 0; attempt < 20; attempt += 1) {
       await delay(500);
