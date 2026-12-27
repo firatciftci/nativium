@@ -1,5 +1,6 @@
 package dev.nativium
 
+import android.os.SystemClock
 import android.view.ViewTreeObserver
 import kotlin.math.abs
 
@@ -7,8 +8,11 @@ internal class FontProbe(private val view: NativiumView, private val text: Strin
   private val drawn = LinkedHashSet<Float>()
   private val wrong = LinkedHashSet<String>()
   @Volatile
-  private var isPaused = false
   private var frames = 0
+  @Volatile
+  private var hasPaused = false
+  @Volatile
+  private var isShort = false
   private var onSecond = {}
 
   fun run(done: (String) -> Unit) {
@@ -16,15 +20,17 @@ internal class FontProbe(private val view: NativiumView, private val text: Strin
     Halves.toJs {
       view.fonts.onChange = {
         show(it)
-        isPaused = true
-        Thread.sleep(PAUSE_MS)
-        isPaused = false
+        val enough = frames + FRAMES
+        val until = SystemClock.uptimeMillis() + PAUSE_MS
+        while (Halves.hasThread && frames < enough && SystemClock.uptimeMillis() < until) Thread.sleep(5)
+        if (Halves.hasThread && frames < enough) isShort = true
+        hasPaused = true
       }
     }
     val finish = Runnable {
       view.viewTreeObserver.removeOnPreDrawListener(this)
       Halves.toJs { view.fonts.onChange = show }
-      if (Halves.hasThread && frames < FRAMES) wrong += "drew only $frames frames between the fonts and their commit"
+      if (!hasPaused || isShort) wrong += "drew fewer than $FRAMES frames between the fonts and their commit"
       done("${drawn.size} widths" + wrong.joinToString("") { ", $it" })
     }
     onSecond = {
@@ -37,17 +43,17 @@ internal class FontProbe(private val view: NativiumView, private val text: Strin
   }
 
   override fun onPreDraw(): Boolean {
-    if (isPaused) frames += 1
+    frames += 1
     view.textWidths(text)?.let { (measured, shown) ->
       if (drawn.add(shown) && drawn.size == 2) onSecond()
       if (abs(measured - shown) > 0.5f) wrong += "drew $shown px in a line measured as $measured px"
     }
-    view.invalidate()
+    view.postInvalidateOnAnimation()
     return true
   }
 
   private companion object {
-    const val PAUSE_MS = 300L
+    const val PAUSE_MS = 5000L
     const val FRAMES = 5
     const val AFTER_MS = 1000L
     const val LENGTH_MS = 20_000L

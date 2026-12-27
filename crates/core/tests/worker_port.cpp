@@ -146,6 +146,24 @@ static void closed() {
   std::cout << "closed after " << count << "\n";
 }
 
+static void woken() {
+  std::atomic<bool> isWaking{false};
+  std::atomic<bool> isClosed{false};
+  bool isLate = false;
+  UnitQueue queue([&] {
+    isWaking = true;
+    auto end = Clock::now() + std::chrono::milliseconds(500);
+    while (!isClosed && Clock::now() < end) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    isLate = isClosed;
+  });
+  std::thread poster([&] { queue.post([](void *, void *) {}, nullptr); });
+  Running::wait(isWaking);
+  queue.close();
+  isClosed = true;
+  poster.join();
+  std::cout << "woken " << (isLate ? "after" : "before") << " the close\n";
+}
+
 static double backlog(uint32_t count) {
   Running running("", [](uint32_t) {});
   double start = 0;
@@ -163,6 +181,7 @@ static double backlog(uint32_t count) {
 int main() {
   order();
   closed();
+  woken();
   double few = backlog(5000);
   std::cout << "backlog " << backlog(50000) / few << "\n";
   terminated();

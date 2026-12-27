@@ -213,7 +213,7 @@ Use those selectors in a separate stylesheet for the skeleton's appearance. Keep
 
 During layout, the page measures the native view at the width allocated to the element. This lets the view's height depend on its width. Setting `width` or `height` in CSS overrides the corresponding measurement. If the view's size changes on its own, the native side calls `events.invalidateSize()`.
 
-Everything in a view runs on the main thread, including asynchronous methods. On iOS, the main thread measures the view while the page waits for its size on the JavaScript thread.
+Everything in a view runs on the main thread, including asynchronous methods. The main thread measures the view while the page waits for its size on the JavaScript thread.
 
 ## HTML inside a native view
 

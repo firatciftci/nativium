@@ -1,5 +1,6 @@
 package dev.nativium
 
+import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.content.ComponentCallbacks2
 import android.content.Intent
@@ -23,6 +24,7 @@ import java.lang.ref.PhantomReference
 import java.lang.ref.Reference
 import java.lang.ref.ReferenceQueue
 import java.nio.ByteBuffer
+import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONObject
 
 internal typealias FieldAnswer = (String?, Int, Int) -> Unit
@@ -47,13 +49,13 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
   }
 
   private val inspector = Any()
-  private val droppedReplies = HashMap<Int, MutableSet<Int>>()
+  private val droppedReplies = ConcurrentHashMap<Int, MutableSet<Int>>()
   @Volatile
   private var handle = nativeCreate(measured, DeviceName.of(page.windowId), baseURL, url, LocaleList.getDefault().toLanguageTags())
   private val isInspectable = nativeIsInspectable()
 
   init {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) nativePlayTracks(handle)
+    if (playsTracks()) nativePlayTracks(handle)
   }
 
   private val pressure = object : ComponentCallbacks2 {
@@ -443,6 +445,14 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
     free()
   }
 
+  @SuppressLint("NewApi")
+  private fun playsTracks() = try {
+    page.setAnimationMatrix(null)
+    true
+  } catch (_: NoSuchMethodError) {
+    false
+  }
+
   private fun free() {
     if (openDialog != null || handle == 0L) return
     synchronized(inspector) {
@@ -463,6 +473,7 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
     val envelope = JSONObject(text)
     val session = envelope.getInt("session")
     val message = if (envelope.has("message")) envelope.getString("message") else null
+    nativeAwaitReady(handle)
     synchronized(inspector) {
       if (handle == 0L) return false
       if (message == null) {
@@ -472,7 +483,7 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
       }
       val command = JSONObject(message)
       val method = command.optString("method")
-      if (method == "Runtime.enable") droppedReplies.getOrPut(session) { HashSet() }.add(command.getInt("id"))
+      if (method == "Runtime.enable") droppedReplies.getOrPut(session) { ConcurrentHashMap.newKeySet() }.add(command.getInt("id"))
       else if (!isAgentMethod(method, command.optJSONObject("params"))) return false
       nativeInspect(handle, session, message.toByteArray())
       return method != "Runtime.enable"
@@ -483,7 +494,7 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
   fun inspected(session: Int, bytes: ByteArray) {
     val message = String(bytes, Charsets.UTF_8)
     val reply = JSONObject(message)
-    if (reply.has("id") && synchronized(inspector) { droppedReplies[session]?.remove(reply.getInt("id")) == true }) return
+    if (reply.has("id") && droppedReplies[session]?.remove(reply.getInt("id")) == true) return
     if (reply.optString("method") == "Runtime.executionContextCreated") return
     page.onInspected?.invoke(JSONObject().put("channel", "inspect").put("session", session).put("message", message).toString())
   }
@@ -504,7 +515,7 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
     numeric: Int,
     features: String,
     out: FloatArray,
-  ) = measuring.measure(text, family, size, weight, italic, letterSpacing, numeric, features, out)
+  ) = page.fonts.whileMeasuring { measuring.measure(text, family, size, weight, italic, letterSpacing, numeric, features, out) }
 
   fun carets(
     text: String,
@@ -517,7 +528,7 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
     features: String,
     rtl: Boolean,
     out: FloatArray,
-  ) = measuring.carets(text, family, size, weight, italic, letterSpacing, numeric, features, rtl, out)
+  ) = page.fonts.whileMeasuring { measuring.carets(text, family, size, weight, italic, letterSpacing, numeric, features, rtl, out) }
 
   fun render(
     frame: IntArray,
@@ -758,12 +769,6 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
 
   fun scrollDuringDraw(): Float = nativeScrollDuringDraw(handle)
 
-  fun callApart(source: String) {
-    nativeCallApart(handle, true)
-    evaluate(source, "apart-probe.js")
-    nativeCallApart(handle, false)
-  }
-
   fun playTracks(data: DoubleArray) { if (!isClosing) view.tracks.update(data) }
 
   fun wakeAt(delay: Long) = view.wakeAt(delay)
@@ -964,7 +969,7 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
 
   private external fun nativeBreakHalves(handle: Long): String
   private external fun nativeScrollDuringDraw(handle: Long): Float
-  private external fun nativeCallApart(handle: Long, isApart: Boolean)
+  private external fun nativeAwaitReady(handle: Long)
 
   private external fun nativeInspect(handle: Long, session: Int, message: ByteArray)
 

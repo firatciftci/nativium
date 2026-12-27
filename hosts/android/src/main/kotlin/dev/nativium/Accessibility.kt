@@ -283,7 +283,7 @@ internal class Accessibility(
     activate()
     return providers[surface]?.takeIf { it.view === view } ?: Provider(surface, view).also {
       providers[surface] = it
-      root.post { if (isActive && accessibilityFocus == HOST && surfaceOf(focus) == surface && (items[focus]?.flags ?: 0) and EDITABLE != 0) followFocus() }
+      root.post { if (isActive && surfaceOf(focus) == surface) followField() }
     }
   }
 
@@ -335,6 +335,7 @@ internal class Accessibility(
     val updates = read()
     if (updates.isEmpty()) return
     val start = System.nanoTime()
+    val isFirst = items.isEmpty()
     val previousFocus = focus
     val previousSurfaces = surfaces()
     var structure = false
@@ -360,8 +361,12 @@ internal class Accessibility(
       provider.send(HOST, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
     }
     for (provider in providers.values) provider.changed()
-    if (focus != previousFocus) followFocus()
+    if (isFirst) followField() else if (focus != previousFocus) followFocus()
     for ((text, _) in announcements(live)) root.announceForAccessibility(text)
+  }
+
+  private fun followField() {
+    if (accessibilityFocus == HOST && (items[focus]?.flags ?: 0) and EDITABLE != 0) followFocus()
   }
 
   private fun followFocus() {

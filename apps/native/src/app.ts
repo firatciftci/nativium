@@ -36,7 +36,6 @@ const LINES = [
   "sized",
   "shaded",
   "posted",
-  "apart",
   "ordered",
   "kept",
   "heard",
@@ -150,38 +149,15 @@ function ordered(done: (line: string) => void): void {
   ];
   Lab.overtake();
   heard.push("returned");
-  setTimeout(() => {
-    for (const stop of stops) stop();
-    done(`Ordered ${heard.join(" ")}`);
-  }, 100);
-}
-
-function apart(done: (line: string) => void): void {
-  const heard: Array<string> = [];
-  const stop = Lab.on("asked", (label) => {
-    heard.push(label);
-    return label;
-  });
-  let refusal = "nothing";
   try {
     Lab.refuse("no");
   } catch (error) {
-    refusal =
-      error instanceof DOMException
-        ? `${error.name} ${error.message}`
-        : String(error);
+    if (error instanceof DOMException)
+      heard.push(`${error.name} ${error.message}`);
   }
-  const asked = Lab.ask("asked", MANY, new Uint8Array(1024).fill(1));
-  const facts = [
-    describe(asked),
-    Hasher.sum(MANY),
-    Hasher.thread,
-    refusal,
-    `heard ${heard.length}`,
-  ];
   setTimeout(() => {
-    stop();
-    done(`Apart ${facts.join(" | ")} then ${heard.join(" ")}`);
+    for (const stop of stops) stop();
+    done(`Ordered ${heard.join(" ")}`);
   }, 100);
 }
 
@@ -247,7 +223,7 @@ function work(ms: number): void {
 export default function app(body: HTMLElement): () => void {
   const row = (...labels: Array<string>): string =>
     `<div class="actions">${labels.map((label) => `<button>${label}</button>`).join(" ")}</div>`;
-  body.innerHTML = `<main><h1></h1> <native-volume class="slider" style="display: block; align-self: stretch" aria-label="Volume"></native-volume> <p class="volume"></p> <native-action text="Send"></native-action> <native-card content="note" style="display: block; align-self: stretch"></native-card> <div id="note"><p>Notes from the page</p></div> ${row("Tap", "Battery", "Tick", "Reset")} <div class="meter" style="align-self: stretch"></div> <p class="pinged"></p> ${row("Ping")} ${row("Count", "Wait", "Abort", "Steps")} ${row("Probe", "Stamp")} ${row("People", "Settings", "Hash", "Late", "Nest", "Size", "Shade", "Post", "Apart", "Order")} ${row("Keep", "Kept", "Stay")} <button id="hear">Hear</button> ${LINES.slice(
+  body.innerHTML = `<main><h1></h1> <native-volume class="slider" style="display: block; align-self: stretch" aria-label="Volume"></native-volume> <p class="volume"></p> <native-action text="Send"></native-action> <native-card content="note" style="display: block; align-self: stretch"></native-card> <div id="note"><p>Notes from the page</p></div> ${row("Tap", "Battery", "Tick", "Reset")} <div class="meter" style="align-self: stretch"></div> <p class="pinged"></p> ${row("Ping")} ${row("Count", "Wait", "Abort", "Steps")} ${row("Probe", "Stamp")} ${row("People", "Settings", "Hash", "Late", "Nest", "Size", "Shade", "Post", "Order")} ${row("Keep", "Kept", "Stay")} <button id="hear">Hear</button> ${LINES.slice(
     2,
   )
     .map((line) => `<p class="${line}"></p>`)
@@ -297,7 +273,6 @@ export default function app(body: HTMLElement): () => void {
   line("sized", "Sized idle");
   line("shaded", "Shaded idle");
   line("posted", "Posted idle");
-  line("apart", "Apart idle");
   line("ordered", "Ordered idle");
   line("kept", "Kept idle");
   line("heard", "Heard idle");
@@ -517,7 +492,12 @@ export default function app(body: HTMLElement): () => void {
     localStorage.removeItem("stayed");
     const sound = new Audio(tone());
     await sound.play();
-    line("heard", `Heard ${Lab.isTransient() ? "transient" : "other"}`);
+    let isTransient = false;
+    for (let attempt = 0; !isTransient && attempt < 15; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      isTransient = Lab.isTransient();
+    }
+    line("heard", `Heard ${isTransient ? "transient" : "other"}`);
     sound.pause();
   });
 
@@ -551,7 +531,6 @@ export default function app(body: HTMLElement): () => void {
     }, 1000);
   });
   on("Post", () => posted((text) => line("posted", text)));
-  on("Apart", () => apart((text) => line("apart", text)));
   on("Order", () => ordered((text) => line("ordered", text)));
 
   let watched: PermissionStatus | null = null;

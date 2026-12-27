@@ -49,12 +49,13 @@ function compile(): string {
   return program;
 }
 
-it("keeps the order of a module's events in a worker, and stops between them when the worker ends", () => {
+it("keeps the order of a module's events in a worker, stops between them when the worker ends, and never wakes a queue that has closed", () => {
   const lines = execFileSync(compile(), { encoding: "utf8" }).split("\n");
-  expect(lines.slice(0, 2)).toEqual([
+  expect(lines.slice(0, 3)).toEqual([
     "order 1 2 3 5 4 11 6 7",
     "closed after 1",
+    "woken before the close",
   ]);
-  expect(Number(lines[2]?.replace("backlog ", ""))).toBeLessThan(40);
-  expect(lines[3]).toBe("terminated yes");
+  expect(Number(lines[3]?.replace("backlog ", ""))).toBeLessThan(40);
+  expect(lines[4]).toBe("terminated yes");
 }, 120_000);

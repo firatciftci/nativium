@@ -616,7 +616,7 @@ const LATE = `((base) => {
   const first = width();
   const during = new Set();
   setTimeout(() => {
-    const end = performance.now() + 1000;
+    const end = performance.now() + 3000;
     while (performance.now() < end) during.add(width());
     const check = () => {
       if (width() === first) return setTimeout(check, 20);
@@ -649,10 +649,10 @@ const LOADED = `(async (bytes, local) => {
   const data = "url(data:font/ttf;base64," + bytes + ")";
   const buffer = Uint8Array.from(atob(bytes), (char) => char.charCodeAt(0)).buffer;
   const context = document.createElement("canvas").getContext("2d");
-  const line = (name, size) => {
+  const line = (name, size, weight = 400, text = "abcdabcd") => {
     const box = document.createElement("div");
-    box.style.cssText = "position: fixed; left: 0; top: 0; white-space: nowrap; width: max-content; font: " + size + "px/1 " + name + ", monospace";
-    box.textContent = "abcdabcd";
+    box.style.cssText = "position: fixed; left: 0; top: 0; white-space: nowrap; width: max-content; font: " + weight + " " + size + "px/1 " + name + ", monospace";
+    box.textContent = text;
     document.body.append(box);
     const { width } = box.getBoundingClientRect();
     box.remove();
@@ -664,9 +664,9 @@ const LOADED = `(async (bytes, local) => {
   };
   const fallback = line("monospace", 20);
   const say = (...widths) => widths.map((width) => Math.abs(width - fallback) < 0.05 ? "fallback" : "font").join(" ");
-  const sheet = (name, source) => {
+  const sheet = (name, source, rest = "") => {
     const style = document.createElement("style");
-    style.textContent = "@font-face { font-family: " + name + "; src: " + source + " }";
+    style.textContent = "@font-face { font-family: " + name + "; src: " + source + rest + " }";
     document.head.append(style);
   };
   const script = (name, source) => {
@@ -696,11 +696,17 @@ const LOADED = `(async (bytes, local) => {
   sheet("AtUse", data);
   await new Promise((resolve) => { setTimeout(resolve, 500); });
   found.push("used: " + say(line("AtUse", 20), line("AtUse", 30), drawn("AtUse")));
+  sheet("AtMixed", data, "; unicode-range: U+61-62");
+  sheet("AtMixed", "url(data:font/ttf;base64,AAAA), " + data, "; font-weight: 700");
+  const mixed = () => say(line("AtMixed", 20, 400, "abababab"), line("AtMixed", 20, 400, "cdcdcdcd"), line("AtMixed", 20, 700));
+  const first = mixed();
+  await new Promise((resolve) => { setTimeout(resolve, 500); });
+  found.push("mixed: " + first + ", then " + mixed());
   globalThis.__loaded = found.join("; ");
 })`;
 
 const LOADED_WANTED =
-  "buffer: font font, then font font; data: font font, then font font; local: font font, then font font; scriptdata: fallback fallback, then font font; scriptlocal: fallback fallback, then font font; used: font font font";
+  "buffer: font font, then font font; data: font font, then font font; local: font font, then font font; scriptdata: fallback fallback, then font font; scriptlocal: fallback fallback, then font font; used: font font font; mixed: fallback fallback fallback, then font fallback font";
 
 async function loaded(dev: Awaited<ReturnType<typeof startDev>>) {
   const bytes = readFileSync(path.join(fonts, "fitsans.ttf"), "base64");

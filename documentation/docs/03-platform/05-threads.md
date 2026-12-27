@@ -2,13 +2,11 @@
 title: Threads
 ---
 
-On Android, JavaScript runs on the UI thread, so a long handler can interrupt scrolling.
-
-On iOS, JavaScript runs on its own thread, so the UI thread can keep scrolling and drawing while your code runs. Browsers use a similar approach, with one thread for page scripts and another for scrolling and drawing.
+JavaScript runs on its own thread, so the UI thread can keep scrolling and drawing while your code runs. Browsers use a similar approach, with one thread for page scripts and another for scrolling and drawing.
 
 ![A tap reaches your handler on the JavaScript thread, which lays out the page and commits the frame. The UI thread then draws the committed frame.](./one-frame.svg)
 
-When you tap a button on iOS, the app calls your handler on the JavaScript thread. The core lays out the page with your changes and passes the finished frame to the UI thread to draw. In practice:
+When you tap a button, the app calls your handler on the JavaScript thread. The core lays out the page with your changes and passes the finished frame to the UI thread to draw. In practice:
 
 - the screen changes in the next frame, as in a browser
 - `preventDefault()` takes effect
@@ -16,7 +14,7 @@ When you tap a button on iOS, the app calls your handler on the JavaScript threa
 
 ## The cost
 
-A handler that takes 200 ms blocks the JavaScript thread for 200 ms, delaying your other handlers, timers, animations, and updates by that long. During that time, scrolling continues on iOS but stops on Android.
+A handler that takes 200 ms blocks the JavaScript thread for 200 ms, delaying your other handlers, timers, animations, and updates by that long. During that time, scrolling continues, and so do most `transform` and `opacity` animations.
 
 At 60 frames a second, each frame lasts 16 ms. Keep your work well below 16 ms per frame.
 

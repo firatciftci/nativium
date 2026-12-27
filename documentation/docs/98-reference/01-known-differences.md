@@ -10,11 +10,7 @@ This page doesn't list missing features. For those, see the references for [CSS 
 
 A long task can stall animations on the JavaScript thread. Break heavy work into smaller pieces.
 
-On iOS, `transform` and `opacity` animations keep running during a long task unless the element has a `filter` or a `backdrop-filter`. There are a few other rare exceptions.
-
-On Android, a long task usually pauses animations. Animations also pause while TalkBack is on.
-
-On Android 13 and later, `opacity` animations and `transform` animations that only translate can keep running during a long task if no other element paints over the animated element and no ancestor clips, fades, or transforms it. A fixed toast or a spinner, for example, may meet these conditions.
+`transform` and `opacity` animations keep running during a long task unless the element has a `filter` or a `backdrop-filter`. There are a few other rare exceptions.
 
 ## CSS
 

@@ -48,6 +48,7 @@ import {
   isNotRun,
   notRunLine,
 } from "./expectations.ts";
+import { InfraError } from "./infra.ts";
 import { packedApp, packedCli } from "./packed-app.ts";
 import { buildRelease } from "./release-build.ts";
 import { leased, simctl } from "./simctl.ts";
@@ -112,6 +113,12 @@ if (isPhone && (device == null || (serial == null && udid == null)))
   throw new Error(
     "run this through pnpm device so that SN_DEVICE and ANDROID_SERIAL or SN_SIMULATOR_UDID name the device, or pass --platform headless or --platform web",
   );
+const hasThread =
+  platform === "android" &&
+  readFileSync(
+    path.join(root, "hosts/android/build.gradle.kts"),
+    "utf8",
+  ).includes('"nativiumJsThread").getOrElse("ON")');
 const on = device ?? platform;
 const [target = on] = isPhone
   ? await targets([on], [], async (command, args) => {
@@ -801,7 +808,7 @@ const drawsStraight: Step = {
 };
 
 const holdsSocket: Step = {
-  name: "a WebSocket stops reading while a long task keeps its messages waiting",
+  name: "a WebSocket stops reading while a long task keeps its messages waiting, and loses none when the server closes it",
   check: async (target) => {
     const size = 65_536;
     const count = 1024;
@@ -823,7 +830,12 @@ const holdsSocket: Step = {
       socket.write(
         `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${key}\r\n\r\n`,
       );
-      Readable.from(repeated(message, count)).pipe(socket, { end: false });
+      socket.on("data", (sent: Buffer) => {
+        if (sent[0] === 0x88) socket.end();
+      });
+      Readable.from(repeated(message, count))
+        .on("end", () => socket.write(Buffer.from([0x88, 2, 0x03, 0xe8])))
+        .pipe(socket, { end: false });
       setTimeout(() => {
         read = request.socket.bytesWritten - socket.writableLength;
       }, 1500);
@@ -832,9 +844,13 @@ const holdsSocket: Step = {
     forward(`tcp:${port}`, `tcp:${port}`);
     try {
       await target.read(
-        `globalThis.got = 0, globalThis.socket = Object.assign(new WebSocket("ws://127.0.0.1:${port}/"), { binaryType: "arraybuffer", onopen: () => { const end = performance.now() + 2500; while (performance.now() < end); }, onmessage: ({ data }) => { got += data.byteLength; } }), 0`,
+        `globalThis.got = 0, globalThis.ended = "", globalThis.socket = Object.assign(new WebSocket("ws://127.0.0.1:${port}/"), { binaryType: "arraybuffer", onopen: () => { const end = performance.now() + 2500; while (performance.now() < end); }, onmessage: ({ data }) => { got += data.byteLength; }, onclose: ({ code, wasClean }) => { ended = [code, wasClean, got].join(" "); } }), 0`,
       );
-      const isWhole = await isShowing(target, "got", String(size * count));
+      const isWhole = await isShowing(
+        target,
+        "ended",
+        `1000 true ${size * count}`,
+      );
       const limit = 16_000_000;
       if (read === 0 || read > limit)
         say(
@@ -900,6 +916,74 @@ const playsAgain: Step = {
     await target.read(`document.querySelector("#stage").remove(), 0`);
     if (seen.size > 1) return true;
     say(`  it stood still once it was back: ${[...seen].join(", ")}`);
+    return false;
+  },
+};
+
+function moverLeft(): number {
+  const { width, height, pixel } = screen();
+  for (let y = Math.round(height * 0.45); y < height * 0.6; y += 8) {
+    for (let x = 0; x < width; x += 1) {
+      const [red = 0, green = 0, blue = 0] = pixel(x, y);
+      if (red > 220 && green < 60 && blue > 220) return x;
+    }
+  }
+  return -1;
+}
+
+const movesDuringTask: Step = {
+  name: "scrolling and an animation go on during a long task",
+  check: async (target) => {
+    await target.read(
+      `globalThis.scrolledTo = null, setTimeout(() => { const stage = document.createElement("div"); stage.id = "stage"; stage.innerHTML = '<div style="height: 6000px"></div><div style="position: fixed; left: 0; top: 50%; width: 40px; height: 40px; background: rgb(255, 0, 255)"></div>'; document.body.append(stage); stage.lastChild.animate([{ transform: "translateX(0)" }, { transform: "translateX(280px)" }], { duration: 20_000 }); scrollTo(0, 0); setTimeout(() => { const end = performance.now() + 10_000; while (performance.now() < end); const ended = Date.now(); setTimeout(() => { scrolledTo = [scrollY, ended]; }, 0); }, 500); }, 0), 0`,
+    );
+    await delay(2000);
+    const seen = [moverLeft(), moverLeft(), moverLeft()];
+    const [began = 0, swiped = 0] = deviceShell(
+      "echo $EPOCHREALTIME; input swipe 200 900 200 200 500; echo $EPOCHREALTIME",
+    )
+      .split("\n")
+      .map((time) => 1000 * Number(time));
+    const isMoving =
+      (seen[0] ?? -1) > 0 &&
+      seen.every((left, index) => left > (seen[index - 1] ?? 0));
+    if (!isMoving) say(`  the animated box was at ${seen.join(", ")}`);
+    if (!(await isShowing(target, "scrolledTo != null", "true"))) return false;
+    const [top, ended] = JSON.parse(
+      await target.read("JSON.stringify(scrolledTo)"),
+    ) as [number, number];
+    if (ended - began < 2000)
+      throw new InfraError(
+        `the swipe began with ${Math.round(ended - began)} ms of the long task left, too late to judge the scroll`,
+      );
+    const hasScrolled = top > 100;
+    if (!hasScrolled)
+      say(
+        `  the page was at ${top} when the task ended, ${Math.round(ended - swiped)} ms after the swipe`,
+      );
+    await target.read(
+      `document.querySelector("#stage").remove(), scrollTo(0, 0), 0`,
+    );
+    return isMoving && hasScrolled;
+  },
+};
+
+const opensMidChange: Step = {
+  name: "alert() in the middle of a change shows none of it until it closes",
+  check: async (target) => {
+    await target.read(
+      `setTimeout(() => { const box = document.createElement("div"); const paint = (color) => { box.style.background = color; }; box.id = "half"; box.style.cssText = "position: fixed; left: 0; top: 75%; width: 60px; height: 15%"; paint("rgb(255, 0, 255)"); document.body.append(box); __nativium.keys(["busy:1500"], 0); setTimeout(() => { paint("rgb(0, 0, 255)"); setTimeout(() => { paint("rgb(0, 255, 0)"); alert("Half"); paint("rgb(255, 255, 0)"); }, 100); }, 100); const end = performance.now() + 200; while (performance.now() < end); }, 0), 0`,
+    );
+    await delay(3000);
+    const during = colorsAt(0.07);
+    await target.act(["answer", "accept"]);
+    await delay(500);
+    const after = colorsAt(0.07);
+    await target.read(`document.querySelector("#half").remove(), 0`);
+    if (during === "101" && after === "110") return true;
+    say(
+      `  wanted 101 under the dialog and 110 after it, got ${during}, ${after}`,
+    );
     return false;
   },
 };
@@ -1030,7 +1114,21 @@ function setLanguage(id: string, ...language: Array<string>): void {
   deviceShell("cmd", "locale", "set-app-locales", id, ...language);
 }
 
-const recreatesDuringConfirm = survives(
+function survivesLanguage(
+  name: string,
+  isPassing: (target: Target, id: string) => Promise<boolean>,
+): Step {
+  return survives(name, async (target, id) => {
+    const level = Number(deviceShell("getprop", "ro.build.version.sdk"));
+    if (level >= 33) return isPassing(target, id);
+    say(
+      `  skipped: Android sets one app's language from API 33 on, and this is API ${level}`,
+    );
+    return true;
+  });
+}
+
+const recreatesDuringConfirm = survivesLanguage(
   "recreate the activity during confirm() over an open sheet",
   async (target, id) => {
     await target.read('document.querySelector("#snaps").show(), 1');
@@ -1045,7 +1143,7 @@ const recreatesDuringConfirm = survives(
   },
 );
 
-const recreatesWithWorkPosted = survives(
+const recreatesWithWorkPosted = survivesLanguage(
   "recreate the activity with a network change posted behind it",
   async (target, id) => {
     await target.read(
@@ -1064,7 +1162,7 @@ const recreatesWithWorkPosted = survives(
   },
 );
 
-const hearsBeforeClosing = survives(
+const hearsBeforeClosing = survivesLanguage(
   "a page that is busy while its activity closes still hears the touch and the hide that came before",
   async (target, id) => {
     const app = activity();
@@ -1105,7 +1203,7 @@ async function hasAnsweredAtStart({ run: ask }: Target): Promise<boolean> {
   return false;
 }
 
-const reopensFile = survives(
+const reopensFile = survivesLanguage(
   "recreate the activity during confirm() while a worker holds a file",
   async (target, id) => {
     await target.read(
@@ -2200,7 +2298,7 @@ const APPS: Record<string, App> = {
                 '[...document.querySelectorAll("button")].find((button) => button.textContent === "Post").click()',
               ],
               text(".posted"),
-              platform === "ios"
+              platform === "ios" || hasThread
                 ? "Posted task first 3 last interrupted | free"
                 : "Posted task first 1 2 3 last interrupted | free",
             ),
@@ -2210,7 +2308,7 @@ const APPS: Record<string, App> = {
                 '[...document.querySelectorAll("button")].find((button) => button.textContent === "Order").click()',
               ],
               text(".ordered"),
-              "Ordered 1 2 3 4 returned",
+              "Ordered 1 2 3 4 returned NotAllowedError no",
             ),
             runsAfterAlert(
               "events and callbacks that native calls need answers to",
@@ -2227,7 +2325,7 @@ const APPS: Record<string, App> = {
                 '[...document.querySelectorAll("button")].find((button) => button.textContent === "Hash").click()',
               ],
               text(".hashed"),
-              "Hashed main | worker 242 cfd26861 progress 2 order 1 2 1 2 3 3 lab NotSupportedError offered 242 124750 text 4 \u{C9} \u{E9} -1 1/1/70 15 1,234.5 one true",
+              `Hashed ${hasThread ? "worker" : "main"} | worker 242 cfd26861 progress 2 order 1 2 1 2 3 3 lab NotSupportedError offered 242 124750 text 4 \u{C9} \u{E9} -1 1/1/70 15 1,234.5 one true`,
             ),
             platform === "ios"
               ? acts(
@@ -2242,6 +2340,7 @@ const APPS: Record<string, App> = {
             ...(platform === "android"
               ? [recreatesWithWorkPosted, hearsBeforeClosing]
               : []),
+            ...(hasThread ? [movesDuringTask] : []),
             leavesNothing,
             playsAgain,
             holdsSocket,
@@ -2251,21 +2350,7 @@ const APPS: Record<string, App> = {
           ]
         : []),
     ],
-    devSteps:
-      platform === "android"
-        ? [
-            acts(
-              [
-                "eval",
-                `__nativium.keys([${JSON.stringify(
-                  'apart-probe:[...document.querySelectorAll("button")].find((button) => button.textContent === "Apart").click()',
-                )}], 0)`,
-              ],
-              text(".apart"),
-              "Apart 5 nobody 199990000 1024 1024 | 199990000 | main | NotAllowedError no | heard 0 then asked",
-            ),
-          ]
-        : [],
+    devSteps: hasThread ? [opensMidChange] : [],
   },
   kit: { ...ladder("kit", "Items"), release: "preview" },
   packed: {

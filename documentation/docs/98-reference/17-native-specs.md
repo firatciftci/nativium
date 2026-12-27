@@ -119,7 +119,7 @@ export interface Device {
 
 Native code receives a `JSFunction` that takes at most one argument. You can call it from any thread with `try await step(1)` in Swift or `step(1)` in a Kotlin coroutine.
 
-On the main thread, `callSync` calls the function synchronously. On iOS, it waits for the JavaScript thread, so use it only while JavaScript is calling your method or when a stock control needs an answer right away.
+On the main thread, `callSync` calls the function synchronously. It waits for the JavaScript thread, so use it only while JavaScript is calling your method or when a stock control needs an answer right away.
 
 ## Native objects
 

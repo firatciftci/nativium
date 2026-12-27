@@ -507,10 +507,6 @@ class NativeLink {
 
   std::function<void()> beforeUi;
 
-#ifdef NATIVIUM_CDP
-  bool isApart = false;
-#endif
-
   NativeLink(JNIEnv* e, jobject owner, jmethodID observe, Home home)
       : isWorker_(home == Home::Worker), owner_(e->NewGlobalRef(owner)), observe_(observe) {
     e->GetJavaVM(&vm_);
@@ -684,18 +680,6 @@ class NativeLink {
   std::optional<Failure> run(bool isAnywhere, Body&& body, bool isDirect = false) {
     if (isAnywhere) return body(env());
     if (beforeUi && !isDirect) beforeUi();
-#ifdef NATIVIUM_CDP
-    if (isApart) {
-      std::optional<Failure> found;
-      std::thread([&] {
-        JNIEnv* e = nullptr;
-        vm_->AttachCurrentThread(&e, nullptr);
-        found = threads::withUi([&] { return body(e); });
-        vm_->DetachCurrentThread();
-      }).join();
-      return found;
-    }
-#endif
     return threads::withUi([&] { return body(env()); });
   }
 
@@ -3461,7 +3445,7 @@ void drainUnits(Host* host) {
   host->units->drain([host](auto&& body) { host->enter([&] { body(*host->runtime()); }); });
 }
 
-void drainPorts(Host* host, int fd) {
+void drainPorts(Host* host) {
   threads::In half(threads::Side::Js);
   if (host->dialogPaused) {
     host->dialogPorts = true;
@@ -3472,21 +3456,38 @@ void drainPorts(Host* host, int fd) {
     host->enter([&] { more = host->workers->deliver(*host->runtime()); });
     if (!more) return;
   }
-  eventfd_write(fd, 1);
+  eventfd_write(host->portsFd, 1);
 }
 
-int drainUnits(int fd, int, void* data) {
+std::unordered_map<int, Host*>& watched() {
+  static auto* hosts = new std::unordered_map<int, Host*>();
+  return *hosts;
+}
+
+int drainWatched(int fd, int, void*) {
+  auto found = watched().find(fd);
+  if (found == watched().end()) return 1;
+  Host* host = found->second;
   eventfd_t value = 0;
   eventfd_read(fd, &value);
-  withAppClasses([&] { drainUnits(static_cast<Host*>(data)); });
+  withAppClasses([&] {
+    if (fd == host->unitsFd) drainUnits(host);
+    else drainPorts(host);
+  });
   return 1;
 }
 
-int drainPorts(int fd, int, void* data) {
-  eventfd_t value = 0;
-  eventfd_read(fd, &value);
-  withAppClasses([&] { drainPorts(static_cast<Host*>(data), fd); });
-  return 1;
+int watch(Host* host) {
+  int fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+  watched()[fd] = host;
+  ALooper_addFd(host->looper, fd, ALOOPER_POLL_CALLBACK, ALOOPER_EVENT_INPUT, drainWatched, nullptr);
+  return fd;
+}
+
+void unwatch(Host* host, int fd) {
+  watched().erase(fd);
+  ALooper_removeFd(host->looper, fd);
+  ::close(fd);
 }
 
 void Host::open() {
@@ -3495,11 +3496,9 @@ void Host::open() {
   sn_core_want_hits(core());
   looper = ALooper_forThread();
   ALooper_acquire(looper);
-  portsFd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
-  ALooper_addFd(looper, portsFd, ALOOPER_POLL_CALLBACK, ALOOPER_EVENT_INPUT, drainPorts, this);
+  portsFd = watch(this);
   ports = sn_ports_attach(wakePorts, this, 0);
-  unitsFd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
-  ALooper_addFd(looper, unitsFd, ALOOPER_POLL_CALLBACK, ALOOPER_EVENT_INPUT, drainUnits, this);
+  unitsFd = watch(this);
   units = new nativium::UnitQueue([fd = unitsFd] { eventfd_write(fd, 1); });
   workers = std::make_unique<nativium::Workers>(workerPlatform(fetches), ports, core());
   ownedRuntime = nativium::makeRuntime();
@@ -3524,11 +3523,9 @@ void Host::close() {
   workers->terminateAll();
   sn_ports_detach(ports);
   units->close();
-  ALooper_removeFd(looper, unitsFd);
-  ::close(unitsFd);
-  ALooper_removeFd(looper, portsFd);
+  unwatch(this, unitsFd);
+  unwatch(this, portsFd);
   ALooper_release(looper);
-  ::close(portsFd);
   timers.clear();
   frames.clear();
   running.clear();
@@ -3563,6 +3560,7 @@ std::shared_ptr<Page> pageOf(jlong handle) {
   static const auto* gone = [] {
     auto* page = new std::shared_ptr<Page>(std::make_shared<Page>());
     (*page)->isOpen = false;
+    (*page)->isReady = true;
     return page;
   }();
   std::lock_guard guard(pages().lock);
@@ -3950,22 +3948,19 @@ JNIEXPORT jstring JNICALL Java_dev_nativium_NativeHost_nativeBreakHalves(JNIEnv*
   return javaString(env, reinterpret_cast<const uint8_t*>(found.data()), found.size());
 }
 
-JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeCallApart(JNIEnv*, jobject, jlong handle, jboolean isApart) {
-#ifdef NATIVIUM_CDP
-  if constexpr (!threads::hasThread) hostOf(handle)->link->isApart = isApart == JNI_TRUE;
-#endif
-}
-
 JNIEXPORT jfloat JNICALL Java_dev_nativium_NativeHost_nativeScrollDuringDraw(JNIEnv*, jobject, jlong handle) {
 #ifdef NATIVIUM_CDP
-  constexpr uint32_t id = NONE - 1;
-  std::shared_ptr<Page> page = pageOf(handle);
-  page->renderer->duringDraw = [=] { setScroll(handle, id, 0, 900); };
-  setScroll(handle, id, 0, 100);
-  page->renderer->scroll(id, 0, 0);
-  std::lock_guard<std::mutex> lock(page->scrollsLock);
-  auto found = page->untaken.extract(id);
-  return found.empty() ? -1 : found.mapped().second;
+  auto scroll = [=] {
+    constexpr uint32_t id = NONE - 1;
+    std::shared_ptr<Page> page = pageOf(handle);
+    page->renderer->duringDraw = [=] { setScroll(handle, id, 0, 900); };
+    setScroll(handle, id, 0, 100);
+    page->renderer->scroll(id, 0, 0);
+    std::lock_guard<std::mutex> lock(page->scrollsLock);
+    auto found = page->untaken.extract(id);
+    return found.empty() ? -1.0f : found.mapped().second;
+  };
+  return threads::withJs([&] { return threads::withUi(scroll); });
 #else
   return -1;
 #endif
@@ -4001,13 +3996,16 @@ JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeIsInspectable(JNIE
 #endif
 }
 
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeAwaitReady(JNIEnv*, jobject, jlong handle) {
+  pageOf(handle)->isReady.wait(false);
+}
+
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeInspect(JNIEnv* env, jobject, jlong handle, jint session,
                                                                       jbyteArray message) {
 #ifdef NATIVIUM_CDP
   std::string text(static_cast<size_t>(env->GetArrayLength(message)), '\0');
   env->GetByteArrayRegion(message, 0, static_cast<jsize>(text.size()), reinterpret_cast<jbyte*>(text.data()));
   std::shared_ptr<Page> page = pageOf(handle);
-  page->isReady.wait(false);
   threads::In half(threads::Side::Js);
   inspectorAgent(page->host, session).handleCommand(text);
 #endif
@@ -4016,7 +4014,6 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeInspect(JNIEnv* env, j
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeCloseInspector(JNIEnv*, jobject, jlong handle, jint session) {
 #ifdef NATIVIUM_CDP
   std::shared_ptr<Page> page = pageOf(handle);
-  page->isReady.wait(false);
   threads::In half(threads::Side::Js);
   page->host->agents.erase(session);
 #endif
@@ -4757,6 +4754,17 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeClose(JNIEnv*, jobject
   });
 }
 
+static void destroy(std::shared_ptr<Page> page) {
+  auto free = [page] {
+    if (page->host->depth > 0 || page->host->taskDepth > 0) return destroy(page);
+    Host* host = std::exchange(page->host, nullptr);
+    host->close();
+    delete host;
+  };
+  if constexpr (threads::hasThread) threads::bridge().post(threads::Side::Js, free);
+  else threads::toJs(free);
+}
+
 JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeDestroy(JNIEnv* env, jobject, jlong handle) {
   std::shared_ptr<Page> page = pageOf(handle);
   if (!threads::hasThread && (page->host->depth > 0 || page->host->taskDepth > 0)) return JNI_FALSE;
@@ -4764,11 +4772,7 @@ JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeDestroy(JNIEnv* en
     std::lock_guard guard(pages().lock);
     pages().open.erase(handle);
   }
-  threads::toJs([page] {
-    Host* host = std::exchange(page->host, nullptr);
-    host->close();
-    delete host;
-  });
+  destroy(std::move(page));
   return JNI_TRUE;
 }
 

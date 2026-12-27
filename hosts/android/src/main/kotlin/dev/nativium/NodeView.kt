@@ -84,7 +84,8 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
   private val transform = FloatArray(9)
   private var transformed = false
   private val placed = Matrix()
-  private var trackMatrix: Matrix? = null
+  var trackMatrix: Matrix? = null
+    private set
   var played: FloatArray? = null
     private set
   private var trackAlpha: Float? = null
@@ -446,6 +447,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
 
   fun play(isTransform: Boolean, values: FloatArray?) = if (isTransform) playTransform(values) else playOpacity(values?.get(0))
 
+  @SuppressLint("NewApi")
   private fun playTransform(values: FloatArray?) {
     played = values
     if (values == null) {

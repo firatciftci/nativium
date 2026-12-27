@@ -81,8 +81,12 @@ internal class WebFace(
 
 private fun File.replace(bytes: ByteArray) {
   val next = File.createTempFile("font", null, parentFile)
-  next.writeBytes(bytes)
-  if (!next.renameTo(this)) throw IOException("can't replace $name")
+  try {
+    next.writeBytes(bytes)
+    if (!next.renameTo(this)) throw IOException("can't replace $name")
+  } finally {
+    next.delete()
+  }
 }
 
 internal class ShownFace(val face: WebFace, val state: WebFace.State) {
@@ -214,16 +218,16 @@ internal class Fonts(
     all.getOrNull(index)?.let(::load)
   }
 
-  fun want(face: WebFace) {
+  fun <T> whileMeasuring(body: () -> T): T {
     isMeasuring = true
     try {
-      load(face)
+      return body()
     } finally {
       isMeasuring = false
     }
   }
 
-  private fun load(face: WebFace) {
+  fun load(face: WebFace) {
     if (face.state != WebFace.State.Idle) return
     move(face, WebFace.State.Loading)
     host().fontStatus(face.index, face.status)

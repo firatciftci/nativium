@@ -176,6 +176,14 @@ function tool(...args: Array<string>): string {
     : adb("shell", "run-as", id, ...args);
 }
 
+function sessions(): string {
+  return tool(
+    "sh",
+    "-c",
+    "'cat no_backup/dev.nativium.session.*.json 2>/dev/null || true'",
+  );
+}
+
 function damage(file: string, query: string): () => void {
   sql(file, "PRAGMA wal_checkpoint(TRUNCATE);");
   const size = Number(sql(file, "PRAGMA page_size;"));
@@ -694,6 +702,7 @@ try {
         const end = Date.now() + ${busy};
         while (Date.now() < end);
         localStorage.setItem("visibilitychange", "${busy}");
+        sessionStorage.setItem("visibilitychange", "${busy} in the session");
         void putNote("hidden ${busy}");
       });
       addEventListener("pagehide", () => {
@@ -710,6 +719,15 @@ try {
     )
       throw new Error("the page never heard that the app hid");
     await delay(wait);
+    if (!isIos)
+      check(
+        `sessionStorage is saved with what the page stored as it hid, ${name}`,
+        await isEventually(
+          () => sessions().includes(`${busy} in the session`),
+          5000,
+        ),
+        sessions(),
+      );
     await stop();
     await start();
     const saved = await evaluate(

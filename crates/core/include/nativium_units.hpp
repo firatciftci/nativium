@@ -63,17 +63,15 @@ class UnitQueue {
   explicit UnitQueue(std::function<void()> wake) : wake_(std::move(wake)) {}
 
   void post(UnitTask task, void *data) {
-    bool isFirst = false;
     {
       std::lock_guard<std::mutex> lock(mutex_);
       if (!closed_) {
-        isFirst = tasks_.empty();
         tasks_.emplace_back(task, data);
-        task = nullptr;
+        if (tasks_.size() == 1) wake_();
+        return;
       }
     }
-    if (task != nullptr) task(nullptr, data);
-    else if (isFirst) wake_();
+    task(nullptr, data);
   }
 
   bool next(UnitTask &task, void *&data) {

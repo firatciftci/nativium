@@ -82,8 +82,8 @@ public class NativiumView @JvmOverloads public constructor(
   internal val http = Clients.http(context).let { if (files == null) it else it.newBuilder().addInterceptor(appFiles).build() }
   internal val images = Images(context, baseURL, appFiles::uri) { host }
   internal val fonts = Fonts(context, http, images::resolve) { host }
-  internal val typesetter = Typesetter(density) { face -> Halves.toJs { fonts.want(face) } }
-  internal val measuring = Typesetter(density, fonts::want)
+  internal val typesetter = Typesetter(density) { face -> Halves.toJs { fonts.load(face) } }
+  internal val measuring = Typesetter(density) { face -> fonts.load(face) }
   internal val host = NativeHost(this, baseURL, url)
   internal val editor = ContentEditor(context, ::editorHost, host::sync)
   internal val selection = TextSelectionOverlay(context, ::editorHost, host::sync)
@@ -1172,7 +1172,7 @@ public class NativiumView @JvmOverloads public constructor(
         moved[0] += track.out[6] * density
         moved[1] += track.out[7] * density
       } else {
-        view.animationMatrix?.mapPoints(moved)
+        view.trackMatrix?.mapPoints(moved)
       }
       return listOf(moved, rest).joinToString(" ") { (x, y) ->
         val hit = host.hit(NodeView.NONE, (origin.left + x) / density, (origin.top + y) / density)
@@ -1181,9 +1181,9 @@ public class NativiumView @JvmOverloads public constructor(
     }
     SystemClock.sleep(1000)
     val before = touches()
-    val drawn = view.animationMatrix.toString()
+    val drawn = view.trackMatrix.toString()
     tracks.scrolled(viewport.nodeId, 0f, 500f)
-    val change = if (view.animationMatrix.toString() == drawn) "held" else "scrolled"
+    val change = if (view.trackMatrix.toString() == drawn) "held" else "scrolled"
     return "${if (view.composited) "surface" else "window"}: $before, $change, ${touches()}"
   }
 
@@ -1269,7 +1269,7 @@ public class NativiumView @JvmOverloads public constructor(
       return
     }
     if (kind == "scroll-probe") return host.evaluate("globalThis.__scrollProbe = ${host.scrollDuringDraw()}", "scroll-probe.js")
-    if (kind == "apart-probe") return host.callApart(value)
+    if (kind == "busy") return SystemClock.sleep(value.toLong())
     if (kind == "late") {
       host.lateness = value.toLong()
       return
@@ -1559,7 +1559,9 @@ public class NativiumView @JvmOverloads public constructor(
     hidden = !hidden
     CrashMonitor.visible(!hidden)
     host.visibility(hidden)
-    if (hidden) Restoration.save(context)
+    if (!hidden) return
+    Restoration.save(context)
+    Halves.toJs { Launches.main.post { if (hidden) Restoration.save(context) } }
   }
 
   override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {

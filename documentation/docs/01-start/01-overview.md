@@ -25,7 +25,7 @@ On a phone, there's no browser or web view behind the page. Buttons are UIKit vi
 
 ![Your code changes the document, which the browser draws on the web. On a phone, the Nativium core lays it out, and UIKit or Android Views draw it.](./how-it-works.svg)
 
-- Your JavaScript runs on [Hermes](https://hermesengine.dev) and has access to a `document`, a `window`, and [most of the web's APIs](web-apis). It runs on a separate thread on iOS and on the UI thread on Android.
+- Your JavaScript runs on [Hermes](https://hermesengine.dev) and has access to a `document`, a `window`, and [most of the web's APIs](web-apis). It runs on its own thread, separate from the UI thread.
 - A core written in Rust parses the CSS, matches selectors, computes styles, and lays out the page. The same core runs the animations.
 - UIKit and Android Views draw the page. Every text field in the app is a native platform control, and the platform's engine draws its text.
 
