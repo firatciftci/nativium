@@ -1,9 +1,10 @@
 import { expect, it } from "vitest";
 import type { AXNode, ReaderElement, ReaderTree } from "#a11y";
 import type { Headless } from "@nativium/core/headless";
-import { readerMismatches, walk } from "#a11y";
+import { decode, readerMismatches, walk } from "#a11y";
 import { installWindow } from "#dom/window";
-import { a11yChanges, nodeIdOf } from "#headless-internals";
+import { a11yChanges, internals, nodeIdOf, roles } from "#headless-internals";
+import { flush } from "#renderer";
 import { launch } from "@nativium/core/headless";
 import A11y from "./fixtures/A11y.ts";
 import Actions from "./fixtures/Actions.ts";
@@ -853,6 +854,74 @@ it("puts accessibility focus on a focused control inside a shadow root", async (
   expect(a11yChanges(app).focus).toBe(nodeIdOf(button));
   await app.destroy();
 });
+
+function addForm(body: HTMLElement): () => void {
+  body.innerHTML = `<details open><summary>More</summary><fieldset><button id="add">Add</button></fieldset></details>`;
+  return stop;
+}
+
+it.each<[string, (button: HTMLButtonElement) => void, boolean]>([
+  ["disables it", (button) => (button.disabled = true), false],
+  [
+    "disables its fieldset",
+    (button) => button.closest("fieldset")?.setAttribute("disabled", ""),
+    false,
+  ],
+  ["makes it inert", (button) => button.setAttribute("inert", ""), false],
+  [
+    "makes its parent inert",
+    (button) => button.parentElement?.setAttribute("inert", ""),
+    false,
+  ],
+  [
+    "makes it invisible",
+    (button) => (button.style.visibility = "hidden"),
+    false,
+  ],
+  [
+    "makes it invisible around a visible part",
+    (button) => {
+      button.innerHTML = `<span style="visibility: visible">Added</span>`;
+      button.style.visibility = "hidden";
+    },
+    false,
+  ],
+  ["stops showing it", (button) => (button.style.display = "none"), false],
+  [
+    "closes the details around it",
+    (button) => button.closest("details")?.removeAttribute("open"),
+    false,
+  ],
+  [
+    "says it's disabled only to assistive technology",
+    (button) => (button.ariaDisabled = "true"),
+    true,
+  ],
+  ["changes its text", (button) => (button.textContent = "Added"), true],
+])(
+  "gives accessibility focus to a clicked button as the page's next frame will, when the click %s",
+  async (_, change, isKept) => {
+    const app = launch(addForm, { profile: "android" });
+    const button = document.querySelector<HTMLButtonElement>("#add")!;
+    const page = a11yChanges(app).focus;
+    let before: { isActive: boolean; focus: number } | undefined;
+    button.addEventListener("click", () => {
+      change(button);
+      flush();
+      before = {
+        isActive: document.activeElement === button,
+        focus: decode(internals(app).core.a11yChanges(), roles).focus,
+      };
+    });
+    expect(app.act(button, "click")).toBe(true);
+    expect(before).toEqual({
+      isActive: true,
+      focus: isKept ? nodeIdOf(button) : page,
+    });
+    expect(document.activeElement === button).toBe(isKept);
+    await app.destroy();
+  },
+);
 
 function editors(body: HTMLElement): () => void {
   body.innerHTML = `<div contenteditable="true" role="textbox"><div>// sum</div><div style="white-space: pre">  return a;</div><div>}<br>end</div></div><div contenteditable="true"><h2>Title</h2><ul><li><p>one</p></li></ul><p>two</p></div>`;

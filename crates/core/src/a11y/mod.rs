@@ -1463,7 +1463,7 @@ impl Accessibility {
             .focused
             .last()
             .copied()
-            .filter(|id| self.nodes.contains_key(id))
+            .filter(|&id| self.nodes.contains_key(&id) && !tree.is_disabled(id))
             .unwrap_or(HTML);
         self.focus = focus;
     }
