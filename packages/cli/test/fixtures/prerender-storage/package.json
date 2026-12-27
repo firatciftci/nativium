@@ -1,0 +1,5 @@
+{
+  "name": "prerender-storage",
+  "private": true,
+  "type": "module"
+}

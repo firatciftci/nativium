@@ -311,10 +311,15 @@ export class HeadlessHost {
     while (performance.now() < end && host?.finishWrites?.() === true);
   }
 
+  private drop(run: Run): void {
+    this.stop(run);
+    void this.finishWrites(run);
+  }
+
   private async restart(page: string | null): Promise<void> {
     const left = this.run;
     this.stop(left);
-    for (const run of this.prerenders.values()) this.stop(run);
+    for (const run of this.prerenders.values()) this.drop(run);
     this.prerenders.clear();
     const run = newRun(page);
     this.run = run;
@@ -345,16 +350,15 @@ export class HeadlessHost {
     const run = this.prerenders.get(url);
     if (run == null) return;
     this.prerenders.delete(url);
-    this.stop(run);
+    this.drop(run);
   }
 
   private activate(url: string): boolean {
     const run = this.prerenders.get(url);
     if (run?.host?.activate == null) return false;
     this.prerenders.delete(url);
-    this.stop(this.run);
-    void this.finishWrites(this.run);
-    for (const other of this.prerenders.values()) this.stop(other);
+    this.drop(this.run);
+    for (const other of this.prerenders.values()) this.drop(other);
     this.prerenders.clear();
     run.isPrerender = false;
     this.run = run;
