@@ -9,6 +9,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - `@tanstack/react-router-ssr-query` hydrates the queries that the server sent with its page, and fails if there are none. A bundled page comes without a server's data, so the router's `hydrate` option is dropped before TanStack Start calls it. A page that the server sent never gets here and hydrates as usual.
 - When the server's answer differs from the bundled one, `refresh` first invalidates and refetches the queries, also those that only a loader reads, and then runs the loaders again. Otherwise, a loader that goes through `queryClient.ensureQueryData()` would get the old answer from the cache.
 - The client is `context.queryClient` of the router, the name that TanStack's docs and templates use. An app that keeps it elsewhere isn't covered.
+### 2026-12-27: A page that a full load replaced lets go of its views on Android
+
+- Each full load kept the page before it for good, with every view and up to three pictures for the back gesture. After 40 loads of the counter's release build, the native heap was 391 MB; now it is 25 MB. A listener of the page's view on the window's `ViewTreeObserver` was never taken off, and it also ran before every frame.
+- What a view adds to something that outlives it (the window, a system service, or the notification center on iOS), it takes off when it's detached or closed. One listener per page runs before a frame, and it also takes the pictures behind `backdrop-filter` and blend modes, which each had a listener of their own.
+- The next page has a view of its own and can't show a picture taken for this one, so a page that is leaving no longer takes one.
+- The guard is a step of the `native` app in `scripts/apps-device.ts`. It loads the page six times and counts the views after a collection.
 
 ### 2026-12-27: Tracks, prefetches, posters, background downloads, and the pictures of notifications follow the page's policy
 

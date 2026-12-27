@@ -2869,6 +2869,10 @@ export function historyStep(): number {
   return joint.step;
 }
 
+export function hasLeftPage(): boolean {
+  return session.hasLeft;
+}
+
 function navigableOf(source: SNElement): SessionHistory {
   return frameSessions.get(ownerOf(source)) ?? session;
 }

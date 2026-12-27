@@ -595,6 +595,7 @@ final class Accessibility {
   private var pending: Array<Data> = []
   private var refreshSeconds = 0.0
   var isForced = false
+  private var voiceOver: (any NSObjectProtocol)?
 
   init(
     commit: @escaping () -> Void, engine: @escaping () -> SNEngine?,
@@ -611,7 +612,7 @@ final class Accessibility {
     self.keep = keep
     self.embedded = embedded
     self.container = container
-    NotificationCenter.default.addObserver(
+    voiceOver = NotificationCenter.default.addObserver(
       forName: UIAccessibility.voiceOverStatusDidChangeNotification, object: nil, queue: .main
     ) { [weak self] _ in
       MainActor.assumeIsolated {
@@ -619,6 +620,10 @@ final class Accessibility {
         self.deactivate()
       }
     }
+  }
+
+  isolated deinit {
+    if let voiceOver { NotificationCenter.default.removeObserver(voiceOver) }
   }
 
   private func activate() {

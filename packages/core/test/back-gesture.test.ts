@@ -41,6 +41,16 @@ it("tells the host what a system back would do", async () => {
   await app.destroy();
 });
 
+it("reports nothing for a page that is leaving", async () => {
+  const app = launch(Counter, { url: "http://nativium.test/" });
+  history.pushState(null, "", "#second");
+  expect(app.backAction()).toEqual({ step: 1, action: "history" });
+  location.assign("/elsewhere");
+  await expect.poll(() => location.pathname).toBe("/elsewhere");
+  expect(app.backAction()).toEqual({ step: 1, action: "history" });
+  await app.destroy();
+});
+
 it("marks a swipe back as a UA visual transition, as Safari and Chrome do", async () => {
   const app = launch(Counter);
   history.pushState(null, "", "#second");

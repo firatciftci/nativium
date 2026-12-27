@@ -23,6 +23,7 @@ import UIKit
   private var isSettling = false
   private var isCommitted = false
   private var watchdog: DispatchWorkItem?
+  private var warning: (any NSObjectProtocol)?
 
   static let parallax: CGFloat = 0.3
   static let dimming: CGFloat = 0.1
@@ -32,11 +33,15 @@ import UIKit
   init(owner: UIView, back: @escaping (Bool) -> Bool) {
     self.owner = owner
     self.back = back
-    NotificationCenter.default.addObserver(
+    warning = NotificationCenter.default.addObserver(
       forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main
     ) { [weak self] _ in
       MainActor.assumeIsolated { self?.forget() }
     }
+  }
+
+  isolated deinit {
+    if let warning { NotificationCenter.default.removeObserver(warning) }
   }
 
   var isActive: Bool { backdrop != nil }

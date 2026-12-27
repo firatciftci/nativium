@@ -197,6 +197,7 @@ import {
 import {
   didNavigateBack,
   hasHistoryEntry,
+  hasLeftPage,
   history,
   History,
   historyStep,
@@ -1491,6 +1492,7 @@ function reportHistory(host: Host): void {
   if (setHistory == null) return;
   let reported = "";
   beforeFlush(() => {
+    if (hasLeftPage()) return;
     const step = historyStep();
     const action = canRequestClose() ? 1 : hasHistoryEntry(-1) ? 2 : 0;
     const key = `${step} ${action}`;

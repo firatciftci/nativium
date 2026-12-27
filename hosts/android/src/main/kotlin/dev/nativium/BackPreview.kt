@@ -30,6 +30,7 @@ internal class BackPreview(private val view: View, private val canvasColor: () -
   private val snapshots = LinkedHashMap<Int, Bitmap>()
   private var below: Bitmap? = null
   private var isShowing = false
+  private var isClosed = false
   private var target = -1
   private var isCommitted = false
   private var destination: Float? = null
@@ -115,6 +116,13 @@ internal class BackPreview(private val view: View, private val canvasColor: () -
     canvas.restoreToCount(saved)
   }
 
+  fun close() {
+    isClosed = true
+    finish()
+    for (bitmap in snapshots.values) bitmap.recycle()
+    snapshots.clear()
+  }
+
   private fun settle(to: Float) {
     destination = to
     lastFrame = 0L
@@ -173,7 +181,7 @@ internal class BackPreview(private val view: View, private val canvasColor: () -
       area,
       bitmap,
       { result ->
-        if (result == PixelCopy.SUCCESS) remember(key, bitmap) else bitmap.recycle()
+        if (result == PixelCopy.SUCCESS && !isClosed) remember(key, bitmap) else bitmap.recycle()
       },
       view.handler,
     )

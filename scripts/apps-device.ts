@@ -1234,6 +1234,39 @@ const closesMidFrame: Step = {
   },
 };
 
+function viewCount(): number {
+  const [id = ""] = activity().split("/", 1);
+  const dump = "/data/local/tmp/nativium-views.hprof";
+  deviceShell("am", "dumpheap", "-g", id, dump);
+  deviceShell("rm", "-f", dump);
+  return Number(
+    /Views:\s+(\d+)/.exec(deviceShell("dumpsys", "meminfo", id))?.[1],
+  );
+}
+
+const letsPagesGo: Step = {
+  name: "a page that a full load replaced goes, with its views",
+  check: async (target) => {
+    const before = viewCount();
+    for (let round = 0; round < 6; round += 1) {
+      await target.read(
+        `window.isOld = true, document.body.insertAdjacentHTML("beforeend", '<p style="position: fixed; inset: 0; backdrop-filter: blur(4px)"></p>'), setTimeout(() => location.reload(), 500), 1`,
+      );
+      const isLoaded = await isShowing(
+        target,
+        `window.isOld !== true && ${LATE_BUTTON} != null`,
+        "true",
+      );
+      if (!isLoaded) return false;
+    }
+    await delay(2000);
+    const after = viewCount();
+    if (after - before < 60) return true;
+    say(`  six loads left ${after - before} views behind, ${before} at first`);
+    return false;
+  },
+};
+
 const savesWhileClosing: Step = {
   name: "a page that closes in the middle of a task still saves, and native work that outlives it finds its context",
   check: async (target) => {
@@ -2591,7 +2624,10 @@ const APPS: Record<string, App> = {
           ]
         : []),
     ],
-    devSteps: hasThread ? [opensMidChange] : [],
+    devSteps: [
+      ...(hasThread ? [opensMidChange] : []),
+      ...(platform === "android" ? [letsPagesGo] : []),
+    ],
   },
   kit: { ...ladder("kit", "Items"), release: "preview" },
   packed: {

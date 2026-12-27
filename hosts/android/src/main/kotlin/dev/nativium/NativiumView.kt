@@ -139,8 +139,11 @@ public class NativiumView @JvmOverloads public constructor(
   private val views = HashMap<Int, NodeView>()
   private val clipOffsets = HashMap<Int, PointF>()
   internal val proxied = LinkedHashSet<NodeView>()
-  private val advance =
+  internal val sampling = LinkedHashSet<NodeView>()
+  private val beforeDraw =
     ViewTreeObserver.OnPreDrawListener {
+      transitions.refresh()
+      compositor?.preDraw()
       for (view in proxied) {
         var id = view.chainId
         repeat(view.proxies) {
@@ -149,6 +152,7 @@ public class NativiumView @JvmOverloads public constructor(
           id = clipper.chainId
         }
       }
+      for (view in sampling) view.sample()
       true
     }
   private val pools = HashMap<Int, ArrayDeque<NodeView>>()
@@ -301,11 +305,6 @@ public class NativiumView @JvmOverloads public constructor(
     defaultFocusHighlightEnabled = false
     addView(viewport)
     addView(transitions.layer)
-    viewTreeObserver.addOnPreDrawListener {
-      transitions.refresh()
-      compositor?.preDraw()
-      true
-    }
     addView(tapHighlight)
     addView(editor)
     addView(selection)
@@ -353,6 +352,7 @@ public class NativiumView @JvmOverloads public constructor(
     tracks.stop()
     compositor?.stop()
     probe?.stop()
+    preview.close()
     Halves.toJs(network::leave)
     images.cancelAll()
     longPresses.clear()
@@ -1502,7 +1502,7 @@ public class NativiumView @JvmOverloads public constructor(
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
     viewTreeObserver.addOnGlobalFocusChangeListener(focusListener)
-    viewTreeObserver.addOnPreDrawListener(advance)
+    viewTreeObserver.addOnPreDrawListener(beforeDraw)
     holdFocus()
     accessibility.attach()
     addOnUnhandledKeyEventListener(keyListener)
@@ -1545,7 +1545,7 @@ public class NativiumView @JvmOverloads public constructor(
 
   override fun onDetachedFromWindow() {
     viewTreeObserver.removeOnGlobalFocusChangeListener(focusListener)
-    viewTreeObserver.removeOnPreDrawListener(advance)
+    viewTreeObserver.removeOnPreDrawListener(beforeDraw)
     accessibility.detach()
     removeOnUnhandledKeyEventListener(keyListener)
     context.contentResolver.unregisterContentObserver(motionObserver)

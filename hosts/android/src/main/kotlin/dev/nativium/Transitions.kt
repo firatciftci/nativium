@@ -184,7 +184,7 @@ internal class Transitions(context: Context, private val root: NativiumView) {
 
   private fun samplers(touching: RectF?, source: View): RectF {
     val rect = RectF()
-    for (view in NodeView.sampling.toList()) {
+    for (view in root.sampling) {
       if (!view.isAttachedToWindow || view === source || !isWithin(view, source)) continue
       val sampled = mapped(view, source) ?: continue
       val area = RectF(sampled).apply { inset(-view.sampledReach, -view.sampledReach) }

@@ -19,7 +19,6 @@ import android.text.TextPaint
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewParent
-import android.view.ViewTreeObserver
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.ceil
@@ -108,10 +107,8 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
   private var backgroundJobs = emptyList<Loading>()
   private var rendering = false
   private var backdrop: Bitmap? = null
-  private val captureBackdrop = ViewTreeObserver.OnPreDrawListener { captureBackdrop(); true }
   private var softBlend = 0
   private var blendBackdrop: Bitmap? = null
-  private val captureBlend = ViewTreeObserver.OnPreDrawListener { captureBlendBackdrop(); true }
   var overscroll = 0
     private set
   private var pointerEvents = true
@@ -561,13 +558,8 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
         )
     }
     if (next.backdrop.isNotEmpty() != effects.backdrop.isNotEmpty()) {
-      if (next.backdrop.isEmpty()) {
-        root.viewTreeObserver.removeOnPreDrawListener(captureBackdrop)
-        backdrop = null
-      } else {
-        root.viewTreeObserver.addOnPreDrawListener(captureBackdrop)
-      }
-      if (next.backdrop.isEmpty() && softBlend == 0) sampling.remove(this) else sampling.add(this)
+      if (next.backdrop.isEmpty()) backdrop = null
+      if (next.backdrop.isEmpty() && softBlend == 0) root.sampling.remove(this) else root.sampling.add(this)
     }
     effects = next
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -647,16 +639,9 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
   }
 
   private fun setSoftBlend(mode: Int) {
-    if ((mode != 0) != (softBlend != 0)) {
-      if (mode == 0) {
-        root.viewTreeObserver.removeOnPreDrawListener(captureBlend)
-        blendBackdrop = null
-      } else {
-        root.viewTreeObserver.addOnPreDrawListener(captureBlend)
-      }
-    }
+    if (mode == 0) blendBackdrop = null
     softBlend = mode
-    if (mode == 0 && effects.backdrop.isEmpty()) sampling.remove(this) else sampling.add(this)
+    if (mode == 0 && effects.backdrop.isEmpty()) root.sampling.remove(this) else root.sampling.add(this)
   }
 
   private fun captureBlendBackdrop() {
@@ -732,6 +717,11 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
   }
 
   private fun backdropReach(): Float = effects.backdrop.sumOf { it.reach.toDouble() }.toFloat() * root.density
+
+  fun sample() {
+    if (effects.backdrop.isNotEmpty()) captureBackdrop()
+    if (softBlend != 0) captureBlendBackdrop()
+  }
 
   private fun captureBackdrop() {
     if (!isAttachedToWindow || flags and VISIBLE == 0 || width == 0 || height == 0) return
@@ -1587,7 +1577,6 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
 
   companion object {
     const val NONE = -1
-    val sampling: MutableSet<NodeView> = java.util.Collections.newSetFromMap(java.util.WeakHashMap())
     private const val REACH = 1e6f
     private const val RESIZER_LEFT = 4
     private const val RESIZER_DARK = 0x99000000.toInt()
