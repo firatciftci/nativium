@@ -47,6 +47,8 @@ function didEndWebProcesses(shown: string, check: Check): boolean {
   return isEnded;
 }
 
+const PROVIDER = platform === "ios" ? "[::1]" : "localhost";
+
 const FINISH = `const finish = '{"token":"stranger","status":"logged-in","close":true}';
   if (window.webkit?.messageHandlers) webkit.messageHandlers.nativiumIdentity.postMessage(JSON.parse(finish));
   else { globalThis.NativiumIdentity?.post?.(finish); globalThis.NativiumIdentity?.postMessage?.(finish); }`;
@@ -63,7 +65,10 @@ function provider(
     "/accounts": { accounts: [] },
   };
   return createServer((request, response) => {
-    const answer = answers[request.url ?? ""];
+    const answer =
+      request.url === "/.well-known/web-identity"
+        ? { provider_urls: [`http://${request.headers.host}/config.json`] }
+        : answers[request.url ?? ""];
     response.writeHead(200, {
       "content-type": answer == null ? "text/html" : "application/json",
       "access-control-allow-origin": request.headers.origin ?? "*",
@@ -79,9 +84,10 @@ function provider(
 
 async function portOf(
   server: ReturnType<typeof createServer>,
+  host = "127.0.0.1",
 ): Promise<number> {
   await new Promise<void>((resolve) => {
-    server.listen(0, "127.0.0.1", resolve);
+    server.listen(0, host, resolve);
   });
   const { port } = server.address() as AddressInfo;
   if (platform === "android")
@@ -91,7 +97,7 @@ async function portOf(
 
 async function startSignIn(drive: Drive, port: number): Promise<void> {
   await drive("eval", [
-    `globalThis.signedIn = "waiting"; document.querySelector(".plus").addEventListener("click", () => { navigator.credentials.get({ identity: { mode: "active", providers: [{ configURL: "http://localhost:${port}/config.json", clientId: "1" }] } }).then(() => { signedIn = "in"; }, (error) => { signedIn = error.name; }); }, { once: true })`,
+    `globalThis.signedIn = "waiting"; document.querySelector(".plus").addEventListener("click", () => { navigator.credentials.get({ identity: { mode: "active", providers: [{ configURL: "http://${PROVIDER}:${port}/config.json", clientId: "1" }] } }).then(() => { signedIn = "in"; }, (error) => { signedIn = error.name; }); }, { once: true })`,
   ]);
   await drive("tap", [".plus"]);
 }
@@ -99,11 +105,11 @@ async function startSignIn(drive: Drive, port: number): Promise<void> {
 async function whoEndsSignIn(drive: Drive): Promise<Array<string>> {
   const pages: Record<string, string> = {};
   const server = provider(pages);
-  const port = await portOf(server);
+  const port = await portOf(server, platform === "ios" ? "::1" : undefined);
   const stranger = provider({
     "/frame": `<script>${FINISH}; parent.postMessage("tried", "*");</script>`,
-    "/page": `<script>${FINISH}; setTimeout(() => { location.href = "http://localhost:${port}/own"; }, 3000);</script>`,
-    "/around": `<iframe src="http://localhost:${port}/close"></iframe>`,
+    "/page": `<script>${FINISH}; setTimeout(() => { location.href = "http://${PROVIDER}:${port}/own"; }, 3000);</script>`,
+    "/around": `<iframe src="http://${PROVIDER}:${port}/close"></iframe>`,
   });
   const other = await portOf(stranger);
   pages["/login"] =

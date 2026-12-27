@@ -1,5 +1,6 @@
 package dev.nativium.devapp
 
+import android.app.AlertDialog
 import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
@@ -28,28 +29,51 @@ import okhttp3.Response
 class DevActivity : ComponentActivity() {
   private val main = Handler(Looper.getMainLooper())
   private val http by lazy { Clients.http(this) }
+  private val saved by lazy { getSharedPreferences("DevActivity", MODE_PRIVATE) }
   private lateinit var server: HttpUrl
   private val sockets = HashMap<NativiumView, HubSocket>()
   private val prerenders = Prerenders(this, ::create, ::boot, ::discard, ::load)
   private var generation = 0
   private var failures = 0
   private var windows = 1
+  private var question: AlertDialog? = null
   private val panes = ArrayList<NativiumView>()
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    server = serverOf(intent) ?: remembered() ?: "http://localhost:5173".toHttpUrl()
-    remember(server)
+    val asked = if (savedInstanceState == null) serverOf(intent) else null
+    val isAllowed = asked != null && isAllowed(asked, intent)
+    server = asked?.takeIf { isAllowed }?.also(::remember) ?: remembered() ?: "http://localhost:5173".toHttpUrl()
     DeviceName.take(intent)
     windows = intent.getIntExtra(WINDOWS_KEY, 1)
     load(null)
+    if (asked != null && !isAllowed) ask(asked)
   }
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     if (AuthSessions.take(this, intent)) return
     val next = serverOf(intent) ?: return
+    if (!isAllowed(next, intent)) return ask(next)
     DeviceName.take(intent)
+    connect(next)
+  }
+
+  private fun isAllowed(url: HttpUrl, intent: Intent): Boolean =
+    intent.component?.className == LAUNCH || url.toString() in known()
+
+  private fun ask(url: HttpUrl) {
+    question?.dismiss()
+    question =
+      AlertDialog.Builder(this)
+        .setTitle(R.string.connect_title)
+        .setMessage(getString(R.string.connect_message, originOf(url)))
+        .setNegativeButton(android.R.string.cancel, null)
+        .setPositiveButton(R.string.connect) { _, _ -> connect(url) }
+        .show()
+  }
+
+  private fun connect(next: HttpUrl) {
     server = next
     remember(next)
     prerenders.active?.let(::discard)
@@ -64,10 +88,16 @@ class DevActivity : ComponentActivity() {
     return value?.toHttpUrlOrNull()?.takeIf { it.scheme == "http" || it.scheme == "https" }
   }
 
-  private fun remembered(): HttpUrl? = getPreferences(MODE_PRIVATE).getString(SERVER_KEY, null)?.toHttpUrlOrNull()
+  private fun originOf(url: HttpUrl): String =
+    HttpUrl.Builder().scheme(url.scheme).host(url.host).port(url.port).build().toString().removeSuffix("/")
+
+  private fun remembered(): HttpUrl? = saved.getString(SERVER_KEY, null)?.toHttpUrlOrNull()
+
+  private fun known(): Set<String> = saved.getStringSet(KNOWN_KEY, null).orEmpty()
 
   private fun remember(url: HttpUrl) {
-    getPreferences(MODE_PRIVATE).edit().putString(SERVER_KEY, url.toString()).apply()
+    val name = url.toString()
+    saved.edit().putString(SERVER_KEY, name).putStringSet(KNOWN_KEY, known() + name).apply()
   }
 
   override fun onPause() {
@@ -82,6 +112,7 @@ class DevActivity : ComponentActivity() {
 
   override fun onDestroy() {
     generation++
+    question?.dismiss()
     main.removeCallbacksAndMessages(null)
     prerenders.cancelAll()
     prerenders.active?.let(::discard)
@@ -127,7 +158,7 @@ class DevActivity : ComponentActivity() {
   private fun create(url: String, window: String = "main"): NativiumView {
     val current = generation
     val previous = prerenders.active
-    val origin = "${server.scheme}://${server.host}:${server.port}"
+    val origin = originOf(server)
     val next = NativiumView(this, origin, "$origin/", url, null, window)
     next.preferredDark = previous?.preferredDark
     next.preferredFontScale = previous?.preferredFontScale
@@ -197,7 +228,9 @@ class DevActivity : ComponentActivity() {
     const val CLIENT_PATH = "/__nativium/client.js"
     const val BACKOFF = 250L
     const val MAX_BACKOFF = 4000L
+    const val LAUNCH = "dev.nativium.devapp.DevLaunch"
     const val SERVER_KEY = "nativiumServer"
+    const val KNOWN_KEY = "nativiumServers"
     const val WINDOWS_KEY = "nativiumWindows"
   }
 }

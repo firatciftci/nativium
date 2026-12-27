@@ -5,12 +5,13 @@ import type { Readable } from "node:stream";
 import { Controller, withToken } from "@nativium/core/internal/dev";
 import { execFileSync, spawn } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { adb, devices as adbDevices, emulator } from "../../scripts/adb.ts";
-import { LOCAL_URL } from "../../scripts/device.ts";
+import { listen, LOCAL_URL } from "../../scripts/device.ts";
 import { ownerStep } from "../../scripts/owner-steps.ts";
 import { leased, simctl } from "../../scripts/simctl.ts";
 import { systemTaps } from "../../scripts/system-taps.ts";
@@ -268,6 +269,86 @@ async function openLink(device: string, link: string): Promise<void> {
     ]);
 }
 
+function didTapAndroid(device: string, label: string): boolean {
+  const screen = adb(device, ["exec-out", "uiautomator", "dump", "/dev/tty"]);
+  const nodes = screen.match(/<node [^>]*>/g) ?? [];
+  const node = nodes.find((each) =>
+    each.toLowerCase().includes(`text="${label.toLowerCase()}"`),
+  );
+  const [left = 0, top = 0, right = 0, bottom = 0] = (
+    /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(node ?? "")?.slice(1) ?? []
+  ).map(Number);
+  if (right === 0) return false;
+  const [x, y] = [(left + right) / 2, (top + bottom) / 2].map((at) =>
+    Math.round(at),
+  );
+  adb(device, ["shell", "input", "tap", String(x), String(y)]);
+  return true;
+}
+
+async function didAnswer(
+  device: string,
+  server: string,
+  button: "Cancel" | "Connect",
+): Promise<boolean> {
+  const asker = platform === "ios" ? "A link" : "A link or another app";
+  const question = `${new URL(server).origin}\n\n${asker} asked to connect to it. Its code can do everything this app is allowed to do, so connect only to a server you started.`;
+  if (platform === "android") {
+    for (const label of [question.replaceAll("\n", "&#10;"), button]) {
+      const isShown = await until(
+        async () => (didTapAndroid(device, label) ? true : null),
+        20,
+      );
+      if (isShown == null) return false;
+    }
+    return true;
+  }
+  try {
+    systemTaps({ udid: device, team: isOwner ? TEAM : null }, [
+      { op: "tap", app: ID, label: question },
+      { op: "tap", app: ID, label: button },
+    ]);
+    return true;
+  } catch (error) {
+    process.stderr.write(`${String(error)}\n`);
+    return false;
+  }
+}
+
+async function didAsk(device: string, server: string): Promise<boolean> {
+  await openLink(
+    device,
+    `nativium-dev://connect?url=${encodeURIComponent(server)}`,
+  );
+  return didAnswer(device, server, "Cancel");
+}
+
+async function asksFirst(
+  controller: Controller,
+  device: string,
+  origin: string,
+  host: string,
+): Promise<string> {
+  let requests = 0;
+  const stranger = createServer((_, response) => {
+    requests += 1;
+    response.end();
+  });
+  try {
+    const port = await listen(stranger, "0.0.0.0");
+    if (!(await didAsk(device, `http://${host}:${port}/`)))
+      return "the app didn't ask with its address";
+    if ((await until(async () => connected(controller, origin), 60)) == null)
+      return "the app left its server";
+    await reopen(device);
+    if ((await until(async () => connected(controller, origin), 60)) == null)
+      return "the app forgot its server";
+    return requests === 0 ? "" : `the other server got ${requests} requests`;
+  } finally {
+    stranger.close();
+  }
+}
+
 async function reopen(device: string): Promise<void> {
   if (isOwner && isUnattended && platform === "ios") {
     systemTaps({ udid: device, team: TEAM }, [
@@ -281,8 +362,7 @@ async function reopen(device: string): Promise<void> {
     return;
   }
   if (platform === "ios") {
-    simctl(["terminate", device, ID]);
-    simctl(["launch", device, ID]);
+    simctl(["launch", "--terminate-running-process", device, ID]);
     return;
   }
   adb(device, ["shell", "am", "force-stop", ID]);
@@ -293,6 +373,15 @@ async function reopen(device: string): Promise<void> {
     "-n",
     `${ID}/dev.nativium.devapp.DevActivity`,
   ]);
+}
+
+async function forgetServers(device: string): Promise<void> {
+  if (platform === "ios") {
+    simctl(["uninstall", device, ID]);
+    buildDevApp(device);
+  } else adb(device, ["shell", "pm", "clear", ID]);
+  await reopen(device);
+  await sleep(3000);
 }
 
 type Described = {
@@ -553,10 +642,25 @@ try {
     session?.close();
   }
   writeFileSync(MESSAGE, original);
+  if (!isOwner || isUnattended) {
+    const start = platform === "ios" && isOwner ? lan : local;
+    const asked = await asksFirst(hub, device, start, new URL(lan).hostname);
+    report("a link to another server asks first", asked === "", asked);
+    report(
+      "a link to an IPv6 address asks with the address",
+      await didAsk(device, "http://[::1]:5173/"),
+    );
+    report(
+      "a link to a name that isn't ASCII asks with its encoded form",
+      await didAsk(device, "http://nat\u{456}vium.example/"),
+    );
+  }
   await openLink(
     device,
     `nativium-dev://connect?url=${encodeURIComponent(withToken(lan))}`,
   );
+  if (!isOwner || (isUnattended && platform === "android"))
+    await didAnswer(device, lan, "Connect");
   const linked = await until(async () => connected(hub, lan), 120);
   report("QR link connects over the local network", linked != null, lan);
   await reopen(device);
@@ -565,6 +669,13 @@ try {
     return found != null && found.id !== linked?.id ? found : null;
   }, 120);
   report("reopening reconnects to the last server", back != null);
+  if (!isOwner) {
+    await forgetServers(device);
+    report(
+      "a new app asks about the server it looks for by itself",
+      await didAsk(device, "http://localhost:5173/"),
+    );
+  }
 } finally {
   writeFileSync(MESSAGE, original);
   controller?.close();

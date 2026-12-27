@@ -5,7 +5,7 @@ export const OWNER_STEPS = {
   "dev-check open on iPhone":
     "Scan the QR code above with the iPhone's camera and tap the banner to open the dev app. Press Enter when you have.",
   "dev-check open on Android phone":
-    "Unplug the phone, then scan the QR code above with its camera and open the link in the dev app. Press Enter when you have.",
+    "Unplug the phone, then scan the QR code above with its camera and open the link in the dev app, and tap Connect. Press Enter when you have.",
   "dev-check reopen":
     "Close the dev app from the app switcher, then open it again from its icon. Press Enter when you have.",
   "push-check allow notifications":

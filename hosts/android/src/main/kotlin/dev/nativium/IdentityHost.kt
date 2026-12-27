@@ -71,13 +71,14 @@ internal class IdentityHost : SnIdentitySpec() {
   @SuppressLint("SetJavaScriptEnabled", "RequiresFeature")
   override suspend fun signIn(url: String): String {
     val result = CompletableDeferred<String>()
-    val statuses = JSONArray()
     withContext(Dispatchers.Main) {
-      val host = activity ?: return@withContext result.complete("")
+      val statuses = JSONArray()
       var token = ""
+      val answer = { JSONObject().put("statuses", statuses).put("token", token).toString() }
+      val host = activity ?: return@withContext result.complete(answer())
       val dialog = Dialog(host, android.R.style.Theme_DeviceDefault_NoActionBar)
       val finish = {
-        if (result.complete(token)) {
+        if (result.complete(answer())) {
           cancelOpen = null
           CookieManager.getInstance().flush()
           dialog.dismiss()
@@ -132,8 +133,7 @@ internal class IdentityHost : SnIdentitySpec() {
       dialog.show()
       web.loadUrl(url)
     }
-    val token = result.await()
-    return JSONObject().put("statuses", statuses).put("token", token).toString()
+    return result.await()
   }
 
   override fun cancel() {

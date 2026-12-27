@@ -56,7 +56,7 @@ A phone that already has the dev app can connect over Wi-Fi:
 pnpm nativium dev --lan
 ```
 
-The command serves your app on the local network and prints a QR code. Scan the code with the phone's camera to open the dev app and connect it to this dev server. The dev app remembers the server and reconnects to it the next time you open the app from its icon.
+The command serves your app on the local network and prints a QR code. Scan the code with the phone's camera to open the dev app. The first time, the dev app shows the server's address and asks before it connects. Tap **Connect** if it's the address that `nativium dev` printed. The dev app remembers the server and reconnects to it the next time you open the app from its icon.
 
 With `--lan`, any browser on the network can open the web version of your app. Controlling the app on a device takes a token that belongs to your project, and `nativium dev` puts the token in the QR code and in the apps it launches. The dev server refuses a control connection without the token, and prints where it came from and why it was refused. Anyone who has the QR code can run code in the app you're developing, so don't share a picture of it. To get a new token, stop the dev server, delete `.nativium/private/token`, and start it again.
 

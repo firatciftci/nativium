@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="connect">Connect</string>
+  <string name="connect_message">%1$s\n\nA link or another app asked to connect to it. Its code can do everything this app is allowed to do, so connect only to a server you started.</string>
+  <string name="connect_title">Connect to this dev server?</string>
+</resources>

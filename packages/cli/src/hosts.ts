@@ -32,7 +32,7 @@ export function isShipped(
 }
 
 export const DEV_APP = "dev.nativium.devapp";
-export const DEV_ACTIVITY = `${DEV_APP}.DevActivity`;
+export const DEV_ACTIVITY = `${DEV_APP}.DevLaunch`;
 
 export type NativePlatform = "ios" | "android";
 

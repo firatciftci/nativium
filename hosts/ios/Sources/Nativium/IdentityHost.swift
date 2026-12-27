@@ -151,7 +151,7 @@ private final class LoginSheet: UIViewController, WKNavigationDelegate, WKScript
 
   init(url: URL, finish: @escaping (String) -> Void) {
     self.url = url
-    provider = Self.origin(url.scheme ?? "", url.host() ?? "", url.port ?? 0)
+    provider = url.origin ?? ""
     self.finish = finish
     super.init(nibName: nil, bundle: nil)
   }
@@ -179,10 +179,6 @@ private final class LoginSheet: UIViewController, WKNavigationDelegate, WKScript
     web.load(URLRequest(url: url))
   }
 
-  private static func origin(_ scheme: String, _ host: String, _ port: Int) -> String {
-    "\(scheme)://\(host)\(port == 0 ? "" : ":\(port)")"
-  }
-
   func done() {
     guard !isDone else { return }
     isDone = true
@@ -198,7 +194,8 @@ private final class LoginSheet: UIViewController, WKNavigationDelegate, WKScript
 
   func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
     let source = message.frameInfo.securityOrigin
-    guard Self.origin(source.protocol, source.host, source.port) == provider,
+    let port = source.port == 0 ? "" : ":\(source.port)"
+    guard "\(source.protocol)://\(source.host)\(port)" == provider,
       let body = message.body as? Dictionary<String, Any>
     else { return }
     if body["status"] is String { statuses.append(body) }
@@ -211,7 +208,7 @@ private final class LoginSheet: UIViewController, WKNavigationDelegate, WKScript
     decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void
   ) {
     if navigationResponse.isForMainFrame, let response = navigationResponse.response as? HTTPURLResponse,
-      let source = response.url, Self.origin(source.scheme ?? "", source.host() ?? "", source.port ?? 0) == provider,
+      response.url?.origin == provider,
       let value = response.value(forHTTPHeaderField: "Set-Login")
     {
       statuses.append(["status": value.trimmingCharacters(in: .whitespaces), "around": Array<String>()])

@@ -23,8 +23,10 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   private static let serverKey = "nativiumServer"
+  private static let knownKey = "nativiumServers"
 
   var window: UIWindow?
+  private weak var question: UIAlertController?
   private var sessions: Array<HubSessions> = []
 
   func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
@@ -32,18 +34,49 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     let window = UIWindow(windowScene: scene)
     self.window = window
     let launchLink = UserDefaults.standard.string(forKey: "nativiumLink").flatMap(URL.init(string:))
-    let server =
-      Self.server(in: options.urlContexts)
-      ?? launchLink.flatMap(Self.server(from:))
-      ?? UserDefaults.standard.string(forKey: Self.serverKey).flatMap(URL.init(string:))
-      ?? URL(string: "http://localhost:5173")!
-    open(server, in: window)
+    let linked = Self.server(in: options.urlContexts) ?? launchLink.flatMap(Self.server(from:))
+    let launched = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)[Self.serverKey] as? String
+    if let server = linked.flatMap({ Self.isKnown($0) ? $0 : nil }) ?? launched.flatMap(URL.init(string:)) {
+      connect(server, in: window)
+    } else {
+      let saved = UserDefaults.standard.string(forKey: Self.serverKey).flatMap(URL.init(string:))
+      open(saved ?? URL(string: "http://localhost:5173")!, in: window)
+    }
     window.makeKeyAndVisible()
+    if let linked, !Self.isKnown(linked) { ask(linked, in: window) }
   }
 
   func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
     guard let window, let server = Self.server(in: contexts) else { return }
-    open(server, in: window)
+    if Self.isKnown(server) { connect(server, in: window) } else { ask(server, in: window) }
+  }
+
+  private static var known: Array<String> {
+    UserDefaults.standard.stringArray(forKey: knownKey) ?? []
+  }
+
+  private static func isKnown(_ server: URL) -> Bool {
+    known.contains(server.absoluteString)
+  }
+
+  private func ask(_ server: URL, in window: UIWindow) {
+    question?.dismiss(animated: false)
+    let question = UIAlertController(
+      title: "Connect to this dev server?",
+      message:
+        "\(server.origin ?? "")\n\nA link asked to connect to it. Its code can do everything this app is allowed to do, so connect only to a server you started.",
+      preferredStyle: .alert)
+    question.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+    question.addAction(
+      UIAlertAction(title: "Connect", style: .default) { [weak self, weak window] _ in
+        if let window { self?.connect(server, in: window) }
+      })
+    self.question = question
+    DispatchQueue.main.async { [weak window] in
+      var presenter = window?.rootViewController
+      while let next = presenter?.presentedViewController, !next.isBeingDismissed { presenter = next }
+      presenter?.present(question, animated: true)
+    }
   }
 
   private static func server(in contexts: Set<UIOpenURLContext>) -> URL? {
@@ -54,21 +87,22 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     let components = URLComponents(url: link, resolvingAgainstBaseURL: false)
     guard components?.host == "connect",
       let value = components?.queryItems?.first(where: { $0.name == "url" })?.value,
-      let server = URL(string: value), server.scheme == "http" || server.scheme == "https"
+      let server = URL(string: value), server.scheme == "http" || server.scheme == "https",
+      server.origin != nil
     else { return nil }
     return server
   }
 
-  private func open(_ server: URL, in window: UIWindow) {
+  private func connect(_ server: URL, in window: UIWindow) {
     UserDefaults.standard.set(server.absoluteString, forKey: Self.serverKey)
+    if !Self.isKnown(server) { UserDefaults.standard.set(Self.known + [server.absoluteString], forKey: Self.knownKey) }
+    open(server, in: window)
+  }
+
+  private func open(_ server: URL, in window: UIWindow) {
     for session in sessions { session.stop() }
-    var origin = URLComponents()
-    origin.scheme = server.scheme
-    origin.host = server.host
-    origin.port = server.port
-    let name = origin.string ?? server.absoluteString
-    origin.path = "/"
-    let base = origin.url
+    let name = server.origin ?? server.absoluteString
+    let base = URL(string: "\(name)/")
     let page = server.withoutToken
     let count = UserDefaults.standard.integer(forKey: "nativiumWindows")
     let ids = count > 1 ? (1...count).map(String.init) : ["main"]

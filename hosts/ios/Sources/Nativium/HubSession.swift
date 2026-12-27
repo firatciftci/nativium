@@ -13,6 +13,13 @@ private let tokenKey = "token"
     components.queryItems = kept.isEmpty ? nil : kept
     return components.url ?? self
   }
+
+  public var origin: String? {
+    guard let components = URLComponents(url: self, resolvingAgainstBaseURL: true), let scheme = components.scheme,
+      let host = components.encodedHost, !host.isEmpty
+    else { return nil }
+    return "\(scheme)://\(host)\(components.port.map { ":\($0)" } ?? "")"
+  }
 }
 
 @MainActor
