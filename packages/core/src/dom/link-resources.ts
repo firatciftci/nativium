@@ -1,7 +1,7 @@
 import type { SNElement } from "#renderer";
 import type { Preload } from "#web/load";
 import { document, readAttribute } from "#renderer";
-import { isAllowedURL } from "#web/csp";
+import { isAllowedURL, PREFETCH } from "#web/csp";
 import { dispatch, Event, trust } from "#web/events";
 import { isPreloaded } from "#web/load";
 import { mainModules } from "#web/modules";
@@ -13,7 +13,7 @@ type Wanted = {
   key: string;
   parent: unknown;
   url: string;
-  directive: string | null;
+  directive: string;
   start: () => Promise<boolean>;
 };
 
@@ -106,7 +106,7 @@ function wantedBy(element: SNElement): Wanted | null {
         key: `prefetch ${url}`,
         parent,
         url,
-        directive: null,
+        directive: PREFETCH,
         start: async () => isPreloaded(from("prefetch")),
       }
     : null;
@@ -125,11 +125,15 @@ export function linkResourceChanged(element: SNElement): void {
 }
 
 async function settle(element: SNElement, current: Wanted): Promise<void> {
-  const isAllowed =
-    current.directive == null ||
-    isAllowedURL(elementPolicies(element), current.directive, current.url, {
+  const isAllowed = isAllowedURL(
+    elementPolicies(element),
+    current.directive,
+    current.url,
+    {
       nonce: nonceOf(element),
-    });
+      ...(current.directive === PREFETCH && { disposition: "enforce" }),
+    },
+  );
   const isLoaded = isAllowed && (await current.start());
   await Promise.resolve();
   if (wanted.get(element) !== current) return;

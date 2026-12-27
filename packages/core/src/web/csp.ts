@@ -723,13 +723,13 @@ function sendReports(
 function isEachAllowed(
   list: PolicyList,
   name: string,
-  isAllowed: (directive: Directive) => boolean,
+  isAllowed: (directive: Directive, policy: Policy) => boolean,
   violate: (policy: Policy, directive: Directive) => void,
 ): boolean {
   let isBlocked = false;
   for (const policy of list.policies) {
     const directive = effectiveDirective(policy, name);
-    if (directive == null || isAllowed(directive)) continue;
+    if (directive == null || isAllowed(directive, policy)) continue;
     violate(policy, directive);
     if (policy.disposition === "enforce") isBlocked = true;
   }
@@ -764,6 +764,11 @@ const URL_KINDS: Record<string, Kind> = {
 
 const NONCE_DIRECTIVES = new Set(["script-src-elem", "style-src-elem"]);
 const DYNAMIC_DIRECTIVES = new Set(["script-src-elem", "worker-src"]);
+export const PREFETCH = "default-src";
+
+function fetchDirectives({ directives }: Policy): Array<Directive> {
+  return [...directives.values()].filter(({ name }) => name.endsWith("-src"));
+}
 
 export function isAllowedURL(
   list: PolicyList | null,
@@ -787,7 +792,7 @@ export function isAllowedURL(
       ),
     },
     name,
-    (directive) => {
+    (directive, policy) => {
       if (
         NONCE_DIRECTIVES.has(name) &&
         hasAllowedNonce(directive, check.nonce ?? "")
@@ -798,7 +803,11 @@ export function isAllowedURL(
         hasKeyword(directive, "'strict-dynamic'")
       )
         return check.isParserInserted !== true;
-      return isURLAllowed(directive, url, self, check.isRedirected);
+      const directives =
+        name === PREFETCH ? fetchDirectives(policy) : [directive];
+      return directives.some((each) =>
+        isURLAllowed(each, url, self, check.isRedirected),
+      );
     },
     (policy, directive) => {
       const requested = parseURL(check.requested ?? "") ?? url;

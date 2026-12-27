@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import type { NotificationRecord } from "#web/notification-objects";
+import type { NotificationToShow } from "#web/notification-objects";
 import type { NotificationRequest } from "#web/notifications.native";
 import { screenOrientation } from "#web/device";
 import {
@@ -86,7 +86,7 @@ async function end(name: string, error?: Error): Promise<void> {
   await turn();
 }
 
-function record(title: string, tag: string): NotificationRecord {
+function record(title: string, tag: string): NotificationToShow {
   return {
     id: "",
     scope: "/",
@@ -106,6 +106,7 @@ function record(title: string, tag: string): NotificationRecord {
     showTrigger: null,
     data: new Uint8Array(0),
     actions: [],
+    shown: { icon: "", image: "", badge: "", actions: [] },
   };
 }
 

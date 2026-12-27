@@ -34,6 +34,7 @@ context.fill();
 Video and audio play through AVPlayer on iOS and ExoPlayer on Android. Set `controls` to show the platform's own playback buttons. You can also use `<track>` for subtitles, `requestFullscreen()`, and `navigator.mediaSession`.
 
 - Autoplay needs `muted`, as it does in Chrome.
+- If a `<track>` comes from another origin, such as your API server, set `crossorigin` on the `<video>` or `<audio>` element, and allow your app's origin on that server with CORS. Without `crossorigin`, the track doesn't load, as in a browser.
 - Offer an MP4 first on iOS, which doesn't play WebM or Ogg:
 
   ```html

@@ -10,7 +10,6 @@ import {
   watchAttributes,
   watchElements,
 } from "#renderer";
-import { internalFetch } from "#web/csp";
 import {
   DOMException,
   Event,
@@ -18,7 +17,10 @@ import {
   missingArguments,
   withEventHandlers,
 } from "#web/events";
+import { Request } from "#web/fetch";
 import { idl, slotted } from "#web/idl";
+import { guardedFetch } from "#web/load";
+import { elementPolicies } from "./csp.ts";
 import { isIndex } from "./lists.ts";
 
 type Mode = "disabled" | "hidden" | "showing";
@@ -743,8 +745,14 @@ function startLoad(track: TextTrack): void {
   slot.loaded = source;
   slot.readyState = LOADING;
   const url = Reflect.get(element, "src");
+  const policies = elementPolicies(element);
+  const cors = slot.media.getAttribute("crossorigin")?.toLowerCase();
   queue(() => {
-    void internalFetch(url)
+    const request = new Request(url, {
+      mode: cors == null ? "same-origin" : "cors",
+      credentials: cors === "use-credentials" ? "include" : "same-origin",
+    });
+    void guardedFetch(request, { policies, directive: "media-src" })
       .then(async (response) => {
         if (!response.ok) throw new TypeError("failed");
         return response.text();

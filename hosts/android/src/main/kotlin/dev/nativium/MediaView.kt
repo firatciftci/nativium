@@ -564,9 +564,8 @@ internal class SnMediaView(
     if (url.isEmpty()) return
     val images = root?.images ?: return
     val density = resources.displayMetrics.density
-    posterLoading = images.picture(
+    posterLoading = images.poster(
       url,
-      {},
       { vector ->
         val bitmap = vector.render(
           vector.naturalWidth,

@@ -1,7 +1,7 @@
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
-import { afterAll, afterEach, expect, inject, it } from "vitest";
+import { afterAll, afterEach, expect, inject, it, vi } from "vitest";
 import type { Headless } from "@nativium/core/headless";
 import { launch } from "@nativium/core/headless";
 import Media from "./fixtures/Media.ts";
@@ -288,4 +288,41 @@ it("publishes the session of audible media and runs its actions", async () => {
   media.playbackState = "none";
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(app.mediaSession.states.at(-1)?.isActive).toBe(false);
+});
+
+it("sends only the artwork that the page's policy allows", async () => {
+  session.app = launch(Media, {
+    url: "http://localhost/",
+    contentSecurityPolicy: "img-src 'self'",
+  });
+  const app = session.app;
+  const blocked: Array<string> = [];
+  document.addEventListener("securitypolicyviolation", (event) => {
+    if (event.effectiveDirective === "img-src") blocked.push(event.blockedURI);
+  });
+  const audio = new Audio(`${BASE}tone.mp3`);
+  document.body.append(audio);
+  const button = document.createElement("button");
+  document.body.append(button);
+  const started = new Promise<void>((resolve) => {
+    button.addEventListener("click", () => {
+      void audio.play().then(resolve);
+    });
+  });
+  app.tap(button);
+  await started;
+  navigator.mediaSession.metadata = new MediaMetadata({
+    title: "Song",
+    artwork: [{ src: "/own.png" }, { src: "https://other.test/art.png" }],
+  });
+  navigator.mediaSession.playbackState = "playing";
+  await vi.waitFor(() => {
+    expect(app.mediaSession.states.at(-1)).toMatchObject({ title: "Song" });
+  });
+  navigator.mediaSession.playbackState = "none";
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(app.mediaSession.states.at(-1)?.artwork).toEqual([
+    { src: "http://localhost/own.png", sizes: "", type: "" },
+  ]);
+  expect(blocked).toEqual(["https://other.test/art.png"]);
 });

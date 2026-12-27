@@ -9,6 +9,7 @@ import {
 } from "./events.ts";
 import { Headers, Request, Response, setResponse } from "./fetch.ts";
 import { idl, slotted } from "./idl.ts";
+import { canFetchInBackground } from "./load.ts";
 
 export type FetchResult = "" | "success" | "failure";
 
@@ -137,6 +138,10 @@ async function wireOf(request: Request, prefix: string): Promise<RequestWire> {
   if (!isAllowed(new URL(request.url)))
     throw new TypeError(
       `${prefix}Refused to fetch '${request.url}' because only the https: scheme is allowed, or http: for loopback IPs.`,
+    );
+  if (!canFetchInBackground(request.url))
+    throw new TypeError(
+      `${prefix}Refused to fetch '${request.url}' because it violates the Content Security Policy.`,
     );
   const body =
     request.body == null ? null : await request.clone().arrayBuffer();

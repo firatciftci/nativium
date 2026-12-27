@@ -2,6 +2,7 @@ import type { NotificationRequest } from "./notifications.native.ts";
 import { deserialize, serializeMessage } from "./clone.ts";
 import { EventTarget, missingArguments, withEventHandlers } from "./events.ts";
 import { idl, slotted } from "./idl.ts";
+import { shownImage } from "./load.ts";
 import { sanitizedVibration } from "./vibration.ts";
 
 export type NotificationAction = {
@@ -29,6 +30,15 @@ export type NotificationRecord = {
   showTrigger: number | null;
   data: Uint8Array<ArrayBuffer>;
   actions: Array<NotificationAction>;
+};
+
+type NotificationPictures = Pick<
+  NotificationRecord,
+  "actions" | "badge" | "icon" | "image"
+>;
+
+export type NotificationToShow = NotificationRecord & {
+  shown: NotificationPictures;
 };
 
 export type NotificationBackend = {
@@ -370,7 +380,7 @@ export function fromBase64(text: string): Uint8Array<ArrayBuffer> {
 
 export function storedNotification(
   scope: string,
-  record: NotificationRecord,
+  { shown: _shown, ...record }: NotificationToShow,
 ): StoredNotification {
   const id = crypto.randomUUID();
   const key = record.tag === "" ? id : `${scope}#${record.tag}`;
@@ -382,8 +392,26 @@ export function storedRecord(stored: StoredNotification): NotificationRecord {
   return { ...rest, data: fromBase64(data) };
 }
 
+export function shownPictures({
+  actions,
+  badge,
+  icon,
+  image,
+}: NotificationPictures): NotificationPictures {
+  return {
+    icon: shownImage(icon),
+    image: shownImage(image),
+    badge: shownImage(badge),
+    actions: actions.map((action) => ({
+      ...action,
+      icon: shownImage(action.icon),
+    })),
+  };
+}
+
 export function notificationRequest(
   stored: StoredNotification,
+  { actions, badge, icon, image }: NotificationPictures,
 ): NotificationRequest {
   return {
     id: stored.id,
@@ -392,15 +420,11 @@ export function notificationRequest(
     body: stored.body,
     isSilent: stored.silent === true,
     isRenotify: stored.renotify,
-    icon: stored.icon,
-    image: stored.image,
-    badge: stored.badge,
+    icon,
+    image,
+    badge,
     vibrate: stored.vibrate,
-    buttons: stored.actions.map(({ action, title, icon }) => ({
-      action,
-      title,
-      icon,
-    })),
+    buttons: actions,
     timestamp: stored.timestamp,
     showAt: stored.showTrigger ?? 0,
     record: JSON.stringify(stored),

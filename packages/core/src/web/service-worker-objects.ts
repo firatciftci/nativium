@@ -1,6 +1,9 @@
 import type { BackgroundFetchBackend } from "./background-fetch-objects.ts";
 import type { CookieBackend } from "./cookie-subscriptions.ts";
-import type { NotificationRecord } from "./notification-objects.ts";
+import type {
+  NotificationRecord,
+  NotificationToShow,
+} from "./notification-objects.ts";
 import type { PushBackend } from "./push-objects.ts";
 import type { SyncBackend } from "./sync-objects.ts";
 import {
@@ -30,6 +33,7 @@ import {
   noActiveWorker,
   Notification,
   notificationOf,
+  shownPictures,
   TimestampTrigger,
 } from "./notification-objects.ts";
 import {
@@ -77,7 +81,7 @@ export type ServiceBackend = {
   ) => Promise<{ enabled: boolean; headerValue: string }>;
   showNotification: (
     scope: string,
-    record: NotificationRecord,
+    record: NotificationToShow,
   ) => Promise<void>;
   getNotifications: (
     scope: string,
@@ -290,6 +294,7 @@ export class ServiceWorkerRegistration extends EventTarget {
     await realm.backend.showNotification(info.scope, {
       ...draft,
       data,
+      shown: shownPictures(draft),
       id: "",
       scope: info.scope,
     });

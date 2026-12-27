@@ -2,7 +2,7 @@ import type { Sandbox } from "#dom/sandbox";
 import type { Recorded } from "#routes";
 import { isDevelopment } from "#dev/state";
 import { isOpaque, sandboxWithin } from "#dom/sandbox";
-import type { DeclaredPolicy, Policy, PolicyList } from "./csp.ts";
+import type { DeclaredPolicy, Policy, PolicyList, URLCheck } from "./csp.ts";
 import type { BodyInit as EngineBody } from "./fetch.ts";
 import type { Fetcher, ServedPage } from "./page.ts";
 import {
@@ -10,6 +10,7 @@ import {
   framingRefusal,
   internalFetch,
   isAllowedURL,
+  policyState,
   sandboxFlags,
   startingPolicies,
 } from "./csp.ts";
@@ -17,6 +18,7 @@ import { saveAnswer } from "./download.ts";
 import { AbortSignal } from "./events.ts";
 import {
   browserFetch,
+  checkRedirects,
   preloadFetch,
   readableAnswer,
   receivedHeaders,
@@ -176,6 +178,40 @@ export function canRedirectWorkerScript(
   return kind === "import" || isSameOrigin(target.origin, worker.origin);
 }
 
+type Guard = Pick<URLCheck, "isParserInserted" | "nonce"> & {
+  policies: PolicyList | null;
+  directive: string;
+};
+
+function guard(
+  { policies, directive, ...check }: Guard,
+  requested: string,
+): (url: string) => boolean {
+  const allowed = new Set<string>();
+  return (url) => {
+    if (allowed.has(url)) return true;
+    const isRedirected = url !== requested;
+    const given = { ...check, isRedirected, requested };
+    if (!isAllowedURL(policies, directive, url, given)) return false;
+    allowed.add(url);
+    return true;
+  };
+}
+
+export async function guardedFetch(
+  request: Request,
+  given: Guard,
+  send = internalFetch,
+): Promise<Response> {
+  const isAllowed = guard(given, request.url);
+  if (!isAllowed(request.url)) throw new TypeError("Failed to fetch");
+  checkRedirects(request, isAllowed);
+  const response = await send(request);
+  if (response.url !== "" && !isAllowed(response.url))
+    throw new TypeError("Failed to fetch");
+  return response;
+}
+
 export type Importer = {
   nonce: string;
   isParserInserted: boolean;
@@ -187,6 +223,16 @@ export function canRunWorker(
   url: string,
 ): boolean {
   return isAllowedURL(policies, "worker-src", url);
+}
+
+export function shownImage(url: string): string {
+  const isShown =
+    url === "" || isAllowedURL(policyState.current(), "img-src", url);
+  return isShown ? url : "";
+}
+
+export function canFetchInBackground(url: string): boolean {
+  return isAllowedURL(policyState.current(), "connect-src", url);
 }
 
 function moduleDirective(type: string, { creator }: Importer): string {

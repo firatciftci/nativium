@@ -7,6 +7,7 @@ import {
 import { WriteQueue } from "#native/write-queue";
 import type {
   NotificationRecord,
+  NotificationToShow,
   StoredNotification,
 } from "./notification-objects.ts";
 import type {
@@ -115,7 +116,7 @@ export function watchNotificationPermission(
 
 export async function showNotification(
   scope: string,
-  record: NotificationRecord,
+  record: NotificationToShow,
 ): Promise<void> {
   useFamily("notifications");
   const stored = storedNotification(scope, record);
@@ -132,7 +133,7 @@ export async function showNotification(
       ),
   );
   await showInTurn(
-    notificationRequest(stored),
+    notificationRequest(stored, record.shown),
     () => records.current()?.has(stored.id) === true,
   );
 }

@@ -1,3 +1,5 @@
+import { nodeFetch } from "./headless-web.ts";
+
 type Emit = (event: string, detail: unknown) => void;
 
 type Download = {
@@ -56,7 +58,7 @@ export class HeadlessBackgroundFetch {
       if (state.isFinished) return;
       const outcome = state.outcomes[index]!;
       try {
-        const response = await fetch(request.url, {
+        const response = await nodeFetch(request.url, {
           method: request.method,
           headers: request.headers.map(
             ([name = "", value = ""]): [string, string] => [name, value],

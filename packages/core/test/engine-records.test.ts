@@ -1,7 +1,7 @@
 import type { AddressInfo } from "node:net";
 import { createServer } from "node:http";
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { NotificationRecord } from "#web/notification-objects";
+import type { NotificationToShow } from "#web/notification-objects";
 import { nativeHost } from "#connection";
 import { startBackgroundFetch } from "#web/background-fetch";
 import { subscribeCookies } from "#web/cookie-subscriptions";
@@ -47,7 +47,7 @@ const FETCH = {
   isDispatched: false,
 };
 
-const NOTIFICATION: NotificationRecord = {
+const NOTIFICATION: NotificationToShow = {
   id: "",
   scope: "",
   title: "later",
@@ -66,6 +66,7 @@ const NOTIFICATION: NotificationRecord = {
   showTrigger: null,
   data: new Uint8Array(),
   actions: [],
+  shown: { icon: "", image: "", badge: "", actions: [] },
 };
 
 const SUBSCRIPTION = { userVisibleOnly: true, key: new Uint8Array(65).fill(4) };

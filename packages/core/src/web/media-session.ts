@@ -5,6 +5,7 @@ import type {
 } from "./media-session.native.ts";
 import { missingArguments } from "./events.ts";
 import { idl, slotted } from "./idl.ts";
+import { shownImage } from "./load.ts";
 import Native from "./media-session.native.ts";
 
 type Image = MediaSessionImage;
@@ -295,7 +296,11 @@ export class MediaMetadata {
 
 idl(MediaMetadata);
 
+const shownArtwork = new WeakMap<Array<Image>, Array<Image>>();
+
 function sanitized(artwork: Array<Image>): Array<Image> {
+  const known = shownArtwork.get(artwork);
+  if (known != null) return known;
   const kept: Array<Image> = [];
   for (const image of artwork) {
     if (kept.length === MAX_IMAGES) break;
@@ -305,9 +310,10 @@ function sanitized(artwork: Array<Image>): Array<Image> {
     } catch {
       continue;
     }
-    if (!SCHEMES.has(scheme)) continue;
+    if (!SCHEMES.has(scheme) || shownImage(image.src) === "") continue;
     kept.push({ ...image, type: image.type.slice(0, MAX_TYPE) });
   }
+  shownArtwork.set(artwork, kept);
   return kept;
 }
 

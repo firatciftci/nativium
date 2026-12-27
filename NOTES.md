@@ -4,6 +4,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-27: Tracks, prefetches, posters, background downloads, and the pictures of notifications follow the page's policy
+
+- `<track>` asks `media-src`, `poster` asks `img-src`, and `registration.backgroundFetch.fetch()` asks `connect-src`. The icon, badge, image, and action icons of a notification and the artwork of a media session ask `img-src`. A picture that isn't allowed is left out, and the notification still appears. Chromium was measured on both: under `img-src 'self'` it doesn't request the icon, the badge, or the artwork from another origin, and it reports a violation for each.
+- A notification is held to the policy of whoever calls `showNotification()`: the page's own when a page calls it on a registration, and the service worker's own when the worker does. The violation is reported there as well. `shownPictures()` therefore runs in the caller, before the request reaches the page that keeps the notifications.
+- `<link rel="prefetch">` is allowed when any `-src` directive of the policy allows its address, and a violation names `default-src`. Under a policy that only reports, Chromium doesn't report a prefetch, so the engine doesn't either.
+- A track from another origin loads only when its media element has `crossorigin`, as in Chromium. Before, it always loaded.
+- JavaScript decides on each of these before a host sees the address.
+- Chromium's background fetches make no requests in a headless browser, so the tests compare only what it refuses and reports.
+
 ### 2026-12-27: Which content security policy a module is held to
 
 - `canLoadModule()` in `web/load.ts` decides on every module that isn't in the app's own bundle: static imports, `import()`, JSON and CSS modules, worklet modules, and `importScripts()`. `canRunWorker()` decides on `new Worker()`, on `register()`, and on the `new SharedWorker()` that starts the worker. Each redirect is checked as well, and the check comes before the module cache, so a module that another script already loaded doesn't skip it.

@@ -256,8 +256,13 @@ internal class Images(
       host().allowsLoad("img-src", href)
     }
 
-  private fun original(url: String, onError: () -> Unit = {}, onImage: (String, Image) -> Unit): Loading {
-    if (!allows(url)) {
+  private fun original(
+    url: String,
+    onError: () -> Unit = {},
+    isAllowed: Boolean = allows(url),
+    onImage: (String, Image) -> Unit,
+  ): Loading {
+    if (!isAllowed) {
       onError()
       return Loading {}
     }
@@ -286,6 +291,9 @@ internal class Images(
 
   fun picture(url: String, onError: () -> Unit, onVector: (Vector) -> Unit, onBitmap: (Bitmap) -> Unit): Loading =
     original(url, onError) { _, image -> if (image is Vector) onVector(image) else onBitmap(image.toBitmap()) }
+
+  fun poster(url: String, onVector: (Vector) -> Unit, onBitmap: (Bitmap) -> Unit): Loading =
+    original(url, isAllowed = true) { _, image -> if (image is Vector) onVector(image) else onBitmap(image.toBitmap()) }
 
   fun layer(url: String, layer: Layer, done: (Float, Float) -> Unit): Loading =
     original(url) { data, image ->

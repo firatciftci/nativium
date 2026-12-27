@@ -3,7 +3,7 @@ import type { RequestWire, UIOptions } from "./background-fetch-objects.ts";
 import type { CookieSubscription } from "./cookie-subscriptions.ts";
 import type { Request } from "./fetch.ts";
 import type { MessagePort } from "./messaging.ts";
-import type { NotificationRecord } from "./notification-objects.ts";
+import type { NotificationToShow } from "./notification-objects.ts";
 import type {
   RegistrationInfo,
   ServiceWorker,
@@ -547,7 +547,7 @@ const CALLS: Record<
   matchAll: (version, isUncontrolledIncluded, type) =>
     clientsOf(version, isUncontrolledIncluded === true, String(type)),
   showNotification: async (_version, scope, record) =>
-    showNotification(String(scope), record as NotificationRecord),
+    showNotification(String(scope), record as NotificationToShow),
   getNotifications: async (_version, scope, tag, isTriggered) =>
     listNotifications(String(scope), String(tag), isTriggered === true),
   closeNotification: (_version, id) => {

@@ -3,7 +3,7 @@ import type { StoredFetch } from "./background-fetch-store.ts";
 import type { BackgroundFetchState } from "./background-fetch.native.ts";
 import type { EngineRecords, RecordStore } from "./engine-records.ts";
 import type {
-  NotificationRecord,
+  NotificationToShow,
   StoredNotification,
 } from "./notification-objects.ts";
 import type { ShownNotification } from "./notifications.native.ts";
@@ -159,10 +159,12 @@ const CALLS: Record<
     throw notFound();
   },
   showNotification: async (_local, scope, record) => {
+    const given = record as NotificationToShow;
     await show(
       JSON.stringify(
         notificationRequest(
-          storedNotification(String(scope), record as NotificationRecord),
+          storedNotification(String(scope), given),
+          given.shown,
         ),
       ),
     );

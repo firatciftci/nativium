@@ -188,7 +188,12 @@ it("runs a push in the service extension and shows the worker's notification", a
     7,
     "showNotification",
     SCOPE,
-    { ...RECORD, id: "", scope: SCOPE },
+    {
+      ...RECORD,
+      shown: { icon: RECORD.icon, image: "", badge: "", actions: [] },
+      id: "",
+      scope: SCOPE,
+    },
   ]);
   service.send(["call", 8, "matchAll", true, "window"]);
   service.send(["call", 9, "pushSubscription", SCOPE]);

@@ -306,6 +306,7 @@ class Media {
   private sourceId = 0;
   private tap: [number, number] | null = null;
   private hasNativeSeeked = true;
+  private poster = { url: "", isAllowed: true };
   readonly element: SNElement;
   stream: MediaStream | null = null;
   handle: object | null = null;
@@ -391,9 +392,21 @@ class Media {
     this.stamp = performance.now();
   }
 
+  private allowedPoster(): string {
+    const { element, poster } = this;
+    const given = element.getAttribute("poster") ?? "";
+    const url =
+      given === "" || slots(element).tag !== "video" ? "" : resolved(given);
+    if (poster.url !== url) {
+      const policies = elementPolicies(element);
+      const isAllowed = url === "" || isAllowedURL(policies, "img-src", url);
+      this.poster = { url, isAllowed };
+    }
+    return this.poster.isAllowed ? url : "";
+  }
+
   private props(): MediaSpec["props"] {
     const { element } = this;
-    const poster = element.getAttribute("poster");
     return {
       kind: slots(element).tag,
       src:
@@ -408,10 +421,7 @@ class Media {
       track: this.streamVideo == null ? 0 : hostTrack(this.streamVideo),
       controls: element.hasAttribute("controls"),
       controlsList: element.getAttribute("controlslist") ?? "",
-      poster:
-        poster != null && poster !== "" && slots(element).tag === "video"
-          ? resolved(poster)
-          : "",
+      poster: this.allowedPoster(),
       showPoster: this.showPoster,
       playing: !this.paused && !this.hasEndedPlayback,
       muted: this.muted,
