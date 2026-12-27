@@ -3,7 +3,6 @@ package dev.nativium
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
-import android.view.TextureView
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -291,7 +290,7 @@ private class AppendedSource(private val store: SourceStore, private val item: M
 }
 
 @OptIn(UnstableApi::class)
-internal class SourcePlayer(context: Context, texture: TextureView) : Player.Listener {
+internal class SourcePlayer(context: Context, private val frames: VideoFrames) : Player.Listener {
   val tap = AudioTap()
   private val store = SourceStore()
   private val source = AppendedSource(store, MediaItem.Builder().setMediaId("source").build())
@@ -318,7 +317,7 @@ internal class SourcePlayer(context: Context, texture: TextureView) : Player.Lis
   init {
     exo.setAudioAttributes(mediaAttributes(), false)
     exo.addListener(this)
-    exo.setVideoTextureView(texture)
+    frames.show(exo)
     exo.setMediaSource(source)
     exo.prepare()
   }
@@ -431,17 +430,20 @@ internal class SourcePlayer(context: Context, texture: TextureView) : Player.Lis
 
   fun seek(time: Double) {
     isSeeking = true
-    exo.seekTo((time * 1000).toLong())
+    frames.seek(exo, (time * 1000).toLong())
   }
 
   override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
     if (reason != Player.DISCONTINUITY_REASON_SEEK || !isSeeking) return
-    isSeeking = false
-    onSeeked(newPosition.positionMs / 1000.0)
+    frames.seeked(exo) {
+      isSeeking = false
+      onSeeked(newPosition.positionMs / 1000.0)
+    }
   }
 
   override fun onPlaybackStateChanged(playbackState: Int) {
     if (playbackState != Player.STATE_ENDED) return
+    frames.settle()
     onTime(exo.currentPosition / 1000.0)
     onEnded()
   }
@@ -467,10 +469,10 @@ internal class SourcePlayer(context: Context, texture: TextureView) : Player.Lis
     onError(error.message ?: "PIPELINE_ERROR_DECODE")
   }
 
-  fun close(texture: TextureView) {
+  fun close() {
     main.removeCallbacks(ticker)
     exo.removeListener(this)
-    exo.clearVideoTextureView(texture)
+    exo.clearVideoSurface()
     exo.release()
   }
 }

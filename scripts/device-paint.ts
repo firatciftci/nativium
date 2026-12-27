@@ -45,6 +45,8 @@ type Shot = {
   typed?: [number, number, number];
   cue?: Buffer;
   turned?: number;
+  hidden?: Record<string, number>;
+  sought?: Record<string, [number, number]>;
 };
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -403,6 +405,145 @@ const portraitClip = (hasMirrored: boolean): string => `(async () => {
     await wrong([0, 1, 1, 0, 0], (x, y) => [y, x]),
   ];
   return String(Math.max(upright, ...mirrored));
+})()`;
+const HIDDEN_CLIP = `(async () => {
+  const once = (video, name) => new Promise((done) => video.addEventListener(name, done, { once: true }));
+  const look = async (hide) => {
+    const video = document.createElement("video");
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = "auto";
+    video.style.cssText = "position: absolute; left: 0; top: 0; width: 160px; height: 90px";
+    await hide(video);
+    if (video.src === "") {
+      video.src = "/media/clip.mp4";
+      await once(video, "loadeddata");
+    }
+    const seeked = once(video, "seeked");
+    video.currentTime = 2;
+    await seeked;
+    await new Promise((done) => setTimeout(done, 500));
+    const canvas = document.createElement("canvas");
+    canvas.width = 320;
+    canvas.height = 180;
+    const context = canvas.getContext("2d");
+    context.drawImage(video, 0, 0);
+    video.remove();
+    scrollTo(0, 0);
+    return (x, y) => context.getImageData(x, y, 1, 1).data;
+  };
+  const shown = await look((video) => document.body.append(video));
+  const seen = async (video, source = "/media/clip.mp4") => {
+    document.body.append(video);
+    video.src = source;
+    await once(video, "loadeddata");
+    await new Promise((done) => setTimeout(done, 500));
+  };
+  const spacer = document.createElement("div");
+  spacer.style.cssText = "position: absolute; top: 0; width: 1px; height: 6000px";
+  document.body.append(spacer);
+  const cases = {
+    "never added": () => {},
+    "display: none": (video) => { video.style.display = "none"; document.body.append(video); },
+    "below the page": (video) => { video.style.top = "5000px"; document.body.append(video); },
+    "scrolled away": async (video) => { await seen(video); scrollTo(0, 4000); },
+    "removed": async (video) => { await seen(video); video.remove(); },
+  };
+  const wrong = { "to its edges": 0 };
+  for (const file of ["edges", "edges-turned"]) {
+    const video = document.createElement("video");
+    video.muted = true;
+    video.playsInline = true;
+    video.style.cssText = "position: absolute; left: 0; top: 0; width: 90px; height: 160px";
+    await seen(video, "/media/" + file + ".mp4");
+    const canvas = document.createElement("canvas");
+    canvas.width = 358;
+    canvas.height = 638;
+    const context = canvas.getContext("2d");
+    context.drawImage(video, 0, 0);
+    video.remove();
+    const green = [0, 255, 0];
+    const blue = [0, 0, 255];
+    const red = [255, 0, 0];
+    const yellow = [255, 255, 0];
+    const edges = [
+      [1, 319, green], [37, 319, green], [42, 319, blue],
+      [315, 319, blue], [320, 319, red], [356, 319, red],
+      [179, 1, blue], [179, 595, blue], [179, 600, yellow], [179, 636, yellow],
+    ];
+    for (const [x, y, color] of edges) {
+      const drawn = context.getImageData(x, y, 1, 1).data;
+      if (color.some((value, channel) => Math.abs(value - drawn[channel]) > 90)) wrong["to its edges"] += 1;
+    }
+  }
+  for (const [name, hide] of Object.entries(cases)) {
+    const hidden = await look(hide);
+    wrong[name] = 0;
+    for (let y = 11; y < 180; y += 22)
+      for (let x = 20; x < 320; x += 40) {
+        const wanted = shown(x, y);
+        if (hidden(x, y).some((value, channel) => Math.abs(value - wanted[channel]) > 40)) wrong[name] += 1;
+      }
+  }
+  spacer.remove();
+  return JSON.stringify(wrong);
+})()`;
+const SEEKS = `(async () => {
+  const once = (video, name) => new Promise((done) => video.addEventListener(name, done, { once: true }));
+  const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+  const canvas = document.createElement("canvas");
+  canvas.width = 320;
+  canvas.height = 180;
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  const apart = (one, other) => {
+    let sum = 0;
+    for (let at = 0; at < one.length; at += 1) sum += Math.abs(one[at] - other[at]);
+    return sum;
+  };
+  const isOld = (before, drawn, wanted) => apart(drawn, before) * 2 < apart(before, wanted);
+  const old = {};
+  for (const [place, isShown] of [["on the screen", true], ["off it", false]]) {
+    const video = document.createElement("video");
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = "auto";
+    video.style.cssText = "position: absolute; left: 0; top: 0; width: 160px; height: 90px";
+    if (isShown) document.body.append(video);
+    video.src = "/media/clip.mp4";
+    await once(video, "loadeddata");
+    const read = () => {
+      context.drawImage(video, 0, 0);
+      return context.getImageData(0, 0, 320, 180).data;
+    };
+    const seek = async (time) => {
+      const before = read();
+      const seeked = once(video, "seeked");
+      video.currentTime = time;
+      await seeked;
+      return [before, read()];
+    };
+    const pictures = {};
+    let paused = 0;
+    for (const time of [2, 4, 1, 3, 5.5, 3.5, 0.2]) {
+      const [before, drawn] = await seek(time);
+      await pause(400);
+      pictures[time] = read();
+      if (isOld(before, drawn, pictures[time])) paused += 1;
+    }
+    await video.play();
+    let playing = 0;
+    for (let count = 0; count < 20; count += 1) {
+      const time = [2, 3.5, 1, 3, 0.2][count % 5];
+      await pause(120);
+      const [before, drawn] = await seek(time);
+      if (isOld(before, drawn, pictures[time])) playing += 1;
+    }
+    video.pause();
+    video.remove();
+    old["paused, " + place] = [paused, 7];
+    old["playing, " + place] = [playing, 20];
+  }
+  return JSON.stringify(old);
 })()`;
 const SETUP = `(() => {
   document.body.style.margin = "0";
@@ -876,6 +1017,12 @@ async function native(): Promise<Shot> {
     const turned = Number(
       JSON.parse(await drive(dev, portraitClip(platform === "ios"))),
     );
+    const hidden = JSON.parse(
+      JSON.parse(await drive(dev, HIDDEN_CLIP)) as string,
+    ) as Record<string, number>;
+    const sought = JSON.parse(
+      JSON.parse(await drive(dev, SEEKS)) as string,
+    ) as Record<string, [number, number]>;
     await drive(dev, CUE);
     for (let attempt = 0; attempt < 20; attempt += 1) {
       await delay(500);
@@ -897,6 +1044,8 @@ async function native(): Promise<Shot> {
       typed,
       cue,
       turned,
+      hidden,
+      sought,
       ...(await composite(dev)),
     };
   } finally {
@@ -1167,6 +1316,18 @@ try {
   process.stdout.write(
     `portrait video in a canvas: ${turnedWrong} of 64 places wrong\n`,
   );
+  const hidden = Object.entries(actual.hidden ?? { "to its edges": 20 });
+  for (const [name, count] of hidden)
+    process.stdout.write(
+      `a video in a canvas, ${name}: ${count} of ${name === "to its edges" ? 20 : 64} places wrong\n`,
+    );
+  const sought = Object.entries<[number, number]>(
+    actual.sought ?? { "not measured": [1, 1] },
+  );
+  for (const [name, [count, seeks]] of sought)
+    process.stdout.write(
+      `a video drawn as soon as it has sought, ${name}: ${count} of ${seeks} old pictures\n`,
+    );
   const isCued =
     cued[0] > 100 && cued[1] > 1000 && cued[2] > 100 && cued[3] > 300;
   if (
@@ -1176,6 +1337,8 @@ try {
     !isSized ||
     !isCued ||
     turnedWrong > 3 ||
+    hidden.some(([name, count]) => count > (name === "to its edges" ? 0 : 3)) ||
+    sought.some(([, [count]]) => count > 0) ||
     actual.hit !== "the second child" ||
     actual.toasted !== "the toast" ||
     (actual.promoted ?? 0) < (platform === "android" ? 2 : 0) ||

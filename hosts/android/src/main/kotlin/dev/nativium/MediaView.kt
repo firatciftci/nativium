@@ -6,7 +6,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Matrix
-import android.graphics.SurfaceTexture
 import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
@@ -68,7 +67,7 @@ internal fun mediaAttributes(): AudioAttributes =
 internal class SnMediaView(
   context: Context,
   private val events: SnMediaEvents,
-) : FrameLayout(context), Player.Listener, TextureView.SurfaceTextureListener, SnMediaViewSpec {
+) : FrameLayout(context), Player.Listener, SnMediaViewSpec {
   private val failedDecoders = HashSet<String>()
   private val tap = AudioTap()
   private var tapSource = 0
@@ -96,6 +95,7 @@ internal class SnMediaView(
       ),
     ).build()
   private val texture = TextureView(context)
+  private val frames = VideoFrames(texture)
   private val stream = TrackSurface(context) { fitVideo() }
   private val posterView = ImageView(context)
   private val cueOverlay = CueOverlay(context)
@@ -196,8 +196,7 @@ internal class SnMediaView(
     setBackgroundColor(Color.TRANSPARENT)
     player.setAudioAttributes(mediaAttributes(), false)
     player.addListener(this)
-    texture.surfaceTextureListener = this
-    player.setVideoTextureView(texture)
+    frames.show(player)
     addView(texture, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     stream.visibility = INVISIBLE
     addView(stream, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -249,15 +248,15 @@ internal class SnMediaView(
   }
 
   private fun attachSource(id: Int) {
-    sourcePlayer?.close(texture)
+    sourcePlayer?.close()
     sourcePlayer = null
     if (id == 0) {
-      player.setVideoTextureView(texture)
+      frames.show(player)
       controls.player = player
       return
     }
-    player.clearVideoTextureView(texture)
-    val source = SourcePlayer(context, texture)
+    player.clearVideoSurface()
+    val source = SourcePlayer(context, frames)
     source.onTime = ::time
     source.onSeeked = { time -> events.seeked(MediaTime(time)) }
     source.onEnded = { events.ended() }
@@ -330,15 +329,22 @@ internal class SnMediaView(
           apply()
         }
         if (isSeeking) {
-          isSeeking = false
-          events.seeked(MediaTime(player.currentPosition / 1000.0))
-          level = 0
-          apply()
+          frames.seeked(player) {
+            isSeeking = false
+            events.seeked(MediaTime(player.currentPosition / 1000.0))
+            level = 0
+            apply()
+            if (player.playbackState == Player.STATE_READY) ready(4)
+          }
+          return
         }
         ready(4)
       }
       Player.STATE_BUFFERING -> if (hasMetadata) ready(2)
-      Player.STATE_ENDED -> events.ended()
+      Player.STATE_ENDED -> {
+        frames.settle()
+        events.ended()
+      }
       else -> Unit
     }
   }
@@ -415,7 +421,7 @@ internal class SnMediaView(
       return
     }
     isSeeking = true
-    player.seekTo((time * 1000).toLong())
+    frames.seek(player, (time * 1000).toLong())
   }
 
   override fun fullscreen(isActive: Boolean) {
@@ -427,6 +433,7 @@ internal class SnMediaView(
     val activity = (context as? android.app.Activity) ?: return
     val full = PlayerView(activity)
     full.setBackgroundColor(Color.BLACK)
+    frames.lend()
     full.player = player
     full.setFullscreenButtonState(true)
     full.setFullscreenButtonClickListener { dialog?.dismiss() }
@@ -434,7 +441,7 @@ internal class SnMediaView(
     opened.setContentView(full, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     opened.setOnDismissListener {
       full.player = null
-      player.setVideoTextureView(texture)
+      frames.show(player)
       dialog = null
       events.fullscreen(MediaFullscreen(false))
     }
@@ -466,8 +473,11 @@ internal class SnMediaView(
     val session =
       current
         ?: PictureInPictureSession(
-          attach = { surface -> activePlayer.setVideoTextureView(surface) },
-          detach = { activePlayer.setVideoTextureView(texture) },
+          attach = { surface ->
+            frames.lend()
+            activePlayer.setVideoTextureView(surface)
+          },
+          detach = { frames.show(activePlayer) },
           changed = { active, width, height ->
             if (!active) pictureSession = null
             events.picture(MediaPicture(active, width, height))
@@ -504,12 +514,9 @@ internal class SnMediaView(
     if (stream.isAttached) return stream.frame(id)
     val frameWidth = activePlayer.videoSize.width
     val frameHeight = activePlayer.videoSize.height
-    if (frameWidth <= 0 || frameHeight <= 0 || !texture.isAvailable) return null
-    val bitmap = texture.getBitmap(frameWidth, frameHeight) ?: return null
-    val buffer = ByteBuffer.allocateDirect(bitmap.byteCount)
-    bitmap.copyPixelsToBuffer(buffer)
-    bitmap.recycle()
-    val stored = CanvasBridge.putImage(id, frameWidth, frameHeight, buffer)
+    if (frameWidth <= 0 || frameHeight <= 0) return null
+    val pixels = frames.read(frameWidth, frameHeight) ?: return null
+    val stored = CanvasBridge.putImage(id, frameWidth, frameHeight, pixels)
     return if (stored == 0) null else MediaFrame(stored, frameWidth, frameHeight)
   }
 
@@ -580,17 +587,9 @@ internal class SnMediaView(
     events.poster(MediaPoster(width.toDouble(), height.toDouble()))
   }
 
-  override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) = fitVideo()
-
-  override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) = fitVideo()
-
-  override fun onSurfaceTextureDestroyed(surface: SurfaceTexture) = true
-
-  override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
-
   override fun close() {
     pictureSession?.let { PictureInPictureActivity.close(it) }
-    sourcePlayer?.close(texture)
+    sourcePlayer?.close()
     sourcePlayer = null
     stream.close()
     posterLoading?.dispose()
@@ -599,5 +598,6 @@ internal class SnMediaView(
     controls.player = null
     player.removeListener(this)
     player.release()
+    frames.close()
   }
 }
