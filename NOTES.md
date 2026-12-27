@@ -13,6 +13,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - `Package.resolved` counts in the development app's build stamp, so a new version asks for a rebuild. The app gets its stamp after its packages resolve, because the build itself can write the file.
 - The JDK was pinned already. The Gradle wrapper is now copied into the generated project, so a build from Android Studio uses the same Gradle, checked against the same checksum, as a build from the CLI.
 - Prior art checked: Expo and React Native commit `Podfile.lock` for the same reason, and Xcode's advice is to commit `Package.resolved`.
+
 ### 2026-12-26: On Android, a video decodes into its own surface, on the screen or not
 
 - A `TextureView` has a surface only while it's on the screen, so a `<video>` that was never added, was hidden, or had scrolled away had no picture for a canvas. Each media element now owns its `SurfaceTexture`, which is the player's output except in fullscreen and in picture in picture. The `TextureView` adopts it when it comes on the screen, and a small OpenGL reader draws from it at other times.
@@ -44,6 +45,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Vite answers a stylesheet's URL with JavaScript unless the request's `Accept` names `text/css`, so stylesheet requests now send what browsers send.
 - `nativium build` writes the stylesheets and the preloaded fonts that the first page asks for into the bundle, at their own paths, and the hosts already answer the app's origin from there. The app starts styled without a connection or on a slow one, and keeps its styles after a new build replaces the files on the server. Only a built file is kept: one that the server calls `immutable` or gives a `last-modified` date, never `no-store` or `private`. The other fonts that a stylesheet names come from the server.
 - Vite's preview server, which that build step starts, doesn't find vinext's files under a `basePath`, so `@nativium/next` corrects their address. It also tells vinext that a server is running, because vinext otherwise ends the process when the page leaves a rejection unhandled, and React leaves one for every stylesheet that fails.
+
+### 2026-12-27: Unregistering a service worker ends what it kept
+
+- `unregister()` now removes the registration's push subscription, notifications, syncs, cookie subscriptions, and background fetches at once, also while the page is still controlled, as in Chromium. Before, only a failed first install did, so a person who had turned notifications off this way still got the general notification for every push.
+- A `subscribe()` that is still running when its registration goes away, in this page or another, stores nothing and fails with Chromium's storage error. The last `subscribe()` to end gives up the platform's push registration when no subscription is left.
+- The comparison runs Chromium with `--disable-features=SystemNotifications`. On a Mac, Chromium otherwise hands its notifications to the system, which shows them as real banners, and `getNotifications()` lists none of them.
 
 ### 2026-12-27: Two pages keep each other's records
 

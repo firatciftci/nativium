@@ -443,15 +443,36 @@ function isControlling(version: Version): boolean {
   return clientState.controller === version;
 }
 
-function forget(registration: Registration): void {
+function forgetStored(registration: Registration): void {
   registry.delete(registration.scope);
+  persist(registration);
   forgetNotifications(registration.scope);
   forgetPush(registration.scope);
   forgetSync(registration.scope);
   forgetCookieSubscriptions(registration.scope);
   forgetBackgroundFetch(registration.scope);
+}
+
+function forget(registration: Registration): void {
+  forgetStored(registration);
   realm().forget(registration.scope);
-  persist(registration);
+}
+
+async function subscribe(
+  scope: string,
+  options: Parameters<typeof subscribePush>[1],
+  isWindow: boolean,
+): ReturnType<typeof subscribePush> {
+  const registration = registry.get(scope);
+  return subscribePush(
+    scope,
+    options,
+    isWindow,
+    () =>
+      registration != null &&
+      registry.get(scope) === registration &&
+      records.current()?.some((item) => item.scope === scope) === true,
+  );
 }
 
 function controllerChanged(): void {
@@ -531,7 +552,7 @@ const CALLS: Record<
     closeNotification(String(id));
   },
   pushSubscribe: async (_version, scope, options) =>
-    subscribePush(
+    subscribe(
       String(scope),
       options as Parameters<typeof subscribePush>[1],
       false,
@@ -820,8 +841,7 @@ async function isUnregistered(registration: Registration): Promise<boolean> {
   )
     return false;
   registration.isUnregistered = true;
-  registry.delete(registration.scope);
-  persist(registration);
+  forgetStored(registration);
   if (clientState.controller?.registration === registration) return true;
   for (const version of [
     registration.installing,
@@ -886,7 +906,7 @@ function realm(): ServiceRealm {
     getNotifications: async (scope, tag, isTriggered) =>
       listNotifications(scope, tag, isTriggered),
     push: {
-      subscribe: async (scope, options) => subscribePush(scope, options, true),
+      subscribe: async (scope, options) => subscribe(scope, options, true),
       getSubscription: pushSubscription,
       unsubscribe: isUnsubscribed,
       permissionState: async () => pushPermission(),

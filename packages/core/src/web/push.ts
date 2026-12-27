@@ -70,6 +70,7 @@ export async function subscribePush(
     key,
   }: { userVisibleOnly: boolean; key: Uint8Array<ArrayBuffer> | null },
   isWindow: boolean,
+  isRegistered: () => boolean,
 ): Promise<SubscriptionRecord> {
   if (key == null)
     throw new DOMException(
@@ -96,15 +97,18 @@ export async function subscribePush(
     const stored = await subscription(scope, encodedKey);
     const kept = records.changeOrThrow(
       (list) => {
+        if (!isRegistered()) return null;
         const earlier = inScope(list);
         if (earlier == null) list.push(stored);
         return earlier ?? stored;
       },
       () => storageError(FAILED),
     );
+    if (kept == null) throw storageError(FAILED);
     return sameKey(kept, encodedKey);
   } finally {
     state.subscribing -= 1;
+    void unregisterUnused();
   }
 }
 
@@ -150,6 +154,23 @@ async function unregister(): Promise<void> {
   state.unregistering = null;
 }
 
+async function unregisterUnused(): Promise<void> {
+  if (
+    !Native.supported ||
+    state.subscribing > 0 ||
+    records.current()?.length !== 0
+  )
+    return;
+  state.unregistering ??= unregister();
+  await state.unregistering;
+}
+
+function isRemoved(list: Array<Stored>, scope: string): boolean {
+  const index = list.findIndex((item) => item.scope === scope);
+  if (index !== -1) list.splice(index, 1);
+  return index !== -1;
+}
+
 export async function pushSubscription(
   scope: string,
 ): Promise<SubscriptionRecord | null> {
@@ -158,21 +179,12 @@ export async function pushSubscription(
 }
 
 export async function isUnsubscribed(scope: string): Promise<boolean> {
-  const left = records.changeOrThrow(
-    (list) => {
-      const index = list.findIndex((item) => item.scope === scope);
-      if (index === -1) return null;
-      list.splice(index, 1);
-      return list.length;
-    },
+  const isFound = records.changeOrThrow(
+    (list) => isRemoved(list, scope),
     () => storageError(UNREGISTER_FAILED),
   );
-  if (left == null) return false;
-  if (left === 0 && Native.supported && state.subscribing === 0) {
-    state.unregistering = unregister();
-    await state.unregistering;
-  }
-  return true;
+  if (isFound) await unregisterUnused();
+  return isFound;
 }
 
 export async function pushPermission(): Promise<PermissionState> {
@@ -181,7 +193,8 @@ export async function pushPermission(): Promise<PermissionState> {
 }
 
 export function forgetPush(scope: string): void {
-  if (records.current() != null) void isUnsubscribed(scope);
+  const forgotten = records.change((list) => isRemoved(list, scope));
+  if (forgotten?.result === true) void unregisterUnused();
 }
 
 const visibilityHost: VisibilityHost = {

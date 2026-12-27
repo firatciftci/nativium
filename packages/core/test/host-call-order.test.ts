@@ -193,11 +193,11 @@ it("unlocks the screen orientation after the lock before it, and locks it in the
 
 it("registers for push only after the unregistration before it, and never unregisters under a new subscription", async () => {
   const options = { userVisibleOnly: true, key: new Uint8Array(65) };
-  const first = subscribePush("/", options, false);
+  const first = subscribePush("/", options, false, () => true);
   await end("register");
   await first;
   const removed = isUnsubscribed("/");
-  const second = subscribePush("/", options, false);
+  const second = subscribePush("/", options, false, () => true);
   await turn();
   expect(names()).toEqual(["register", "unregister"]);
   expect(await pushSubscription("/")).toBeNull();
@@ -206,7 +206,7 @@ it("registers for push only after the unregistration before it, and never unregi
   expect(names()).toEqual(["register", "unregister", "register"]);
   await end("register");
   expect(await pushSubscription("/")).toEqual(await second);
-  const other = subscribePush("/other/", options, false);
+  const other = subscribePush("/other/", options, false, () => true);
   await turn();
   expect(await isUnsubscribed("/")).toBe(true);
   await end("register");

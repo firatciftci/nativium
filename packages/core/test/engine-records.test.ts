@@ -184,7 +184,7 @@ const stores: Array<{
         privateKey: {},
       },
     ],
-    add: async () => subscribePush(LATER, SUBSCRIPTION, false),
+    add: async () => subscribePush(LATER, SUBSCRIPTION, false, () => true),
     change: async () => isUnsubscribed(LATER),
     failure: {
       name: "AbortError",
@@ -281,17 +281,33 @@ it("starts an app without storage with none of the last one's service workers", 
 
 it("sees that another page removed the push subscription", async () => {
   installServiceWorkers();
-  await subscribePush(LATER, SUBSCRIPTION, false);
+  await subscribePush(LATER, SUBSCRIPTION, false, () => true);
   expect(await pushSubscription(LATER)).not.toBeNull();
   cache.values.delete("nativium:push");
   expect(await pushSubscription(LATER)).toBeNull();
 });
 
+it("keeps no push subscription when another page unregisters the service worker while subscribe() runs", async () => {
+  const registration = await navigator.serviceWorker.register("/later/sw.js");
+  await expect.poll(() => registration.active?.state).toBe("activated");
+  const refused = expect(
+    registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey:
+        "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U",
+    }),
+  ).rejects.toMatchObject({ name: "AbortError" });
+  cache.values.delete("nativium:service-workers");
+  await refused;
+  expect(cache.values.has("nativium:push")).toBe(false);
+  await expect.poll(() => running.app?.push.isRegistered).toBe(false);
+});
+
 it("gives two calls that subscribe at once the same push subscription", async () => {
   installServiceWorkers();
   const [first, second] = await Promise.all([
-    subscribePush(LATER, SUBSCRIPTION, false),
-    subscribePush(LATER, SUBSCRIPTION, false),
+    subscribePush(LATER, SUBSCRIPTION, false, () => true),
+    subscribePush(LATER, SUBSCRIPTION, false, () => true),
   ]);
   expect(second.endpoint).toBe(first.endpoint);
   expect(await isUnsubscribed(LATER)).toBe(true);
