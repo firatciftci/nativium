@@ -4,6 +4,8 @@ import CoreMedia
 import CoreVideo
 import Nativium
 import NativiumCore
+import Synchronization
+import UIKit
 
 @MainActor
 public func registerNativiumCapture() {
@@ -68,7 +70,7 @@ final class CaptureHost: NSObject, SnCaptureSpec {
   func `open`(id: String, request: CaptureRequest) throws -> Int {
     guard let device = AVCaptureDevice(uniqueID: id) else { return 0 }
     let session = CaptureSession(device: device, request: request)
-    let track = Int(session.start())
+    let track = Int(session.start(in: nativeRoot))
     if track != 0 { sessions[track] = WeakSession(session: session) }
     return track
   }
@@ -120,9 +122,10 @@ final class CaptureSession: NSObject, @unchecked Sendable, AVCaptureVideoDataOut
   private var scaled: [UInt8] = []
   private let queue = DispatchQueue(label: "dev.nativium.capture")
   private var source: UInt32 = 0
-  private var rotation: AVCaptureDevice.RotationCoordinator?
+  private var coordinator: AVCaptureDevice.RotationCoordinator?
+  private var observation: NSKeyValueObservation?
   private var wasTurned = false
-  private var angle: UInt32 { UInt32((rotation?.videoRotationAngleForHorizonLevelCapture ?? 0).rounded()) % 360 }
+  private let angle = Atomic<UInt32>(0)
   private var samples: [Int16] = []
 
   init(device: AVCaptureDevice, request: CaptureRequest) {
@@ -130,7 +133,7 @@ final class CaptureSession: NSObject, @unchecked Sendable, AVCaptureVideoDataOut
     self.request = request
   }
 
-  func start() -> UInt32 {
+  @MainActor func start(in view: UIView?) -> UInt32 {
     guard let table = sn_media_tracks(), let input = try? AVCaptureDeviceInput(device: device) else { return 0 }
     session.beginConfiguration()
     guard session.canAddInput(input) else { return 0 }
@@ -145,7 +148,7 @@ final class CaptureSession: NSObject, @unchecked Sendable, AVCaptureVideoDataOut
       guard session.canAddOutput(output) else { return 0 }
       session.addOutput(output)
       configure()
-      rotation = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: nil)
+      follow(view, from: output.connection(with: .video)?.videoRotationAngle ?? 0)
     } else {
       let output = AVCaptureAudioDataOutput()
       output.setSampleBufferDelegate(self, queue: queue)
@@ -158,11 +161,11 @@ final class CaptureSession: NSObject, @unchecked Sendable, AVCaptureVideoDataOut
       device.hasMediaType(.video) ? 1 : 0,
       SnTrackSource(
         context: context,
-        stop: { context in
+        stop: { @Sendable context in
           guard let context else { return }
           Unmanaged<CaptureSession>.fromOpaque(context).takeUnretainedValue().stop()
         },
-        release: { context in
+        release: { @Sendable context in
           guard let context else { return }
           Unmanaged<CaptureSession>.fromOpaque(context).release()
         }))
@@ -172,8 +175,27 @@ final class CaptureSession: NSObject, @unchecked Sendable, AVCaptureVideoDataOut
     return track
   }
 
+  @MainActor private func follow(_ view: UIView?, from start: CGFloat) {
+    let coordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: view?.layer)
+    self.coordinator = coordinator
+    turn(
+      view?.window == nil
+        ? coordinator.videoRotationAngleForHorizonLevelCapture : coordinator.videoRotationAngleForHorizonLevelPreview,
+      from: start)
+    observation = coordinator.observe(\.videoRotationAngleForHorizonLevelPreview, options: .new) { [weak self, weak view] _, change in
+      MainActor.assumeIsolated {
+        guard let angle = change.newValue, view?.window != nil else { return }
+        self?.turn(angle, from: start)
+      }
+    }
+  }
+
+  private func turn(_ next: CGFloat, from start: CGFloat) {
+    angle.store(UInt32((next - start + 360).rounded()) % 360, ordering: .relaxed)
+  }
+
   private func publish(_ table: UnsafePointer<SnMediaTracks>, _ request: CaptureRequest) {
-    let isTurned = angle % 180 != 0
+    let isTurned = angle.load(ordering: .relaxed) % 180 != 0
     table.pointee.source_set_settings(
       source,
       SnTrackSettings(
@@ -227,7 +249,7 @@ final class CaptureSession: NSObject, @unchecked Sendable, AVCaptureVideoDataOut
     if let pixels = CMSampleBufferGetImageBuffer(buffer) {
       CVPixelBufferLockBaseAddress(pixels, .readOnly)
       defer { CVPixelBufferUnlockBaseAddress(pixels, .readOnly) }
-      let angle = angle
+      let angle = angle.load(ordering: .relaxed)
       let isTurned = angle % 180 != 0
       if isTurned != wasTurned {
         wasTurned = isTurned

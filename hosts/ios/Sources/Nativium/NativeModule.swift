@@ -792,6 +792,8 @@ extension NativeModule {
     NativeModules.bindings[ObjectIdentifier(self)]?.owner.page
   }
 
+  @MainActor package var nativeRoot: UIView? { nativeView }
+
   @MainActor public var nativeWindow: UIWindow? { nativeView?.window }
 
   @MainActor public var nativePresenter: UIViewController? { nativeView?.presenter() }
