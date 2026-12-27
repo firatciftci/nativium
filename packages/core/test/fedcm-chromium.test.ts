@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
 import type { HeadlessIdentityAnswer } from "@nativium/core/headless";
+import { loginStatusOf } from "#web/parts/credentials/identity";
 import { launch } from "@nativium/core/headless";
 import Counter from "./fixtures/Counter.ts";
 
@@ -459,6 +460,38 @@ it("words the account chooser, signs in through the login URL, and follows conti
     await expect.poll(() => nativium.identity.sheets.length).toBe(4);
     controller.abort();
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  } finally {
+    await nativium.destroy();
+  }
+});
+
+it("takes a login status only from a frame whose surrounding pages are on the provider's site", async () => {
+  const nativium = launch(Counter, { url: `${appOrigin}/` });
+  const idpPage = new URL("https://idp.example.co.uk/login");
+  const insecure = new URL("https://login.example.co.uk");
+  insecure.protocol = "http:";
+  const statusAmong = (...around: Array<string>): string | null =>
+    loginStatusOf([{ status: "logged-in", around }], idpPage);
+  try {
+    expect([
+      statusAmong(),
+      statusAmong("https://idp.example.co.uk"),
+      statusAmong("https://login.example.co.uk", "https://example.co.uk:8443"),
+      statusAmong("https://other.co.uk"),
+      statusAmong("https://login.example.co.uk", "https://other.co.uk"),
+      statusAmong(insecure.origin),
+      statusAmong("null"),
+    ]).toEqual(["logged-in", "logged-in", "logged-in", null, null, null, null]);
+    expect(
+      loginStatusOf(
+        [
+          { status: "logged-out", around: [] },
+          { status: "logged-in", around: ["https://other.co.uk"] },
+          { status: "unknown", around: [] },
+        ],
+        idpPage,
+      ),
+    ).toBe("logged-out");
   } finally {
     await nativium.destroy();
   }

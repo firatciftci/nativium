@@ -16,18 +16,24 @@ private struct Sheet: Decodable {
   let login: String
 }
 
-private let loginScript = """
+private func loginScript(_ provider: String) -> String {
+  """
 (function () {
-  var post = function (message) { window.webkit.messageHandlers.nativiumIdentity.postMessage(message); };
+  var isProvider = self.origin === "\(provider)";
+  var post = function (message) { if (isProvider) window.webkit.messageHandlers.nativiumIdentity.postMessage(message); };
   var login = navigator.login || {};
-  login.setStatus = function (status) { post({ status: String(status) }); return Promise.resolve(); };
+  login.setStatus = function (status) { post({ status: String(status), around: Array.from(location.ancestorOrigins) }); return Promise.resolve(); };
   if (!navigator.login) Object.defineProperty(Navigator.prototype, "login", { get: function () { return login; }, configurable: true });
   var provider = window.IdentityProvider || function IdentityProvider() { throw new TypeError("Illegal constructor"); };
   provider.close = function () { post({ close: true }); };
-  provider.resolve = function (token) { post({ token: String(token), close: true }); return Promise.resolve(); };
+  provider.resolve = function (token) {
+    post({ token: String(token), close: true });
+    return isProvider ? Promise.resolve() : Promise.reject(new DOMException("Not allowed to provide a token.", "NotAllowedError"));
+  };
   window.IdentityProvider = provider;
 })();
 """
+}
 
 @MainActor
 private final class AccountSheet: UIViewController, UIAdaptivePresentationControllerDelegate {
@@ -136,14 +142,16 @@ private final class LoginSheet: UIViewController, WKNavigationDelegate, WKScript
   UIAdaptivePresentationControllerDelegate
 {
   private let url: URL
-  private let finish: (String, String) -> Void
-  private var status = ""
+  private let provider: String
+  private let finish: (String) -> Void
+  private var statuses: Array<Dictionary<String, Any>> = []
   private var token = ""
   private var isDone = false
   private var web: WKWebView?
 
-  init(url: URL, finish: @escaping (String, String) -> Void) {
+  init(url: URL, finish: @escaping (String) -> Void) {
     self.url = url
+    provider = Self.origin(url.scheme ?? "", url.host() ?? "", url.port ?? 0)
     self.finish = finish
     super.init(nibName: nil, bundle: nil)
   }
@@ -159,7 +167,7 @@ private final class LoginSheet: UIViewController, WKNavigationDelegate, WKScript
     configuration.websiteDataStore = .default()
     configuration.userContentController.add(self, name: "nativiumIdentity")
     configuration.userContentController.addUserScript(
-      WKUserScript(source: loginScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+      WKUserScript(source: loginScript(provider), injectionTime: .atDocumentStart, forMainFrameOnly: false))
     let web = WKWebView(frame: view.bounds, configuration: configuration)
     web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     web.navigationDelegate = self
@@ -171,11 +179,16 @@ private final class LoginSheet: UIViewController, WKNavigationDelegate, WKScript
     web.load(URLRequest(url: url))
   }
 
+  private static func origin(_ scheme: String, _ host: String, _ port: Int) -> String {
+    "\(scheme)://\(host)\(port == 0 ? "" : ":\(port)")"
+  }
+
   func done() {
     guard !isDone else { return }
     isDone = true
     web?.configuration.userContentController.removeScriptMessageHandler(forName: "nativiumIdentity")
-    finish(status, token)
+    let answer = try? JSONSerialization.data(withJSONObject: ["statuses": statuses, "token": token])
+    finish(String(decoding: answer ?? Data("{}".utf8), as: UTF8.self))
   }
 
   func close() {
@@ -184,8 +197,11 @@ private final class LoginSheet: UIViewController, WKNavigationDelegate, WKScript
   }
 
   func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-    guard let body = message.body as? Dictionary<String, Any> else { return }
-    if let value = body["status"] as? String { status = value }
+    let source = message.frameInfo.securityOrigin
+    guard Self.origin(source.protocol, source.host, source.port) == provider,
+      let body = message.body as? Dictionary<String, Any>
+    else { return }
+    if body["status"] is String { statuses.append(body) }
     if let value = body["token"] as? String { token = value }
     if body["close"] as? Bool == true { close() }
   }
@@ -194,10 +210,11 @@ private final class LoginSheet: UIViewController, WKNavigationDelegate, WKScript
     _ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
     decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void
   ) {
-    if let response = navigationResponse.response as? HTTPURLResponse,
+    if navigationResponse.isForMainFrame, let response = navigationResponse.response as? HTTPURLResponse,
+      let source = response.url, Self.origin(source.scheme ?? "", source.host() ?? "", source.port ?? 0) == provider,
       let value = response.value(forHTTPHeaderField: "Set-Login")
     {
-      status = value.trimmingCharacters(in: .whitespaces)
+      statuses.append(["status": value.trimmingCharacters(in: .whitespaces), "around": Array<String>()])
     }
     decisionHandler(.allow)
   }
@@ -240,11 +257,10 @@ final class IdentityHost: SnIdentitySpec {
   @MainActor func signIn(url: String) async throws -> String {
     guard let target = URL(string: url), let presenter = presenter() else { return "{}" }
     await CookieSync.shared.ready()
-    let (status, token) = await withCheckedContinuation {
-      (continuation: CheckedContinuation<(String, String), Never>) in
-      let controller = LoginSheet(url: target) { [weak self] status, token in
+    let answer = await withCheckedContinuation { (continuation: CheckedContinuation<String, Never>) in
+      let controller = LoginSheet(url: target) { [weak self] answer in
         self?.cancelOpen = nil
-        continuation.resume(returning: (status, token))
+        continuation.resume(returning: answer)
       }
       let navigation = UINavigationController(rootViewController: controller)
       navigation.modalPresentationStyle = .pageSheet
@@ -254,8 +270,7 @@ final class IdentityHost: SnIdentitySpec {
     }
     try? await Task.sleep(for: .milliseconds(150))
     await CookieSync.shared.ready()
-    let data = try JSONSerialization.data(withJSONObject: ["status": status, "token": token])
-    return String(decoding: data, as: UTF8.self)
+    return answer
   }
 
   @MainActor func cancel() throws {

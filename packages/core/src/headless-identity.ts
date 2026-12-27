@@ -48,7 +48,11 @@ export class HeadlessIdentity {
         }),
       signIn: async (url: string) => {
         this.signIns.push(url);
-        return JSON.stringify(await this.signIn(url));
+        const { status, token } = await this.signIn(url);
+        return JSON.stringify({
+          statuses: status == null ? [] : [{ status, around: [] }],
+          token,
+        });
       },
       cancel: () => {
         this.cancelOpen?.();

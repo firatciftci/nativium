@@ -47,7 +47,13 @@ function didEndWebProcesses(shown: string, check: Check): boolean {
   return isEnded;
 }
 
-function provider(): ReturnType<typeof createServer> {
+const FINISH = `const finish = '{"token":"stranger","status":"logged-in","close":true}';
+  if (window.webkit?.messageHandlers) webkit.messageHandlers.nativiumIdentity.postMessage(JSON.parse(finish));
+  else { globalThis.NativiumIdentity?.post?.(finish); globalThis.NativiumIdentity?.postMessage?.(finish); }`;
+
+function provider(
+  pages: Record<string, string> = {},
+): ReturnType<typeof createServer> {
   const answers: Record<string, unknown> = {
     "/config.json": {
       accounts_endpoint: "/accounts",
@@ -63,8 +69,71 @@ function provider(): ReturnType<typeof createServer> {
       "access-control-allow-origin": request.headers.origin ?? "*",
       "access-control-allow-credentials": "true",
     });
-    response.end(answer == null ? "<p>Sign in</p>" : JSON.stringify(answer));
+    response.end(
+      answer == null
+        ? (pages[request.url ?? ""] ?? "<p>Sign in</p>")
+        : JSON.stringify(answer),
+    );
   });
+}
+
+async function portOf(
+  server: ReturnType<typeof createServer>,
+): Promise<number> {
+  await new Promise<void>((resolve) => {
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const { port } = server.address() as AddressInfo;
+  if (platform === "android")
+    adb(serial, ["reverse", `tcp:${port}`, `tcp:${port}`]);
+  return port;
+}
+
+async function startSignIn(drive: Drive, port: number): Promise<void> {
+  await drive("eval", [
+    `globalThis.signedIn = "waiting"; document.querySelector(".plus").addEventListener("click", () => { navigator.credentials.get({ identity: { mode: "active", providers: [{ configURL: "http://localhost:${port}/config.json", clientId: "1" }] } }).then(() => { signedIn = "in"; }, (error) => { signedIn = error.name; }); }, { once: true })`,
+  ]);
+  await drive("tap", [".plus"]);
+}
+
+async function whoEndsSignIn(drive: Drive): Promise<Array<string>> {
+  const pages: Record<string, string> = {};
+  const server = provider(pages);
+  const port = await portOf(server);
+  const stranger = provider({
+    "/frame": `<script>${FINISH}; parent.postMessage("tried", "*");</script>`,
+    "/page": `<script>${FINISH}; setTimeout(() => { location.href = "http://localhost:${port}/own"; }, 3000);</script>`,
+    "/around": `<iframe src="http://localhost:${port}/close"></iframe>`,
+  });
+  const other = await portOf(stranger);
+  pages["/login"] =
+    `<iframe src="http://localhost:${other}/frame"></iframe><script>let isBoxed = false; onmessage = () => setTimeout(() => { if (isBoxed) location.href = "http://localhost:${other}/page"; else { isBoxed = true; const frame = document.createElement("iframe"); frame.sandbox = "allow-scripts"; frame.src = "/boxed"; document.body.append(frame); } }, 3000);</script>`;
+  pages["/boxed"] =
+    `<script>${FINISH}; parent.postMessage("tried", "*");</script>`;
+  pages["/own"] =
+    `<script>setTimeout(async () => { await navigator.login.setStatus("logged-out"); location.href = "http://localhost:${other}/around"; }, 3000);</script>`;
+  pages["/close"] =
+    `<script>setTimeout(() => IdentityProvider.close(), 3000);</script>`;
+  const seen: Array<string> = [];
+  const note = async ({ url = "" }): Promise<void> => {
+    if (["/login", "/frame", "/boxed", "/page", "/own", "/close"].includes(url))
+      seen.push(`${url} ${String(await drive("eval", ["signedIn"]))}`);
+  };
+  for (const each of [server, stranger])
+    each.on("request", (request) => void note(request));
+  try {
+    await startSignIn(drive, port);
+    await isEventually(
+      async () => (await drive("eval", ["signedIn"])) !== "waiting",
+      60_000,
+    );
+    return [...seen, String(await drive("eval", ["signedIn"]))];
+  } finally {
+    for (const each of [server, stranger]) each.close();
+    if (platform === "android")
+      for (const each of [port, other])
+        adb(serial, ["reverse", "--remove", `tcp:${each}`]);
+  }
 }
 
 async function didSignInEnd(drive: Drive, check: Check): Promise<boolean> {
@@ -73,16 +142,9 @@ async function didSignInEnd(drive: Drive, check: Check): Promise<boolean> {
   server.on("request", ({ url = "" }) => {
     seen.push(url);
   });
-  await new Promise<void>((resolve) => {
-    server.listen(0, "127.0.0.1", resolve);
-  });
-  const { port } = server.address() as AddressInfo;
-  adb(serial, ["reverse", `tcp:${port}`, `tcp:${port}`]);
+  const port = await portOf(server);
   try {
-    await drive("eval", [
-      `globalThis.signedIn = "waiting"; document.querySelector(".plus").addEventListener("click", () => { navigator.credentials.get({ identity: { mode: "active", providers: [{ configURL: "http://localhost:${port}/config.json", clientId: "1" }] } }).then(() => { signedIn = "in"; }, (error) => { signedIn = error.name; }); }, { once: true })`,
-    ]);
-    await drive("tap", [".plus"]);
+    await startSignIn(drive, port);
     const isOpen = await isEventually(async () => seen.includes("/login"));
     if (!isOpen || (await drive("eval", ["signedIn"])) !== "waiting")
       return false;
@@ -150,6 +212,12 @@ export async function checkWebProcesses(
       (await drive("eval", ["mark"])) === "kept",
   );
   await drive("eval", ['document.querySelector("#framed").remove()']);
+  const ends = await whoEndsSignIn(drive);
+  check(
+    `only the provider's own pages end its sign-in, in a frame too: ${ends.join(", ")}`,
+    ends.join(",") ===
+      "/login waiting,/frame waiting,/boxed waiting,/page waiting,/own waiting,/close waiting,NetworkError",
+  );
   if (platform === "android")
     check(
       "a sign-in ends when its web process does",

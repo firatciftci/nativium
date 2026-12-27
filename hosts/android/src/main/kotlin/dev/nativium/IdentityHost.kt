@@ -5,11 +5,11 @@ import android.app.Activity
 import android.content.Context
 import android.app.Dialog
 import android.graphics.Bitmap
+import android.net.Uri
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.ViewGroup
 import android.webkit.CookieManager
-import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.widget.ImageButton
 import android.widget.LinearLayout
@@ -20,17 +20,22 @@ import dev.nativium.specs.SnIdentitySpec
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 
 private const val LOGIN_SCRIPT = """
 (function () {
-  var post = function (message) { NativiumIdentity.post(JSON.stringify(message)); };
+  var identity = window.NativiumIdentity;
+  var post = function (message) { if (identity) identity.postMessage(JSON.stringify(message)); };
   var login = navigator.login || {};
-  login.setStatus = function (status) { post({ status: String(status) }); return Promise.resolve(); };
+  login.setStatus = function (status) { post({ status: String(status), around: Array.from(location.ancestorOrigins) }); return Promise.resolve(); };
   if (!navigator.login) Object.defineProperty(Navigator.prototype, "login", { get: function () { return login; }, configurable: true });
   var provider = window.IdentityProvider || function IdentityProvider() { throw new TypeError("Illegal constructor"); };
   provider.close = function () { post({ close: true }); };
-  provider.resolve = function (token) { post({ token: String(token), close: true }); return Promise.resolve(); };
+  provider.resolve = function (token) {
+    post({ token: String(token), close: true });
+    return identity ? Promise.resolve() : Promise.reject(new DOMException("Not allowed to provide a token.", "NotAllowedError"));
+  };
   window.IdentityProvider = provider;
 })();
 """
@@ -63,16 +68,16 @@ internal class IdentityHost : SnIdentitySpec() {
     return value.toDouble()
   }
 
-  @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface")
+  @SuppressLint("SetJavaScriptEnabled", "RequiresFeature")
   override suspend fun signIn(url: String): String {
-    val result = CompletableDeferred<Pair<String, String>>()
+    val result = CompletableDeferred<String>()
+    val statuses = JSONArray()
     withContext(Dispatchers.Main) {
-      val host = activity ?: return@withContext result.complete("" to "")
-      var status = ""
+      val host = activity ?: return@withContext result.complete("")
       var token = ""
       val dialog = Dialog(host, android.R.style.Theme_DeviceDefault_NoActionBar)
       val finish = {
-        if (result.complete(status to token)) {
+        if (result.complete(token)) {
           cancelOpen = null
           CookieManager.getInstance().flush()
           dialog.dismiss()
@@ -82,20 +87,17 @@ internal class IdentityHost : SnIdentitySpec() {
       web.settings.javaScriptEnabled = true
       web.settings.domStorageEnabled = true
       CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
-      web.addJavascriptInterface(
-        object {
-          @JavascriptInterface
-          fun post(text: String) {
-            val message = runCatching { JSONObject(text) }.getOrNull() ?: return
-            host.runOnUiThread {
-              if (message.has("status")) status = message.optString("status")
-              if (message.has("token")) token = message.optString("token")
-              if (message.optBoolean("close")) finish()
-            }
-          }
-        },
-        "NativiumIdentity",
-      )
+      val provider = Uri.parse(url)
+      val origin = "${provider.scheme}://${provider.encodedAuthority?.substringAfterLast('@')}"
+      if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+        WebViewCompat.addWebMessageListener(web, "NativiumIdentity", setOf(origin)) {
+          _, sent, _, _, _ ->
+          val message = runCatching { JSONObject(sent.data.orEmpty()) }.getOrNull() ?: return@addWebMessageListener
+          if (message.has("status")) statuses.put(message)
+          if (message.has("token")) token = message.optString("token")
+          if (message.optBoolean("close")) finish()
+        }
+      }
       val isDocumentStart = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
       if (isDocumentStart) WebViewCompat.addDocumentStartJavaScript(web, LOGIN_SCRIPT, setOf("*"))
       web.webViewClient =
@@ -118,7 +120,7 @@ internal class IdentityHost : SnIdentitySpec() {
         },
         LinearLayout.LayoutParams(dp(host, 48), dp(host, 48)),
       )
-      bar.addView(TextView(host).apply { text = android.net.Uri.parse(url).host; setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f) })
+      bar.addView(TextView(host).apply { text = provider.host; setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f) })
       column.addView(bar)
       column.addView(web, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
       dialog.setContentView(column)
@@ -130,8 +132,8 @@ internal class IdentityHost : SnIdentitySpec() {
       dialog.show()
       web.loadUrl(url)
     }
-    val (status, token) = result.await()
-    return JSONObject().put("status", status).put("token", token).toString()
+    val token = result.await()
+    return JSONObject().put("statuses", statuses).put("token", token).toString()
   }
 
   override fun cancel() {

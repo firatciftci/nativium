@@ -395,12 +395,38 @@ function sheetOf(loaded: Loaded, rp: URL, context: string): string {
   });
 }
 
-type SignIn = { status: string; token: string };
+type Reported = { status: string; around: Array<string> };
 
-async function signIn(url: URL): Promise<SignIn> {
-  const text = await Native.signIn(url.href);
-  const answer = JSON.parse(text) as Partial<SignIn>;
-  return { status: textOf(answer.status), token: textOf(answer.token) };
+export function loginStatusOf(
+  statuses: Array<Reported>,
+  provider: URL,
+): Status | null {
+  const isSameSite = (origin: string): boolean => {
+    const url = URL.parse(origin);
+    return (
+      url?.protocol === provider.protocol && siteOf(url) === siteOf(provider)
+    );
+  };
+  for (const { status, around } of statuses.toReversed())
+    if (
+      (status === "logged-in" || status === "logged-out") &&
+      around.every((origin) => isSameSite(origin))
+    )
+      return status;
+  return null;
+}
+
+async function signIn(
+  url: URL,
+): Promise<{ status: Status | null; token: string }> {
+  const answer = JSON.parse(await Native.signIn(url.href)) as {
+    statuses?: Array<Reported>;
+    token?: string;
+  };
+  return {
+    status: loginStatusOf(answer.statuses ?? [], url),
+    token: textOf(answer.token),
+  };
 }
 
 function assertionBody(
@@ -641,7 +667,7 @@ async function chosen(
     if (choice !== -2) throw fail();
     const { status } = await signIn(current.config.login);
     const idp = current.provider.configURL.origin;
-    if (status === "logged-in" || status === "logged-out")
+    if (status != null)
       await save((value) => {
         value.status[idp] = status;
       });
