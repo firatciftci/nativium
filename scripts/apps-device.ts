@@ -966,13 +966,20 @@ const playsAgain: Step = {
     await delay(1000);
     await target.read("scrollTo(0, 0), 0");
     const seen = new Set<string>();
-    for (let look = 0; look < 6; look += 1) {
-      await delay(370);
+    const times: Array<string> = [];
+    const start = performance.now();
+    const elapsed = (): string => (performance.now() - start).toFixed(0);
+    for (const wait of [100, 270, 440, 610, 780, 950]) {
+      await delay(wait);
+      const from = elapsed();
       seen.add(colorsAt(0.1, 0.3, 0.5, 0.7));
+      times.push(`${from}-${elapsed()}`);
     }
     await target.read(`document.querySelector("#stage").remove(), 0`);
     if (seen.size > 1) return true;
-    say(`  it stood still once it was back: ${[...seen].join(", ")}`);
+    say(
+      `  it stood still once it was back: ${[...seen].join(", ")} in every look, at ${times.join(", ")} ms`,
+    );
     return false;
   },
 };
