@@ -2,7 +2,10 @@ import type { AddressInfo } from "node:net";
 import { createServer } from "node:http";
 import { afterAll, expect, it } from "vitest";
 import { launch } from "@nativium/core/headless";
-import { sharedChromium } from "./fixtures/chromium.ts";
+import {
+  sharedChromium,
+  WITHOUT_SYSTEM_NOTIFICATIONS,
+} from "./fixtures/chromium.ts";
 import Counter from "./fixtures/Counter.ts";
 
 const WORKER = `self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
@@ -38,6 +41,7 @@ const browser = await sharedChromium({
   args: [
     "--enable-experimental-web-platform-features",
     "--disable-blink-features=NotificationConstructor",
+    WITHOUT_SYSTEM_NOTIFICATIONS,
   ],
 });
 

@@ -2,7 +2,10 @@ import type { AddressInfo } from "node:net";
 import { createServer } from "node:http";
 import { afterAll, expect, it } from "vitest";
 import { launch } from "@nativium/core/headless";
-import { sharedChromium } from "./fixtures/chromium.ts";
+import {
+  sharedChromium,
+  WITHOUT_SYSTEM_NOTIFICATIONS,
+} from "./fixtures/chromium.ts";
 import Counter from "./fixtures/Counter.ts";
 
 const WORKER = `addEventListener("activate", (event) => event.waitUntil(clients.claim()));
@@ -22,7 +25,7 @@ await new Promise<void>((resolve) => {
 const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 const browser = await sharedChromium({
   channel: "chromium",
-  args: ["--disable-features=SystemNotifications"],
+  args: [WITHOUT_SYSTEM_NOTIFICATIONS],
 });
 
 afterAll(async () => {

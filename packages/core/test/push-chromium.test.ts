@@ -12,6 +12,7 @@ import { chromium } from "playwright-core";
 import { afterAll, expect, it } from "vitest";
 import { launch } from "@nativium/core/headless";
 import { chromiumTmp } from "./fixtures/chromium-tmp.ts";
+import { WITHOUT_SYSTEM_NOTIFICATIONS } from "./fixtures/chromium.ts";
 import Counter from "./fixtures/Counter.ts";
 
 const WORKER = `self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
@@ -57,6 +58,7 @@ const tmp = chromiumTmp(process.env);
 const persistent = await chromium.launchPersistentContext(profile, {
   env: tmp.env,
   channel: "chromium",
+  args: [WITHOUT_SYSTEM_NOTIFICATIONS],
 });
 persistent.once("close", tmp.remove);
 

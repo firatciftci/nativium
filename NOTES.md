@@ -50,7 +50,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 - `unregister()` now removes the registration's push subscription, notifications, syncs, cookie subscriptions, and background fetches at once, also while the page is still controlled, as in Chromium. Before, only a failed first install did, so a person who had turned notifications off this way still got the general notification for every push.
 - A `subscribe()` that is still running when its registration goes away, in this page or another, stores nothing and fails with Chromium's storage error. The last `subscribe()` to end gives up the platform's push registration when no subscription is left.
-- The comparison runs Chromium with `--disable-features=SystemNotifications`. On a Mac, Chromium otherwise hands its notifications to the system, which shows them as real banners, and `getNotifications()` lists none of them.
+- The push and notification comparisons run Chromium with `--disable-features=SystemNotifications`, which replaces Playwright's own list of disabled features. On a Mac, Chromium otherwise hands its notifications to the system, which shows them as real banners, and `getNotifications()` lists none of them.
 
 ### 2026-12-27: Two pages keep each other's records
 

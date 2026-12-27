@@ -2,6 +2,9 @@ import type { Browser, LaunchOptions } from "playwright-core";
 import { chromium } from "playwright-core";
 import { inject } from "vitest";
 
+export const WITHOUT_SYSTEM_NOTIFICATIONS =
+  "--disable-features=SystemNotifications";
+
 export async function sharedChromium(
   options: LaunchOptions = {},
 ): Promise<Browser> {

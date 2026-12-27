@@ -2,7 +2,10 @@ import type { AddressInfo } from "node:net";
 import { createServer } from "node:http";
 import { afterAll, expect, it } from "vitest";
 import { launch } from "@nativium/core/headless";
-import { sharedChromium } from "./fixtures/chromium.ts";
+import {
+  sharedChromium,
+  WITHOUT_SYSTEM_NOTIFICATIONS,
+} from "./fixtures/chromium.ts";
 import Counter from "./fixtures/Counter.ts";
 
 const WORKER = `self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
@@ -53,11 +56,15 @@ const androidBrowser = await sharedChromium({
     "--enable-experimental-web-platform-features",
     "--enable-blink-features=NotificationContentImage",
     "--disable-blink-features=NotificationConstructor",
+    WITHOUT_SYSTEM_NOTIFICATIONS,
   ],
 });
 const imageBrowser = await sharedChromium({
   channel: "chromium",
-  args: ["--enable-blink-features=NotificationContentImage"],
+  args: [
+    "--enable-blink-features=NotificationContentImage",
+    WITHOUT_SYSTEM_NOTIFICATIONS,
+  ],
 });
 
 afterAll(async () => {
