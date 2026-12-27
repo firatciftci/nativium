@@ -656,17 +656,29 @@ try {
             });
         if (platform === "android")
           await step("camera while the display turns", async () => {
-            const turned = await call(
-              turnCamera,
-              isEmulator ? "environment" : "user",
+            const settings = ["accelerometer_rotation", "user_rotation"];
+            const before = settings.map((name) =>
+              shell("settings", "get", "system", name).trim(),
             );
-            process.stdout.write(
-              `camera while the display turns\n  ours ${JSON.stringify(turned)}\n`,
-            );
-            return isDeepStrictEqual(turned, {
-              portrait: { video: [480, 640], track: [480, 640] },
-              landscape: { video: [640, 480], track: [640, 480] },
-            });
+            try {
+              const turned = await call(
+                turnCamera,
+                isEmulator ? "environment" : "user",
+              );
+              process.stdout.write(
+                `camera while the display turns\n  ours ${JSON.stringify(turned)}\n`,
+              );
+              return isDeepStrictEqual(turned, {
+                portrait: { video: [480, 640], track: [480, 640] },
+                landscape: { video: [640, 480], track: [640, 480] },
+              });
+            } finally {
+              for (const name of settings)
+                shell("settings", "put", "system", name, "0");
+              await delay(2000);
+              for (const [index, name] of settings.entries())
+                shell("settings", "put", "system", name, before[index] ?? "0");
+            }
           });
         if (isEmulator) peer = await androidChrome();
         const browsers = new Set([reference, peer]);
