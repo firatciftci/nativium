@@ -4341,7 +4341,7 @@ pub unsafe extern "C" fn sn_canvas_run(
 /// `out` must be null or point to writable memory for one `SnCanvasInfo`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_canvas_info(id: u32, out: *mut SnCanvasInfo) -> bool {
-    let Some(info) = crate::canvas::info(id) else {
+    let Some(info) = crate::canvas::shown_info(id) else {
         return false;
     };
     if !out.is_null() {
@@ -4364,7 +4364,7 @@ pub unsafe extern "C" fn sn_canvas_read(id: u32, target: *mut u8, len: usize) ->
         return 0;
     }
     let target = unsafe { std::slice::from_raw_parts_mut(target, len) };
-    crate::canvas::read(id, target).map_or(0, |info| info.version)
+    crate::canvas::read_shown(id, target).map_or(0, |info| info.version)
 }
 
 /// # Safety

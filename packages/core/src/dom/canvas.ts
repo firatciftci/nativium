@@ -86,6 +86,7 @@ class CanvasElement {
       this.view?.close();
       this.view = null;
       byId.delete(id);
+      commands.hide(id);
       return;
     }
     const props = {
@@ -106,6 +107,7 @@ class CanvasElement {
       this.view.update(props);
       return;
     }
+    commands.show(id);
     byId.set(id, this);
     this.view = mountView(CanvasView, element, props);
   }
@@ -299,9 +301,7 @@ export function installCanvas(): void {
   watchAttributes("img", (element, name) => {
     if (name === "src") loadDetached(element);
   });
-  commands.onFlush((touched) => {
-    for (const id of touched) byId.get(id)?.draw();
-  });
+  commands.onShow = (id) => byId.get(id)?.draw();
   interfaces.define({
     width: reflectDimension("width"),
     height: reflectDimension("height"),

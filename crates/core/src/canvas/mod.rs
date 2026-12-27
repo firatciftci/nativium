@@ -4,7 +4,7 @@ pub mod path;
 pub mod text;
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use tiny_skia::{
     BlendMode, Color, FillRule, FilterQuality, GradientStop, IntSize, LineCap, LineJoin,
@@ -66,6 +66,7 @@ pub mod op {
     pub const RESIZE: u32 = 51;
     pub const DESTROY: u32 = 52;
     pub const RELEASE: u32 = 53;
+    pub const SHOW: u32 = 54;
     pub const CREATE: u32 = 60;
     pub const GET_IMAGE_DATA: u32 = 61;
     pub const MEASURE: u32 = 62;
@@ -222,7 +223,7 @@ impl State {
 }
 
 pub struct Canvas {
-    pixmap: Option<Pixmap>,
+    pixmap: Option<Arc<Pixmap>>,
     width: u32,
     height: u32,
     state: State,
@@ -320,7 +321,7 @@ fn color_at(values: &[f64]) -> Color {
 impl Canvas {
     fn new(width: u32, height: u32) -> Self {
         Self {
-            pixmap: allocate(width, height),
+            pixmap: allocate(width, height).map(Arc::new),
             width,
             height,
             state: State::default(),
@@ -398,7 +399,7 @@ impl Canvas {
         let state = &self.state;
         let blend = COMPOSITES[usize::from(state.op)];
         if !state.has_shadow() && state.filters.is_empty() && !is_unbounded(state.op) {
-            if let Some(pixmap) = self.pixmap.as_mut() {
+            if let Some(pixmap) = self.pixmap.as_mut().map(Arc::make_mut) {
                 draw(
                     &mut pixmap.as_mut(),
                     blend,
@@ -419,7 +420,7 @@ impl Canvas {
             None
         };
         let state = &self.state;
-        let Some(pixmap) = self.pixmap.as_mut() else {
+        let Some(pixmap) = self.pixmap.as_mut().map(Arc::make_mut) else {
             return;
         };
         let paint = PixmapPaint {
@@ -493,7 +494,7 @@ impl Canvas {
         self.version += 1;
         let transform = self.state.transform;
         let clip = self.state.clip.clone();
-        let Some(pixmap) = self.pixmap.as_mut() else {
+        let Some(pixmap) = self.pixmap.as_mut().map(Arc::make_mut) else {
             return;
         };
         let paint = Paint {
@@ -614,7 +615,7 @@ impl Canvas {
         let (canvas_width, canvas_height) = (i64::from(self.width), i64::from(self.height));
         let row_width = width as i64;
         self.version += 1;
-        let Some(pixmap) = self.pixmap.as_mut() else {
+        let Some(pixmap) = self.pixmap.as_mut().map(Arc::make_mut) else {
             return;
         };
         let pixels = pixmap.pixels_mut();
@@ -673,6 +674,14 @@ impl Canvas {
             }
         }
         out
+    }
+
+    fn info(&self) -> Info {
+        Info {
+            width: self.width,
+            height: self.height,
+            version: self.version,
+        }
     }
 
     fn snapshot(&self, values: &[f64]) -> Option<Pixmap> {
@@ -996,6 +1005,7 @@ const ARGUMENTS: &[(u32, usize)] = &[
     (op::RESIZE, 3),
     (op::DESTROY, 1),
     (op::RELEASE, 1),
+    (op::SHOW, 2),
     (op::CREATE, 2),
     (op::GET_IMAGE_DATA, 4),
     (op::MEASURE, 1),
@@ -1103,10 +1113,23 @@ fn execute(
         }
         op::DESTROY => {
             registry.canvases.remove(&(args[0] as u32));
+            shown().remove(&(args[0] as u32));
             return;
         }
         op::RELEASE => {
             registry.images.remove(&(args[0] as u32));
+            return;
+        }
+        op::SHOW => {
+            let id = args[0] as u32;
+            if let Some(canvas) = registry.canvases.get(&id) {
+                let info = canvas.info();
+                let mut shown = shown();
+                let is_new = shown.get(&id).is_none_or(|(old, _)| *old != info);
+                if is_new || args[1] != 0.0 {
+                    shown.insert(id, (info, canvas.pixmap.clone()));
+                }
+            }
             return;
         }
         op::RESIZE => {
@@ -1225,7 +1248,6 @@ fn execute(
                     .canvases
                     .get(&(args[0] as u32))
                     .and_then(|canvas| canvas.pixmap.clone())
-                    .map(Arc::new)
             };
             if let (Some(image), Some(canvas)) = (source, registry.canvases.get_mut(target)) {
                 canvas.draw_image(
@@ -1490,33 +1512,57 @@ pub struct Info {
     pub version: u64,
 }
 
+impl Info {
+    fn fits(&self, target: &[u8]) -> bool {
+        target.len() == self.width as usize * self.height as usize * 4
+    }
+}
+
 pub fn info(id: u32) -> Option<Info> {
-    with(|registry| {
-        registry.canvases.get(&id).map(|canvas| Info {
-            width: canvas.width,
-            height: canvas.height,
-            version: canvas.version,
-        })
-    })
+    with(|registry| registry.canvases.get(&id).map(Canvas::info))
 }
 
 pub fn read(id: u32, target: &mut [u8]) -> Option<Info> {
     with(|registry| {
         let canvas = registry.canvases.get(&id)?;
-        let info = Info {
-            width: canvas.width,
-            height: canvas.height,
-            version: canvas.version,
-        };
-        match canvas.pixmap.as_ref() {
-            Some(pixmap) if target.len() >= pixmap.data().len() => {
-                target[..pixmap.data().len()].copy_from_slice(pixmap.data());
-            }
-            Some(_) => return None,
-            None => target.fill(0),
-        }
+        let info = canvas.info();
+        info.fits(target)
+            .then(|| copy(canvas.pixmap.as_deref(), target))?;
         Some(info)
     })
+}
+
+type Shown = HashMap<u32, (Info, Option<Arc<Pixmap>>)>;
+
+fn shown() -> std::sync::MutexGuard<'static, Shown> {
+    static SHOWN: LazyLock<Mutex<Shown>> = LazyLock::new(Mutex::default);
+    SHOWN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+pub fn shown_info(id: u32) -> Option<Info> {
+    shown().get(&id).map(|(info, _)| *info)
+}
+
+pub fn read_shown(id: u32, target: &mut [u8]) -> Option<Info> {
+    let (info, pixels) = {
+        let mut shown = shown();
+        let (info, pixels) = shown.get_mut(&id)?;
+        info.fits(target).then(|| (*info, pixels.take()))?
+    };
+    if pixels.is_none() {
+        return read(id, target);
+    }
+    copy(pixels.as_deref(), target);
+    Some(info)
+}
+
+fn copy(pixmap: Option<&Pixmap>, target: &mut [u8]) {
+    match pixmap {
+        Some(pixmap) => target.copy_from_slice(pixmap.data()),
+        None => target.fill(0),
+    }
 }
 
 const TILE: usize = 32;

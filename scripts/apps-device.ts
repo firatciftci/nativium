@@ -844,6 +844,26 @@ const drawsStraight: Step = {
   },
 };
 
+const showsWhole: Step = {
+  name: "a canvas keeps its last picture until the script that draws the next one is done",
+  check: async (target) => {
+    await target.read(
+      `setTimeout(() => { const stage = document.createElement("div"); stage.id = "stage"; stage.style.cssText = "position: fixed; inset: 0; background: white"; stage.innerHTML = '<canvas width="64" height="64" style="position: absolute; left: 0; top: 75%; width: 20%; height: 15%"></canvas>'; document.body.append(stage); const context = stage.firstChild.getContext("2d"); context.fillStyle = "red"; context.fillRect(0, 0, 64, 64); setTimeout(() => { context.clearRect(0, 0, 64, 64); context.measureText("a"); const end = performance.now() + 8000; while (performance.now() < end); context.fillStyle = "blue"; context.fillRect(0, 0, 64, 64); }, 1000); }, 0), 0`,
+    );
+    await delay(2500);
+    const during = colorsAt(0.1);
+    await target.read("0");
+    await delay(500);
+    const after = colorsAt(0.1);
+    await target.read(`document.querySelector("#stage").remove(), 0`);
+    if (during === "100" && after === "001") return true;
+    say(
+      `  wanted 100 while the script ran and 001 after it, got ${during}, ${after}`,
+    );
+    return false;
+  },
+};
+
 const holdsSocket: Step = {
   name: "a WebSocket stops reading while a long task keeps its messages waiting, and loses none when the server closes it",
   check: async (target) => {
@@ -2224,6 +2244,7 @@ const APPS: Record<string, App> = {
             settles,
             { name: "the sheet's backdrop shades the page", check: isShaded },
             ...(platform === "android" ? [drawsStraight] : []),
+            showsWhole,
           ]
         : []),
       ...(isPhone

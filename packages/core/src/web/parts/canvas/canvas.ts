@@ -294,6 +294,7 @@ export class Surface {
     this.owner = owner;
     this.id = id;
     this.isLive = id !== 0;
+    if (this.isLive) commands.show(id);
   }
 
   ensure(): number {

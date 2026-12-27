@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { Headless } from "@nativium/core/headless";
 import { installWindow } from "#dom/window";
+import { canvasRun } from "#headless-canvas";
+import { commands, connectCanvas, OP } from "#web/canvas-commands";
 import { structuredClone } from "#web/clone";
 import { launch } from "@nativium/core/headless";
 import Canvas from "./fixtures/Canvas.ts";
@@ -167,6 +169,42 @@ describe("canvasRenderingContext2D", () => {
     expect(pixel(ctx, 1, 1)).toEqual([0, 0, 0, 255]);
     const copy = structuredClone(bitmap) as ImageBitmap;
     expect(copy.width).toBe(3);
+  });
+
+  it("shows a canvas once its script is done, not at a measurement on the way", async () => {
+    const seen: Array<string> = [];
+    connectCanvas((buffer, count, strings, data) => {
+      const code = new Float64Array(buffer, 0, count).at(-3);
+      seen.push(code === OP.show ? "shown" : "ran");
+      return canvasRun(buffer, count, strings, data);
+    });
+    const { onShow } = commands;
+    commands.onShow = () => {
+      seen.push("drawn");
+    };
+    try {
+      const canvas = new OffscreenCanvas(10, 10);
+      const ctx = canvas.getContext("2d");
+      if (ctx == null) throw new Error("no 2d context");
+      const id = commands.numbers(OP.create, [10, 10])[0] ?? 0;
+      commands.show(id);
+      seen.length = 0;
+      commands.target(id);
+      commands.push(OP.clearRect, 0, 0, 10, 10);
+      ctx.measureText("a");
+      commands.target(id);
+      commands.push(OP.clearRect, 0, 0, 10, 10);
+      await Promise.resolve();
+      expect(seen).toEqual(["ran", "shown", "drawn"]);
+      commands.hide(id);
+      commands.target(id);
+      commands.push(OP.clearRect, 0, 0, 10, 10);
+      await Promise.resolve();
+      expect(seen).toEqual(["ran", "shown", "drawn", "ran"]);
+    } finally {
+      connectCanvas(canvasRun);
+      commands.onShow = onShow;
+    }
   });
 
   it("transfers control to a worker", async () => {

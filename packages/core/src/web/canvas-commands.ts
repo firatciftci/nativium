@@ -49,6 +49,7 @@ export const OP = {
   resize: 51,
   destroy: 52,
   release: 53,
+  show: 54,
   create: 60,
   getImageData: 61,
   measure: 62,
@@ -102,7 +103,8 @@ class Commands {
   private current = 0;
   private isScheduled = false;
   private readonly touched = new Set<number>();
-  private readonly listeners = new Set<(touched: Set<number>) => void>();
+  private readonly shown = new Set<number>();
+  onShow: ((id: number) => void) | null = null;
 
   private reserve(count: number): void {
     if (this.length + count <= this.buffer.length) return;
@@ -122,9 +124,16 @@ class Commands {
     });
   }
 
-  onFlush(listener: (touched: Set<number>) => void): () => void {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+  show(id: number): void {
+    this.shown.add(id);
+    this.touched.delete(id);
+    this.push(OP.show, id, 1);
+    this.run();
+    this.onShow?.(id);
+  }
+
+  hide(id: number): void {
+    this.shown.delete(id);
   }
 
   target(id: number): void {
@@ -165,16 +174,20 @@ class Commands {
     const result = isEmpty
       ? null
       : hostCall()(this.buffer.buffer, length, strings, data);
-    if (this.touched.size > 0) {
-      const touched = new Set(this.touched);
-      this.touched.clear();
-      for (const listener of this.listeners) listener(touched);
-    }
     return new Uint8Array(result ?? new ArrayBuffer(0));
   }
 
   flush(): void {
-    if (this.length > 0 || this.touched.size > 0) this.run();
+    const changed = [...this.touched].filter((id) => this.shown.has(id));
+    this.touched.clear();
+    this.reserve(changed.length * 3);
+    for (const id of changed) {
+      this.buffer[this.length++] = OP.show;
+      this.buffer[this.length++] = id;
+      this.buffer[this.length++] = 0;
+    }
+    if (this.length > 0) this.run();
+    for (const id of changed) this.onShow?.(id);
   }
 
   query(
