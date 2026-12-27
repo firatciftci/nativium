@@ -75,4 +75,9 @@ export type { MenuEntry } from "./native-types.ts";
 export { mountView } from "./native/view.ts";
 export { beforeFlush } from "./renderer.ts";
 export { default as MenuView } from "./web/menu.native.ts";
-export type { Menu, MenuItem, MenuReply } from "./web/menu.native.ts";
+export type {
+  Menu,
+  MenuItem,
+  MenuReply,
+  MenuShowing,
+} from "./web/menu.native.ts";

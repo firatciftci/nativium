@@ -13,7 +13,17 @@ export interface MenuItem {
   icon: Element | null;
 }
 
+export interface MenuShowing {
+  showing: Int;
+  items: Array<MenuItem>;
+}
+
+export interface MenuDismissal {
+  showing: Int;
+}
+
 export interface MenuSelection {
+  showing: Int;
   id: string;
 }
 
@@ -26,14 +36,14 @@ export interface MenuReply {
 export interface Menu {
   props: { anchor: Element | null; mode: string };
   events: {
-    request: Event<void, Array<MenuItem>>;
+    request: Event<void, MenuShowing>;
     select: Event<MenuSelection, MenuReply>;
-    dismissed: Event<void>;
+    dismissed: Event<MenuDismissal>;
   };
   methods: {
-    /** Opens the menu with these items. */
-    show(items: Array<MenuItem>): void;
-    /** Closes the menu. */
+    /** Opens the menu with these items. `dismissed` names the showing that ended. */
+    show(menu: MenuShowing): void;
+    /** Closes the menu without a `dismissed`. */
     dismiss(): void;
     /** Acts out a long press or a tap that opens the menu, for the driver. */
     userOpen(): void;

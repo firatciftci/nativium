@@ -19,6 +19,7 @@ import type { EventInit } from "./web/events.ts";
 import type { FieldBox } from "./web/forms.native.ts";
 import type { DOMRectList } from "./web/geometry.ts";
 import type { Parent } from "./web/load.ts";
+import type { MenuShowing } from "./web/menu.native.ts";
 import type { Fetcher } from "./web/page.ts";
 import type { ResourceRecord } from "./web/performance.ts";
 import { connection, nativeHost } from "./connection.ts";
@@ -12384,14 +12385,14 @@ function pickFromList(select: SNElement, target: SNElement): void {
 function pickerEntries(select: SNElement): Array<MenuEntry> {
   const top: Array<MenuEntry> = [];
   const sections = new Map<SNElement, Array<MenuEntry>>();
-  for (const [index, option] of optionsOf(select).entries()) {
+  for (const option of optionsOf(select)) {
     const group = closest(
       option,
       (element) => slots(element).tag === "optgroup",
     );
     const item: MenuEntry = {
       kind: "radio",
-      id: String(index),
+      id: String(slots(option).nodeId),
       title: option.label,
       checked: option.selected,
       disabled: isDisabledControl(option),
@@ -12411,36 +12412,48 @@ function pickerEntries(select: SNElement): Array<MenuEntry> {
   return top;
 }
 
-function setExpanded(select: SNElement, isExpanded: boolean): void {
-  const state = isExpanded ? EXPANDED_STATE : 0;
+function setExpanded(select: SNElement, isOpen: boolean): void {
+  const state = isOpen ? EXPANDED_STATE : 0;
   if (slots(select).expandedState === state) return;
   slots(select).expandedState = state;
   emitState(select);
+}
+
+function isExpanded(select: SNElement): boolean {
+  return slots(select).expandedState === EXPANDED_STATE;
 }
 
 function pickerOf(select: SNElement): Picker | null {
   if (pickers.has(select)) return pickers.get(select) ?? null;
   const element: unknown = select;
   const anchor = element as Element;
-  const collapse = (): void => {
+  let current = 0;
+  const opened = (): MenuShowing => {
+    if (!isExpanded(select)) current += 1;
+    setExpanded(select, true);
+    return { showing: current, items: menuItems(pickerEntries(select)) };
+  };
+  const collapse = (showing: number): void => {
+    if (showing !== current) return;
     if (shownPicker.select === select) shownPicker.select = null;
     setExpanded(select, false);
   };
   const view = mountView(MenuView, select, {
     anchor,
     mode: "picker",
-    onrequest: () => {
-      setExpanded(select, true);
-      return menuItems(pickerEntries(select));
-    },
-    onselect: ({ id }) => {
-      const option = optionsOf(select)[Number(id)];
+    onrequest: opened,
+    onselect: ({ showing, id }) => {
+      const option = optionsOf(select).find(
+        (other) => String(slots(other).nodeId) === id,
+      );
       if (option != null && !isDisabledControl(option))
         pickOptions(select, [option]);
-      collapse();
+      collapse(showing);
       return { keep: false, items: [] };
     },
-    ondismissed: collapse,
+    ondismissed: ({ showing }) => {
+      collapse(showing);
+    },
   });
   if (view == null) {
     pickers.set(select, null);
@@ -12451,7 +12464,7 @@ function pickerOf(select: SNElement): Picker | null {
     surface: null,
     anchor,
     mode: "picker",
-    isOpen: () => slots(select).expandedState === EXPANDED_STATE,
+    isOpen: () => isExpanded(select),
     userDismiss: () => view.methods.userDismiss(),
     userOpen: () => {
       view.methods.userOpen();
@@ -12464,7 +12477,7 @@ function pickerOf(select: SNElement): Picker | null {
   const picker: Picker = {
     show: () => {
       raiseView(tracked);
-      view.methods.show(menuItems(pickerEntries(select)));
+      view.methods.show(opened());
     },
     dismiss: () => {
       view.methods.dismiss();
@@ -12479,7 +12492,6 @@ function openSelectPicker(select: SNElement): void {
   const picker = pickerOf(select);
   if (picker == null) return;
   focusElement(select, false);
-  setExpanded(select, true);
   shownPicker.select = select;
   picker.show();
 }

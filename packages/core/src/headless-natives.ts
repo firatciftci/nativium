@@ -5,7 +5,7 @@ import type {
   Descriptor,
   HeadlessNatives as SpecNatives,
 } from "./native/types.ts";
-import type { MenuItem, MenuReply } from "./web/menu.native.ts";
+import type { MenuItem, MenuReply, MenuShowing } from "./web/menu.native.ts";
 import { FrameStub } from "./headless-frames.ts";
 import { HeadlessMedia } from "./headless-media.ts";
 import { webStub } from "./headless-web-natives.ts";
@@ -28,7 +28,7 @@ type Emit = (type: string, detail: unknown) => unknown;
 
 type Surface = {
   -readonly [Key in keyof HeadlessSurface]: HeadlessSurface[Key];
-} & { readonly handle: number; readonly emit: Emit };
+} & { readonly handle: number; readonly emit: Emit; showing: number };
 
 const PRESENTERS = new Set([
   "@nativium/ui/NvDialog",
@@ -417,6 +417,7 @@ export class HeadlessNatives implements HeadlessNativeTools {
       ...this.shown(name, props),
       phase: "idle",
       items: null,
+      showing: 0,
       emit,
     };
     this.views.set(view.handle, view);
@@ -437,8 +438,9 @@ export class HeadlessNatives implements HeadlessNativeTools {
         if (view.phase !== "idle") view.phase = "dismissing";
       },
       userDismiss: (reason: string) => this.dismiss(view.handle, reason),
-      show: (items: Array<MenuItem>) => {
+      show: ({ showing, items }: MenuShowing) => {
         view.items = nest(items);
+        view.showing = showing;
         if (view.phase === "presented") return;
         view.phase = "presented";
         this.raise(view);
@@ -564,7 +566,7 @@ export class HeadlessNatives implements HeadlessNativeTools {
       } else if (view.phase === "dismissing") {
         view.phase = "idle";
         isChanged = true;
-        view.emit("dismissed", undefined);
+        view.emit("dismissed", { showing: view.showing });
       }
     }
     return isChanged;
@@ -598,7 +600,9 @@ export class HeadlessNatives implements HeadlessNativeTools {
   select(handle: number, id: string): void {
     const view = this.views.get(handle);
     if (view == null) return;
-    const reply = view.emit("select", { id }) as MenuReply | undefined;
+    const { showing } = view;
+    const reply = view.emit("select", { showing, id }) as MenuReply | undefined;
+    if (view.showing !== showing) return;
     if (reply?.keep === true) view.items = nest(reply.items);
     else view.phase = "dismissing";
   }
@@ -606,11 +610,10 @@ export class HeadlessNatives implements HeadlessNativeTools {
   open(handle: number): void {
     const view = this.views.get(handle);
     if (view == null) return;
-    const items = view.emit("request", undefined) as
-      | Array<MenuItem>
-      | undefined;
-    if (items?.length === 0) return;
-    view.items = items == null ? null : nest(items);
+    const menu = view.emit("request", undefined) as MenuShowing | undefined;
+    if (menu?.items.length === 0) return;
+    view.items = menu == null ? null : nest(menu.items);
+    view.showing = menu?.showing ?? 0;
     view.phase = "presented";
     this.raise(view);
   }

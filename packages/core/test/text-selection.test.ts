@@ -295,7 +295,7 @@ it("leaves a press that a native context menu claimed to the menu", () => {
     mode: "context",
     onrequest: () => {
       requests.push("request");
-      return [];
+      return { showing: 1, items: [] };
     },
   });
   expect(view.longPressAt(30, 43)).toBe(false);

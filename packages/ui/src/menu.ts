@@ -1,6 +1,7 @@
 import type {
   Menu,
   MenuItem,
+  MenuShowing,
   PresentedView,
 } from "@nativium/core/internal/native";
 import type { ViewProps } from "@nativium/core/native";
@@ -79,6 +80,7 @@ export class MenuBase extends NativeElement<Menu> {
   readonly #surface: HTMLElement;
   #anchor: HTMLElement | null = null;
   #isShown = false;
+  #showing = 0;
   #isMounted = false;
   #tracked: PresentedView | null = null;
   #untrack: (() => void) | null = null;
@@ -145,6 +147,10 @@ export class MenuBase extends NativeElement<Menu> {
     return this.#anchor != null && !this.#isSub && this.isNative;
   }
 
+  #menu(): MenuShowing {
+    return { showing: this.#showing, items: this.#items() };
+  }
+
   #items(): Array<MenuItem> {
     return menuItems(entries(this, (item) => this.checked(item)));
   }
@@ -204,6 +210,7 @@ export class MenuBase extends NativeElement<Menu> {
       return false;
     }
     this.#isShown = true;
+    this.#showing += 1;
     this.#raise();
     return true;
   }
@@ -222,7 +229,7 @@ export class MenuBase extends NativeElement<Menu> {
       if (!this.open) {
         this.methods?.dismiss();
         this.#closed();
-      } else if (this.#opened()) this.methods?.show(this.#items());
+      } else if (this.#opened()) this.methods?.show(this.#menu());
       return;
     }
     const isShown = this.#surface.matches(":popover-open");
@@ -462,17 +469,20 @@ export class MenuBase extends NativeElement<Menu> {
       mode: this.mode(),
       onrequest: () => {
         this.#reflect(true);
-        return this.#isShown || this.#opened() ? this.#items() : [];
+        if (this.#isShown || this.#opened()) return this.#menu();
+        return { showing: this.#showing, items: [] };
       },
-      onselect: ({ id }) => {
+      onselect: ({ showing, id }) => {
+        const isCurrent = showing === this.#showing;
         const element = find(this, id);
-        if (element != null && this.#choose(element))
-          return { keep: true, items: this.#items() };
-        this.#closed();
+        const isKept = element != null && this.#choose(element) && isCurrent;
+        if (isKept) return { keep: true, items: this.#items() };
+        if (showing === this.#showing) this.#closed();
+        else if (isCurrent) this.close();
         return { keep: false, items: [] };
       },
-      ondismissed: () => {
-        this.#closed();
+      ondismissed: ({ showing }) => {
+        if (showing === this.#showing) this.#closed();
       },
     };
   }

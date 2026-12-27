@@ -29,8 +29,10 @@ import android.widget.ListView
 import android.widget.TextView
 import androidx.appcompat.widget.PopupMenu
 import com.google.android.material.color.MaterialColors
+import dev.nativium.specs.MenuDismissal
 import dev.nativium.specs.MenuItem
 import dev.nativium.specs.MenuSelection
+import dev.nativium.specs.MenuShowing
 import dev.nativium.specs.SnMenuChanges
 import dev.nativium.specs.SnMenuEvents
 import dev.nativium.specs.SnMenuProps
@@ -44,6 +46,7 @@ internal class SnMenuView(context: Context, private val events: SnMenuEvents) : 
   private var anchor: NativeNode? = null
   private var mode = "dropdown"
   private var items = emptyList<MenuItem>()
+  private var showing = 0
   private var popup: PopupMenu? = null
   private var ghost: View? = null
   private val ids = HashMap<Int, String>()
@@ -68,7 +71,8 @@ internal class SnMenuView(context: Context, private val events: SnMenuEvents) : 
   }
 
   private fun dismissed() {
-    handler.post { if (!isClosed && !isOpen) events.dismissed() }
+    val ended = MenuDismissal(showing)
+    handler.post { if (!isClosed) events.dismissed(ended) }
   }
 
   private fun theme(): Context {
@@ -80,15 +84,22 @@ internal class SnMenuView(context: Context, private val events: SnMenuEvents) : 
 
   private fun anchorView(): View? = anchor?.let { events.instance.nativeAnchor(it)?.second }
 
-  override fun show(items: List<MenuItem>) {
+  override fun show(menu: MenuShowing) {
     if (isOpen) return
-    this.items = items
+    take(menu)
     if (mode == "picker") showPicker() else showMenu(null)
   }
 
+  private fun take(menu: MenuShowing) {
+    items = menu.items
+    showing = menu.showing
+  }
+
+  private fun request(): MenuShowing? = events.request()?.takeIf { it.items.isNotEmpty() }
+
   private fun open(at: IntArray?) {
     if (popup != null || isClosed) return
-    items = events.request()?.ifEmpty { null } ?: return
+    take(request() ?: return)
     if (isClosed) return
     showMenu(at)
   }
@@ -209,7 +220,9 @@ internal class SnMenuView(context: Context, private val events: SnMenuEvents) : 
   }
 
   private fun select(id: String, from: android.view.Menu) {
-    val reply = events.select(MenuSelection(id))
+    val picked = showing
+    val reply = events.select(MenuSelection(picked, id))
+    if (picked != showing) return
     if (reply?.keep != true) {
       from.close()
       popup?.dismiss()
@@ -312,8 +325,9 @@ internal class SnMenuView(context: Context, private val events: SnMenuEvents) : 
     list.adapter = adapter(context, android.R.layout.select_dialog_singlechoice)
     list.choiceMode = ListView.CHOICE_MODE_SINGLE
     list.setOnItemClickListener { _, _, position, _ ->
+      val picked = showing
       rows[position].id?.let(::choose)
-      dialog?.dismiss()
+      if (picked == showing) dialog?.dismiss()
     }
     val checked = rows.indexOfFirst { it.checked }
     if (checked >= 0) {
@@ -359,45 +373,10 @@ internal class SnMenuView(context: Context, private val events: SnMenuEvents) : 
   private fun choose(id: String) {
     if (isNotified) return
     isNotified = true
-    events.select(MenuSelection(id))
+    events.select(MenuSelection(showing, id))
   }
 
   override fun dismiss() {
-    popup?.dismiss()
-    dialog?.dismiss()
-    dropdown?.dismiss()
-  }
-
-  override fun userOpen() {
-    if (mode == "context") open(null) else events.request()?.let(::show)
-  }
-
-  override fun userSelect(id: String, title: String) {
-    val chosen = id.ifEmpty { items.firstOrNull { it.title == title && it.kind != "section" }?.id ?: return }
-    if (mode == "picker") {
-      choose(chosen)
-      dismiss()
-      return
-    }
-    val item = ids.entries.firstOrNull { it.value == chosen }?.key
-    val menu = popup
-    if (menu != null && item != null) {
-      menu.menu.performIdentifierAction(item, 0)
-      return
-    }
-    events.select(MenuSelection(chosen))
-    dismissed()
-  }
-
-  override fun userDismiss(): Boolean {
-    if (!isOpen) return false
-    dismiss()
-    return true
-  }
-
-  override fun close() {
-    isClosed = true
-    if (mode == "context") anchor?.let { events.instance.nativeLongPress(it, null) }
     popup?.let {
       popup = null
       it.setOnDismissListener(null)
@@ -414,6 +393,45 @@ internal class SnMenuView(context: Context, private val events: SnMenuEvents) : 
       it.setOnDismissListener(null)
       it.dismiss()
     }
+  }
+
+  private fun end() {
+    popup?.dismiss()
+    dialog?.dismiss()
+    dropdown?.dismiss()
+  }
+
+  override fun userOpen() {
+    if (mode == "context") open(null) else request()?.let(::show)
+  }
+
+  override fun userSelect(id: String, title: String) {
+    val chosen = id.ifEmpty { items.firstOrNull { it.title == title && it.kind != "section" }?.id ?: return }
+    if (mode == "picker") {
+      choose(chosen)
+      end()
+      return
+    }
+    val item = ids.entries.firstOrNull { it.value == chosen }?.key
+    val menu = popup
+    if (menu != null && item != null) {
+      menu.menu.performIdentifierAction(item, 0)
+      return
+    }
+    events.select(MenuSelection(showing, chosen))
+    dismissed()
+  }
+
+  override fun userDismiss(): Boolean {
+    if (!isOpen) return false
+    end()
+    return true
+  }
+
+  override fun close() {
+    isClosed = true
+    if (mode == "context") anchor?.let { events.instance.nativeLongPress(it, null) }
+    dismiss()
   }
 
   private class Run(var group: Int, var radio: Int = android.view.Menu.NONE)

@@ -312,6 +312,16 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - We check checksums and not signatures: a signature says who published a file, but the checksum already fixes which file it is.
 - Prior art checked: Gradle's dependency verification is built for this, and AndroidX checks its own build with it, signatures included. Dawn pins depot_tools by commit in its `DEPS`.
 
+### 2026-12-27: Each showing of a native menu has a number
+
+- With JavaScript on its own thread, the host's report that a menu closed can cross a script that closes the menu and opens it again. The report then arrived after the script and closed the new menu. The host can't prevent that by checking whether a menu is open when it sends the report, because the script's `show` may be on its way.
+- `nv-menu`, `nv-select`, and the picker of a plain `<select>` count their showings and send the number with the items. `dismissed` and `select` carry it back, and a report closes only the showing that it's about. A pick from an old menu still counts, because the user made it.
+- So when a user dismisses a menu that a script has meanwhile closed and opened again, the new menu stays open. That's our choice, and Chromium differs: there a tap outside or Escape waits for the main thread, and then closes whatever popover is open, the new one included (checked with the main thread held for 2 s). In a native menu the dismissal has already happened on the screen, to a menu that the user saw. Closing the next one, which they haven't seen, would answer nothing they did. A script that only sets `open` on a menu that it believes is still open changes nothing, and the dismissal wins.
+- A picker's item ids were the options' indexes, so a pick chose another option when a script had changed the list while the picker was open. They now name the option itself, as the ids of `nv-menu` items already did, and a pick of an option that has left the list does nothing.
+- On iOS each menu remembers its own number, because UIKit may tell the end of an old menu after the next one has asked for its items.
+- A close that a script asks for reports nothing, on both platforms. On Android it also forgets the old menu at once: a dialog tells its listener in a later message, and until then the host took the old dialog for an open one and ignored the next `show`.
+- Proof: `menu.test.ts` and `select.test.ts` deliver an old dismissal and an old pick after a reopening. In the lab app, a script holds the JavaScript thread for 3 s between closing and opening, and on Android also while Back dismisses the menu.
+
 ### 2026-12-25: On iOS, a menu is closed as soon as it starts to close
 
 - Prior art checked: UIKit calls `contextMenuInteraction(_:willEndFor:animator:)` when a menu starts to close and runs the animator's completions when its animation ends. On the iOS 27.3 simulator the animation takes 1.6 s.

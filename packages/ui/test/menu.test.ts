@@ -297,3 +297,38 @@ it("fires them when the user picks an item or dismisses a native menu, and opens
   ]);
   expect(log).toEqual(["beforetoggle:closed-open", "beforetoggle:closed-open"]);
 });
+
+it("runs a late pick from a menu that a script closed, and keeps the menu it opened since", () => {
+  const app = open();
+  const menu = app.find((element) => element.localName === "nv-menu");
+  app.tap(app.find((element) => element.id === "options"));
+  const shown = internals(app).natives.top();
+  const large = shown?.items
+    ?.flatMap((item) => ("children" in item ? item.children : [item]))
+    .find((item) => item.title === "Large");
+  if (shown == null || large == null || !("id" in large))
+    throw new Error("no menu is open");
+  const { showing } = shown;
+  menu.removeAttribute("open");
+  menu.setAttribute("open", "");
+  log.length = 0;
+  const reply = shown.emit("select", { showing, id: large.id });
+  expect(reply).toEqual({ keep: false, items: [] });
+  expect(log).toContain("click:Large");
+  expect(menu.hasAttribute("open")).toBe(true);
+});
+
+it("stays open when a script closes and opens it again before the host tells that the user dismissed it", () => {
+  const app = open();
+  const menu = app.find((element) => element.localName === "nv-menu");
+  app.tap(app.find((element) => element.id === "options"));
+  const shown = internals(app).natives.top();
+  if (shown == null) throw new Error("no menu is open");
+  const first = shown.showing;
+  menu.removeAttribute("open");
+  menu.setAttribute("open", "");
+  shown.emit("dismissed", { showing: first });
+  expect(menu.hasAttribute("open")).toBe(true);
+  shown.emit("dismissed", { showing: shown.showing });
+  expect(menu.hasAttribute("open")).toBe(false);
+});

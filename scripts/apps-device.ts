@@ -788,6 +788,43 @@ function* repeated(message: Buffer, count: number): Generator<Buffer> {
   for (let sent = 0; sent < count; sent += 1) yield message;
 }
 
+function reopens(control: string, selector: string): Step {
+  const state = `document.querySelector("${selector}").open`;
+  const hold =
+    "const end = performance.now() + 3000; while (performance.now() < end);";
+  const closers = platform === "android" ? ["script", "user"] : ["script"];
+  return {
+    name: `a ${control} that ${closers.join(" or ")} closes stays open when a busy script opens it again`,
+    check: async (target) => {
+      for (const closer of closers) {
+        await target.read(`${state} = true, 1`);
+        await delay(1000);
+        await target.read(
+          closer === "user"
+            ? `setTimeout(() => { ${hold} ${state} = false; ${state} = true; }, 200), 1`
+            : `setTimeout(() => { ${state} = false; ${hold} ${state} = true; }, 200), 1`,
+        );
+        await delay(1000);
+        if (closer === "user") deviceShell("input", "keyevent", "KEYCODE_BACK");
+        await delay(4000);
+        if (!(await isShowing(target, state, "true"))) {
+          say(`  closed after the ${closer} closed it`);
+          return false;
+        }
+        if (platform === "android")
+          deviceShell("input", "keyevent", "KEYCODE_BACK");
+        else if (target.run == null) await target.read(`${state} = false, 1`);
+        else await target.run(["dismiss"]);
+        if (!(await isShowing(target, state, "false"))) {
+          say(`  the user could not dismiss what the ${closer} closed`);
+          return false;
+        }
+      }
+      return true;
+    },
+  };
+}
+
 const drawsStraight: Step = {
   name: "a WebGL canvas draws straight into its view",
   check: async (target) => {
@@ -2097,6 +2134,8 @@ const APPS: Record<string, App> = {
             picks("Bold", text(".formatting"), "Bold: off, size: large"),
             picks("Medium", text(".formatting"), "Bold: off, size: medium"),
             settles,
+            reopens("menu", "nv-menu[for=options]"),
+            settles,
             acts(
               [
                 "eval",
@@ -2145,6 +2184,8 @@ const APPS: Record<string, App> = {
               "true",
             ),
             picks("Berlin", text(".picked"), "City: Berlin, country: none"),
+            settles,
+            reopens("select", "nv-select"),
             settles,
             acts(
               ["tap", ".sort"],

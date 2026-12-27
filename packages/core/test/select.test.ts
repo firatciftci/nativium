@@ -4,16 +4,25 @@ import type {
   Headless,
 } from "@nativium/core/headless";
 import { launch } from "@nativium/core/headless";
+import { internals } from "@nativium/core/internal/headless";
 import Select from "./fixtures/Select.ts";
 
-function findRole(node: AXNode, role: string): AXNode | null {
-  if (node.role === role) return node;
+function findCombobox(node: AXNode): AXNode | null {
+  if (node.role === "combobox") return node;
   const children = node.children ?? [];
   for (const child of children) {
-    const found = findRole(child, role);
+    const found = findCombobox(child);
     if (found != null) return found;
   }
   return null;
+}
+
+function optionIds(app: Headless): Array<string> {
+  const items = app.surfaces()[0]?.items ?? [];
+  return items
+    .flatMap((item) => ("children" in item ? item.children : [item]))
+    .filter((item) => "id" in item)
+    .map((item) => item.id);
 }
 
 function byClass(app: Headless, name: string): HTMLElement {
@@ -29,14 +38,17 @@ it("opens a native picker on tap and fires input then change for a pick", async 
   app.tap(one);
   const [menu] = app.surfaces();
   expect(menu?.props.mode).toBe("picker");
+  const ids = optionIds(app);
+  expect(new Set(ids).size).toBe(5);
+  const [apple, pear, fig, lime, kiwi] = ids;
   expect(menu?.items).toEqual([
-    { kind: "radio", id: "0", title: "Apple", checked: false },
-    { kind: "radio", id: "1", title: "Pear", checked: true },
-    { kind: "radio", id: "2", title: "Fig", checked: false, disabled: true },
+    { kind: "radio", id: apple, title: "Apple", checked: false },
+    { kind: "radio", id: pear, title: "Pear", checked: true },
+    { kind: "radio", id: fig, title: "Fig", checked: false, disabled: true },
     {
       kind: "section",
       title: "Citrus",
-      children: [{ kind: "radio", id: "3", title: "Lime", checked: false }],
+      children: [{ kind: "radio", id: lime, title: "Lime", checked: false }],
     },
     {
       kind: "section",
@@ -44,7 +56,7 @@ it("opens a native picker on tap and fires input then change for a pick", async 
       children: [
         {
           kind: "radio",
-          id: "4",
+          id: kiwi,
           title: "Kiwi",
           checked: false,
           disabled: true,
@@ -52,7 +64,7 @@ it("opens a native picker on tap and fires input then change for a pick", async 
       ],
     },
   ]);
-  expect(findRole(app.a11y(), "combobox")?.expanded).toBe(true);
+  expect(findCombobox(app.a11y())?.expanded).toBe(true);
   app.select("Lime");
   expect(app.surfaces()).toEqual([]);
   expect(app.text(byClass(app, "state"))).toBe(
@@ -122,5 +134,41 @@ it("closes the native picker when its select leaves the document, as Chromium do
   expect(app.surfaces()).toHaveLength(1);
   app.select("Lime");
   expect(app.surfaces()).toEqual([]);
+  await app.destroy();
+});
+
+it("picks the option that the user saw when the options change under an open picker", async () => {
+  const app = launch(Select);
+  const one = byClass(app, "one") as HTMLSelectElement;
+  app.tap(one);
+  one.prepend(new Option("First", "first"));
+  app.select("Lime");
+  expect(one.value).toBe("lime");
+  await app.destroy();
+});
+
+it("keeps a reopened picker open when a pick or a dismissal of the old one arrives late", async () => {
+  const app = launch(Select);
+  const one = byClass(app, "one") as HTMLSelectElement;
+  const parent = one.parentElement;
+  const open = () => {
+    app.tap(one);
+    const shown = internals(app).natives.top();
+    if (shown == null) throw new Error("no picker is open");
+    return shown;
+  };
+  const { showing, emit } = open();
+  const lime = optionIds(app)[3];
+  one.remove();
+  parent?.prepend(one);
+  const reopened = open().showing;
+  expect(reopened).not.toBe(showing);
+  emit("dismissed", { showing });
+  expect(open().showing).toBe(reopened);
+  emit("select", { showing, id: lime });
+  expect(one.value).toBe("lime");
+  expect(open().showing).toBe(reopened);
+  emit("dismissed", { showing: reopened });
+  expect(open().showing).not.toBe(reopened);
   await app.destroy();
 });

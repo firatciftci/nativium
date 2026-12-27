@@ -1,12 +1,18 @@
 import UIKit
 
+struct ShownMenu {
+  let showing: Int
+  let menu: UIMenu
+}
+
 @MainActor
 final class MenuButton: UIButton {
-  private let onRequest: () -> UIMenu?
-  private let onEnd: (MenuButton) -> Void
+  private let onRequest: () -> ShownMenu?
+  private let onEnd: (Int?) -> Void
+  private(set) var showing: Int?
   private(set) var hasEnded = false
 
-  init(onRequest: @escaping () -> UIMenu?, onEnd: @escaping (MenuButton) -> Void) {
+  init(onRequest: @escaping () -> ShownMenu?, onEnd: @escaping (Int?) -> Void) {
     self.onRequest = onRequest
     self.onEnd = onEnd
     super.init(frame: .zero)
@@ -15,7 +21,9 @@ final class MenuButton: UIButton {
     backgroundColor = .clear
     menu = UIMenu(children: [
       UIDeferredMenuElement.uncached { [weak self] completion in
-        completion(self?.onRequest()?.children ?? [])
+        let shown = self?.onRequest()
+        self?.showing = shown?.showing
+        completion(shown?.menu.children ?? [])
       }
     ])
   }
@@ -52,7 +60,7 @@ final class MenuButton: UIButton {
   ) {
     super.contextMenuInteraction(interaction, willEndFor: configuration, animator: animator)
     hasEnded = true
-    onEnd(self)
+    onEnd(showing)
     if let animator {
       animator.addCompletion { [weak self] in self?.removeFromSuperview() }
     } else {
@@ -67,7 +75,8 @@ final class SnMenuView: UIView, SnMenuViewSpec, NativeFrameObserver, NativePrese
   private(set) var anchor: NativeNode?
   private var mode = "dropdown"
   private var items: Array<MenuItem> = []
-  private var pending: Array<MenuItem>?
+  private var pending: MenuShowing?
+  private var showing = 0
   private var isShowing = false
   private var button: MenuButton?
 
@@ -116,22 +125,25 @@ final class SnMenuView: UIView, SnMenuViewSpec, NativeFrameObserver, NativePrese
     return events.instance?.nativeAnchor(anchor)?.view
   }
 
-  func request() -> UIMenu? {
+  func request() -> ShownMenu? {
+    let menu: MenuShowing
     if let pending {
-      items = pending
+      menu = pending
       self.pending = nil
     } else {
-      guard let entries = events.request(), !entries.isEmpty else { return nil }
-      items = entries
+      guard let reply = events.request(), !reply.items.isEmpty else { return nil }
+      menu = reply
     }
+    items = menu.items
+    showing = menu.showing
     isShowing = true
-    return UIMenu(children: elements(-1))
+    return ShownMenu(showing: showing, menu: UIMenu(children: elements(-1)))
   }
 
-  func ended() {
-    guard isShowing else { return }
+  func ended(_ ended: Int?) {
+    guard isShowing, let ended, ended == showing else { return }
     isShowing = false
-    DispatchQueue.main.async { [weak self] in self?.events.dismissed() }
+    DispatchQueue.main.async { [weak self] in self?.events.dismissed(MenuDismissal(showing: ended)) }
   }
 
   private func icon(_ item: MenuItem) -> UIImage? {
@@ -167,7 +179,10 @@ final class SnMenuView: UIView, SnMenuViewSpec, NativeFrameObserver, NativePrese
   }
 
   private func select(_ id: String) {
-    guard let reply = events.select(MenuSelection(id: id)), reply.keep else {
+    let picked = showing
+    let reply = events.select(MenuSelection(showing: picked, id: id))
+    guard pending == nil, picked == showing else { return }
+    guard let reply, reply.keep else {
       dismiss()
       return
     }
@@ -188,40 +203,39 @@ final class SnMenuView: UIView, SnMenuViewSpec, NativeFrameObserver, NativePrese
     return nil
   }
 
-  func show(items: Array<MenuItem>) {
+  func show(menu: MenuShowing) {
     guard !isShowing else { return }
-    pending = items
-    open()
+    pending = menu
+    DispatchQueue.main.async { [weak self] in if self?.pending != nil { self?.open() } }
   }
 
   private func open() {
-    DispatchQueue.main.async { [weak self] in
-      guard let self, !isShowing, let anchor, let (_, view) = events.instance?.nativeAnchor(anchor) else { return }
-      let container = Self.container(of: view)
-      let button = readyButton()
-      if button.superview !== container { container.addSubview(button) }
-      button.frame = view.convert(view.bounds, to: container)
-      button.performPrimaryAction()
-    }
+    guard !isShowing, let anchor, let (_, view) = events.instance?.nativeAnchor(anchor) else { return }
+    let container = Self.container(of: view)
+    let button = readyButton()
+    if button.superview !== container { container.addSubview(button) }
+    button.frame = view.convert(view.bounds, to: container)
+    button.performPrimaryAction()
   }
 
   private func readyButton() -> MenuButton {
-    if let button, !button.hasEnded { return button }
+    if let button, button.showing == nil, !button.hasEnded { return button }
     let fresh = MenuButton(
       onRequest: { [weak self] in self?.request() },
-      onEnd: { [weak self] ending in if self?.button === ending { self?.ended() } })
+      onEnd: { [weak self] in self?.ended($0) })
     button = fresh
     return fresh
   }
 
   func dismiss() {
+    pending = nil
     isShowing = false
     button?.contextMenuInteraction?.dismissMenu()
     if !isDropdown { ContextMenus.shared.dismissMenu() }
   }
 
   func userOpen() {
-    open()
+    DispatchQueue.main.async { [weak self] in self?.open() }
   }
 
   func userSelect(id: String, title: String) {
@@ -231,9 +245,27 @@ final class SnMenuView: UIView, SnMenuViewSpec, NativeFrameObserver, NativePrese
   func userDismiss() -> Bool {
     let wasShowing = isShowing
     dismiss()
-    if wasShowing { events.dismissed() }
+    if wasShowing { events.dismissed(MenuDismissal(showing: showing)) }
     return true
   }
+}
+
+@MainActor
+private final class ContextPresentation: NSObject, NSCopying {
+  weak var menu: SnMenuView?
+  var showing: Int?
+
+  init(_ menu: SnMenuView) {
+    self.menu = menu
+  }
+
+  func request() -> UIMenu? {
+    let shown = menu?.request()
+    showing = shown?.showing
+    return shown?.menu
+  }
+
+  nonisolated func copy(with zone: NSZone? = nil) -> Any { self }
 }
 
 @MainActor
@@ -275,25 +307,19 @@ final class ContextMenus: NSObject, UIContextMenuInteractionDelegate {
     return nil
   }
 
-  private func menu(_ configuration: UIContextMenuConfiguration) -> SnMenuView? {
-    guard let id = configuration.identifier as? NSValue else { return nil }
-    return menus.allObjects.first { NSValue(nonretainedObject: $0) == id }
-  }
-
   func contextMenuInteraction(
     _ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint
   ) -> UIContextMenuConfiguration? {
     guard let view = interaction.view, let menu = menu(at: location, in: view) else { return nil }
-    return UIContextMenuConfiguration(identifier: NSValue(nonretainedObject: menu), previewProvider: nil) {
-      [weak menu] _ in menu?.request()
-    }
+    let presentation = ContextPresentation(menu)
+    return UIContextMenuConfiguration(identifier: presentation, previewProvider: nil) { _ in presentation.request() }
   }
 
   func contextMenuInteraction(
     _ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
     highlightPreviewForItemWithIdentifier identifier: any NSCopying
   ) -> UITargetedPreview? {
-    guard let view = menu(configuration)?.anchorView() else { return nil }
+    guard let view = (configuration.identifier as? ContextPresentation)?.menu?.anchorView() else { return nil }
     return UITargetedPreview(view: view)
   }
 
@@ -301,6 +327,7 @@ final class ContextMenus: NSObject, UIContextMenuInteractionDelegate {
     _ interaction: UIContextMenuInteraction, willEndFor configuration: UIContextMenuConfiguration,
     animator: (any UIContextMenuInteractionAnimating)?
   ) {
-    menu(configuration)?.ended()
+    let presentation = configuration.identifier as? ContextPresentation
+    presentation?.menu?.ended(presentation?.showing)
   }
 }
