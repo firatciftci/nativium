@@ -14,7 +14,7 @@ The build sends no cookies, so if the first page depends on who's signed in, the
 
 A page with `export const prerender = true` doesn't wait for your server either, since the build bundles the page's data with the app.
 
-The build bundles only server `load` data. If a universal `load` on the first page fetches one of your own routes, such as `/api/items`, that request always goes to your server, so the page waits for it and doesn't open without a connection. To bundle the data, load it in `+page.server.ts` instead.
+The build also bundles what a universal `load` on the first page fetches from your own routes, such as `/api/items`. The app updates the page the same way once your server responds. This covers `GET` requests made with the `fetch` that `load` receives, as long as they set no header other than `accept`. Any other request always goes to your server, so the page waits for it and doesn't open without a connection.
 
 ## Offline data
 

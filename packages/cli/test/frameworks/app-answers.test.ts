@@ -366,6 +366,31 @@ export default async function Home() {
   ]);
 }, 900_000);
 
+it("opens a SvelteKit page whose universal load asks the app's own server, at every launch and without a connection", async () => {
+  const built = await build("sveltekit-universal", {
+    name: "sveltekit",
+    page: "src/routes/+page.svelte",
+    edits: [["<ul>", '<p class="user">{data.user}</p><ul>']],
+    files: {
+      "src/routes/+page.server.ts": "export {};",
+      "src/routes/+page.ts": `export async function load({ fetch }) {
+  const answer = await fetch("/api/session");
+  return { ...(await answer.json()), items: ["Item 1"] };
+}`,
+      "src/routes/api/session/+server.ts": `export function GET({ request }) {
+  const cookie = request.headers.get("cookie");
+  return Response.json({ user: ${USER} });
+}`,
+    },
+  });
+  expect(await launches(built, ["", "user=ada", "user=grace"])).toEqual([
+    "nobody",
+    "ada",
+    "grace",
+  ]);
+  expect(await launches(built, ["", ""], true)).toEqual(["nobody", "nobody"]);
+}, 900_000);
+
 it("starts a SvelteKit app with a public variable that changed on the server", async () => {
   const built = await build("sveltekit-env", {
     name: "sveltekit",

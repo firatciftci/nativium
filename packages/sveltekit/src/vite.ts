@@ -33,6 +33,7 @@ const START = normalizePath(
 );
 const CLIENT = "src/runtime/client/client.js";
 const VERSION_RELOAD = "if (await updated.check()) {";
+const LOAD_FETCH = "resolve_fetch_url(resource, init, url)";
 const SETUP = "vite-plugin-sveltekit-setup";
 const SVELTE_PLUGIN = /^vite-plugin-svelte(?:$|[:-])/;
 const GUARDS = new Set([
@@ -130,18 +131,21 @@ function entryPlugin(kit: Kit): Plugin {
     },
     transform(code, id) {
       if (id.split("?", 1)[0] === client) {
-        const count = code.split(VERSION_RELOAD).length - 1;
-        if (count === 0) {
+        if (!code.includes(VERSION_RELOAD))
           this.warn(
             "this SvelteKit version reloads the page on version skew in a way Nativium doesn't recognize, so if the server has moved on, the app may reload in a loop",
           );
-          return null;
-        }
+        if (!code.includes(LOAD_FETCH))
+          this.warn(
+            "this SvelteKit version hands fetch to a universal load in a way Nativium doesn't recognize, so a page whose load asks the app's own server doesn't open without a connection",
+          );
         return {
-          code: code.replaceAll(
-            VERSION_RELOAD,
-            "if ((await updated.check(), false)) {",
-          ),
+          code: code
+            .replaceAll(VERSION_RELOAD, "if ((await updated.check(), false)) {")
+            .replaceAll(
+              LOAD_FETCH,
+              () => `globalThis.__nativium_kit_load(() => ${LOAD_FETCH})`,
+            ),
           map: null,
         };
       }

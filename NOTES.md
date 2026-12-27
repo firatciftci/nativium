@@ -25,6 +25,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Neither host loads a module by itself. They run the app's bundled scripts and what JavaScript asks them for.
 - Different from Chromium: code from `eval()`, `new Function()`, and timers with a string doesn't inherit the nonce of the script that ran it, so its `import()` is refused under a policy with only a nonce.
 
+### 2026-12-27: What a SvelteKit page's universal load asks its own server is bundled
+
+- `load`'s own `fetch` is the framework's request, like `__data.json`: `refresh` calls `invalidateAll()`, which runs the `load` again, so an old answer is corrected. The app's other requests still always go to the server.
+- SvelteKit's client calls `resolve_fetch_url` for it. The Vite plugin wraps that one call, and the build warns if a SvelteKit version no longer has it. `reroute` uses the same function from another place and isn't wrapped, because SvelteKit keeps its result for the life of the page and `invalidateAll()` doesn't ask again.
+- An answer is found by its address alone, so a request with a header other than `accept` goes to the server.
+
 ### 2026-12-27: Which caches an app's native build uses
 
 - The generated Android project turns on Gradle's build cache, for the CLI and Android Studio alike. A clean build of the starter went from 40 to 52 s down to 22 to 23 s, and Gradle's part of it from 31 to 41 s down to 13 to 14 s. A second new app gains little (53 s before, 46 to 51 s after), because R8 has to run on its own code and takes 18 s of it. A build with no change or one edit gains nothing.

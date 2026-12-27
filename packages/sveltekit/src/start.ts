@@ -208,14 +208,34 @@ async function routeAt(
   return shared.includes(id) ? `${id}/[...server]` : id;
 }
 
+const universalLoad = { isAsking: false };
+
+function askInLoad<Result>(ask: () => Result): Result {
+  universalLoad.isAsking = true;
+  try {
+    return ask();
+  } finally {
+    universalLoad.isAsking = false;
+  }
+}
+
+function isPlain(headers: Headers): boolean {
+  for (const name of headers.keys()) if (name !== "accept") return false;
+  return true;
+}
+
 export async function startKit(kit: Kit, payload: Payload): Promise<void> {
   servePrefetches();
+  Object.assign(globalThis, { __nativium_kit_load: askInLoad });
   const ready = Promise.withResolvers<void>();
   const folder = `${payload.base}/${payload.appDir}`;
   const isEnv = ({ pathname }: URL): boolean => pathname === `${folder}/env.js`;
   serverData({
-    match: (url) =>
-      isData(url) || isEnv(url) || url.pathname.startsWith(`${folder}/remote/`),
+    match: (url, headers) =>
+      isData(url) ||
+      isEnv(url) ||
+      url.pathname.startsWith(`${folder}/remote/`) ||
+      (universalLoad.isAsking && isPlain(headers)),
     isForEveryone: isEnv,
     types: DATA_TYPES,
     pages: async () => {
