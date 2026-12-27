@@ -30,6 +30,7 @@ import {
   subscribeCookies,
   unsubscribeCookies,
 } from "./cookie-subscriptions.ts";
+import { internalFetch, policyState } from "./csp.ts";
 import { EngineRecords, pageRecords } from "./engine-records.ts";
 import {
   dispatch,
@@ -51,7 +52,7 @@ import {
   setResponse,
 } from "./fetch.ts";
 import { idl, slotted } from "./idl.ts";
-import { isSameOrigin } from "./load.ts";
+import { canRunWorker, isSameOrigin } from "./load.ts";
 import {
   postService,
   SERVICE_WORKER,
@@ -737,7 +738,7 @@ async function fetchScript(
       redirect: "manual",
     });
     serviceFetch.bypassed.add(request);
-    response = await fetch(request);
+    response = await internalFetch(request);
   } catch {
     throw new TypeError(
       `${prefix}An unknown error occurred when fetching the script.`,
@@ -1007,6 +1008,11 @@ export class ServiceWorkerContainer extends EventTarget {
     if (!isSameOrigin(scope.origin, location.origin))
       throw new DOMException(
         `${prefix}The origin of the provided scope ('${scope.origin}') does not match the current origin ('${location.origin}').`,
+        "SecurityError",
+      );
+    if (!canRunWorker(policyState.current(), script.href))
+      throw new DOMException(
+        `${base}: The provided scriptURL ('${script.href}') violates the Content Security Policy.`,
         "SecurityError",
       );
     if (!isRestored()) throw unreadable(prefix);

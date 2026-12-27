@@ -176,6 +176,41 @@ export function canRedirectWorkerScript(
   return kind === "import" || isSameOrigin(target.origin, worker.origin);
 }
 
+export type Importer = {
+  nonce: string;
+  isParserInserted: boolean;
+  creator?: PolicyList | undefined;
+};
+
+export function canRunWorker(
+  policies: PolicyList | null,
+  url: string,
+): boolean {
+  return isAllowedURL(policies, "worker-src", url);
+}
+
+function moduleDirective(type: string, { creator }: Importer): string {
+  if (type === "json") return "connect-src";
+  if (type === "css") return "style-src-elem";
+  return creator == null ? "script-src-elem" : "worker-src";
+}
+
+export function canLoadModule(
+  policies: PolicyList | null,
+  type: string,
+  url: string,
+  importer: Importer,
+  requested = url,
+): boolean {
+  const list = importer.creator ?? policies;
+  return isAllowedURL(list, moduleDirective(type, importer), url, {
+    nonce: importer.nonce,
+    isParserInserted: importer.isParserInserted,
+    isRedirected: url !== requested,
+    requested,
+  });
+}
+
 export function placeOf(
   url: URL,
   sandbox: Sandbox,

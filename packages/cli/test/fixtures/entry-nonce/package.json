@@ -1,0 +1,5 @@
+{
+  "name": "entry-nonce",
+  "private": true,
+  "type": "module"
+}

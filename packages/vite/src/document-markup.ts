@@ -212,14 +212,16 @@ export function ignoredViewport(markup: string): Array<string> {
     .map(([, key, value]) => `${key}=${value}`);
 }
 
-export function startedModules(markup: string): Array<string> {
-  const started: Array<string> = [];
+type StartedModule = { source: string; hasNonce: boolean };
+
+export function startedModules(markup: string): Array<StartedModule> {
+  const started: Array<StartedModule> = [];
   const visit = (parent: DefaultTreeAdapterTypes.ParentNode): void => {
     for (const node of parent.childNodes) {
       if (!isElement(node)) continue;
       const source = isModuleScript(node) ? attribute(node, "src") : null;
       if (source == null) visit(node);
-      else started.push(source);
+      else started.push({ source, hasNonce: attribute(node, "nonce") != null });
     }
   };
   visit(parse(markup));

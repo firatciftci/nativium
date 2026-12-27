@@ -1,7 +1,7 @@
 import { hasFamily } from "#native/linked";
 import { permissionsChanged } from "#native/permissions";
-import type { PolicyList } from "./csp.ts";
 import type { NetworkReading } from "./device.native.ts";
+import type { Importer } from "./load.ts";
 import type { ModuleRecord } from "./modules.ts";
 import "./common.ts";
 import type {
@@ -11,12 +11,7 @@ import type {
 import type { ServiceScope } from "./service-worker-scope.ts";
 import { runClassicScript, setParserURL } from "./classic-script.ts";
 import { setCloneScope, transferList } from "./clone.ts";
-import {
-  declaredPolicies,
-  isAllowedURL,
-  policyState,
-  SecurityPolicyViolationEvent,
-} from "./csp.ts";
+import { policyState, SecurityPolicyViolationEvent } from "./csp.ts";
 import { createStorageManager, StorageManager } from "./data-store.ts";
 import { define, defineFrom } from "./define.ts";
 import {
@@ -44,7 +39,7 @@ import {
   installCrossOriginIsolated,
   setCrossOriginIsolated,
 } from "./isolation.ts";
-import { canRedirectWorkerScript } from "./load.ts";
+import { canLoadModule, canRedirectWorkerScript } from "./load.ts";
 import { connectLocks, deliverLocks, lockManager } from "./locks.ts";
 import {
   CONNECT,
@@ -70,6 +65,7 @@ import {
   inlineModule,
   linkModule,
   mainModules,
+  UNKNOWN_IMPORTER,
 } from "./modules.ts";
 import {
   NetworkInformation,
@@ -108,7 +104,13 @@ import {
   setIdentitySource,
 } from "./user-agent.ts";
 import { installWebAssembly } from "./wasm-global.ts";
-import { deliverResponse, native, settings } from "./worker-host.ts";
+import {
+  deliverResponse,
+  installWorkerPolicies,
+  native,
+  settings,
+  workerPolicies,
+} from "./worker-host.ts";
 import {
   shapeWorkerScope,
   workerLocation,
@@ -122,6 +124,17 @@ import {
 } from "./worker-storage.ts";
 
 type Handler = (...args: Array<unknown>) => unknown;
+
+function canImport(target: string, requested = target): boolean {
+  const policies = policyState.current();
+  return canLoadModule(
+    policies,
+    "javascript",
+    target,
+    UNKNOWN_IMPORTER,
+    requested,
+  );
+}
 
 export function installWorkerScope(): void {
   class WorkerGlobalScope extends EventTarget {
@@ -182,6 +195,10 @@ export function installWorkerScope(): void {
     }
   }
 
+  const rootImporter: Importer =
+    service == null
+      ? { ...UNKNOWN_IMPORTER, creator: workerPolicies(settings.creator) }
+      : UNKNOWN_IMPORTER;
   const held: { messages: Array<() => void> | null } = { messages: null };
 
   async function runModule(load: () => Promise<ModuleRecord>): Promise<void> {
@@ -213,7 +230,10 @@ export function installWorkerScope(): void {
     const isModule = settings.type === "module";
     if (isModule && /^https?:/u.test(url) && !isBundled(url)) {
       void runModule(async () =>
-        fetchModule(url, null, mainModules, { mode: "same-origin" }),
+        fetchModule(url, rootImporter, undefined, mainModules, {
+          mode: "same-origin",
+          isChecked: true,
+        }),
       );
       return true;
     }
@@ -225,7 +245,8 @@ export function installWorkerScope(): void {
           ? native.read?.(at)
           : null;
       if (source != null) {
-        if (isModule) void runModule(async () => inlineModule(source, url));
+        if (isModule)
+          void runModule(async () => inlineModule(source, url, rootImporter));
         else runClassicScript(source, at, context ?? "");
         return true;
       }
@@ -238,7 +259,8 @@ export function installWorkerScope(): void {
           service == null ? kind : "service",
           target,
           href,
-        )
+        ) ||
+        (kind === "import" && !canImport(target.href, url))
       )
         return false;
       at = target.href;
@@ -263,10 +285,7 @@ export function installWorkerScope(): void {
       }
     });
     for (const url of resolved)
-      if (
-        !isAllowedURL(policyState.current(), "script-src-elem", url) ||
-        !didRunScript(url, prefix)
-      )
+      if (!canImport(url) || !didRunScript(url, prefix))
         throw new DOMException(
           `${prefix}The script at '${url}' failed to load.`,
           "NetworkError",
@@ -428,20 +447,9 @@ export function installWorkerScope(): void {
     define(name, value);
   installCrossOriginIsolated(WorkerGlobalScope.prototype);
   setCrossOriginIsolated(settings.crossOriginIsolated);
-  const workerPolicies: PolicyList = {
-    policies: declaredPolicies(settings.policies ?? []),
-    url: () =>
-      /^https?:/u.test(settings.url)
-        ? settings.url
-        : href.protocol.slice(0, -1),
-    self: () => (href.origin === "null" ? settings.url : href.origin),
-    referrer: () => "",
-    deliver: (event) => {
-      dispatch(scope, event);
-    },
-  };
-  policyState.current = () => workerPolicies;
-  policyState.response = settings.responsePolicies ?? [];
+  installWorkerPolicies((event) => {
+    dispatch(scope, event);
+  });
   define("SecurityPolicyViolationEvent", SecurityPolicyViolationEvent);
   for (const [name, value] of Object.entries(reportingGlobals))
     define(name, value);

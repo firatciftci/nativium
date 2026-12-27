@@ -1,8 +1,9 @@
 import type { Host } from "#host";
-import type { DeclaredPolicy } from "./csp.ts";
+import type { DeclaredPolicy, PolicyList } from "./csp.ts";
 import type { NetworkReading } from "./device.native.ts";
 import type { LocalService } from "./service-worker-local.ts";
 import type { BrowserIdentity } from "./user-agent.ts";
+import { declaredPolicies, policyState } from "./csp.ts";
 import { NETWORK, post } from "./messaging.ts";
 import { setRelay } from "./relay.ts";
 
@@ -25,7 +26,9 @@ export type WorkerSettings = {
   crossOriginIsolated: boolean;
   webrtc?: boolean;
   policies?: Array<DeclaredPolicy>;
+  creator?: Array<DeclaredPolicy>;
   responsePolicies?: Array<DeclaredPolicy>;
+  self?: string;
   service?: {
     scope: string;
     id: number;
@@ -39,6 +42,27 @@ export type WorkerSettings = {
 export const native = (globalThis as typeof globalThis & { __nativium: Host })
   .__nativium;
 export const settings = JSON.parse(native.worker ?? "{}") as WorkerSettings;
+
+export function workerPolicies(
+  declared: Array<DeclaredPolicy> = [],
+  deliver: PolicyList["deliver"] = () => {},
+): PolicyList {
+  const { url } = settings;
+  const { origin, protocol } = new URL(url);
+  return {
+    policies: declaredPolicies(declared),
+    url: () => (/^https?:/u.test(url) ? url : protocol.slice(0, -1)),
+    self: () => settings.self ?? (origin === "null" ? url : origin),
+    referrer: () => "",
+    deliver,
+  };
+}
+
+export function installWorkerPolicies(deliver?: PolicyList["deliver"]): void {
+  const list = workerPolicies(settings.policies, deliver);
+  policyState.current = () => list;
+  policyState.response = settings.responsePolicies ?? [];
+}
 
 export function deliverResponse(
   op: unknown,

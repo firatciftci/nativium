@@ -90,6 +90,7 @@ const UNDECLARED_POLICIES =
   "const DECLARED_POLICIES = [] as Array<DeclaredPolicy>;";
 const UNDECLARED_RESPONSE_POLICIES =
   "const RESPONSE_POLICIES = [] as Array<DeclaredPolicy>;";
+const ASSUMED_ENTRY_NONCE = "const HAS_ENTRY_NONCE = true as boolean;";
 const REPORTING = modulePath("web/crash-reporting");
 const UNDECLARED_ENDPOINTS = 'const REPORTING_ENDPOINTS = "";';
 const UNDECLARED_DOCUMENT_POLICY = 'const DOCUMENT_POLICY = "";';
@@ -410,6 +411,33 @@ function loadHtmlDecode() {
   ],
 ];
 
+function pageEntries(root: string): Array<{ file: string; hasNonce: boolean }> {
+  const page = path.join(root, "index.html");
+  if (!existsSync(page)) return [];
+  return startedModules(readFileSync(page, "utf8"))
+    .filter(({ source }) => !URL.canParse(source) && !source.startsWith("//"))
+    .map(({ source, hasNonce }) => ({
+      file: path.posix.join("/", source.split(/[?#]/, 1)[0] ?? ""),
+      hasNonce,
+    }))
+    .filter(({ file }) => existsSync(path.join(root, file)));
+}
+
+function hasEntryNonce(
+  { command, root, html }: ResolvedConfig,
+  entryFile: string,
+): boolean {
+  if (html?.cspNonce != null || !existsSync(path.join(root, "index.html")))
+    return true;
+  return (
+    command === "serve" &&
+    pageEntries(root).some(
+      ({ file, hasNonce }) =>
+        hasNonce && normalizePath(path.join(root, file)) === entryFile,
+    )
+  );
+}
+
 export function shimRuntime(file: string, code: string): string {
   let out = code;
   for (const [suffix, from, to] of RUNTIME_SHIMS)
@@ -430,6 +458,7 @@ function nativeSource(source: Source): Array<Plugin> {
   let isIsolated = false;
   let endpoints = "";
   let policy = "";
+  let hasNonce = true;
   let server: ViteDevServer | null = null;
   const preamble: Array<string> = [];
   let policies: Record<
@@ -452,6 +481,7 @@ function nativeSource(source: Source): Array<Plugin> {
           response: securityPolicies(responseHeaders(config)),
         };
         entryFile = normalizePath(path.join(config.root, source.entry));
+        hasNonce = hasEntryNonce(config, entryFile);
         resolved = config;
         page = path.join(config.root, "index.html");
         root = config.root;
@@ -542,7 +572,7 @@ function nativeSource(source: Source): Array<Plugin> {
               ),
             map: null,
           };
-        if (file === POLICIES && policies.document.length > 0)
+        if (file === POLICIES)
           return {
             code: code
               .replace(
@@ -554,6 +584,10 @@ function nativeSource(source: Source): Array<Plugin> {
                 UNDECLARED_RESPONSE_POLICIES,
                 () =>
                   `const RESPONSE_POLICIES = ${JSON.stringify(policies.response)} as Array<DeclaredPolicy>;`,
+              )
+              .replace(
+                ASSUMED_ENTRY_NONCE,
+                () => `const HAS_ENTRY_NONCE = ${hasNonce} as boolean;`,
               ),
             map: null,
           };
@@ -829,15 +863,6 @@ export const ENGINE_MODULES = [
 
 const DEFAULT_ENTRY = "/src/main.ts";
 
-function pageEntries(root: string): Array<string> {
-  const page = path.join(root, "index.html");
-  if (!existsSync(page)) return [];
-  return startedModules(readFileSync(page, "utf8"))
-    .filter((started) => !URL.canParse(started) && !started.startsWith("//"))
-    .map((started) => path.posix.join("/", started.split(/[?#]/, 1)[0] ?? ""))
-    .filter((file) => existsSync(path.join(root, file)));
-}
-
 function native(source: Source, api: NativeApi, workers: WorkerFiles): Plugin {
   let unused: Array<string> = [];
   return {
@@ -860,7 +885,7 @@ function native(source: Source, api: NativeApi, workers: WorkerFiles): Plugin {
       else if (source.entry === "") {
         const [entry = DEFAULT_ENTRY, ...others] = pageEntries(
           path.resolve(userConfig.root ?? process.cwd()),
-        );
+        ).map(({ file }) => file);
         source.entry = entry;
         unused = others;
       }

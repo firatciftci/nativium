@@ -8,7 +8,7 @@ import {
   setSharedHooks,
   transferList,
 } from "./clone.ts";
-import { isAllowedURL, policyState, serializedPolicies } from "./csp.ts";
+import { policyState, serializedPolicies } from "./csp.ts";
 import { workerDevice } from "./device.ts";
 import {
   dispatch,
@@ -26,7 +26,7 @@ import {
 import { workerTransform } from "./host-types.ts";
 import { idl, slotted } from "./idl.ts";
 import { isCrossOriginIsolated } from "./isolation.ts";
-import { canStartWorker } from "./load.ts";
+import { canRunWorker, canStartWorker } from "./load.ts";
 import { notificationPermission } from "./notifications.ts";
 import { permissionAnswer } from "./permissions.ts";
 import { whenActivated } from "./prerender.ts";
@@ -709,7 +709,11 @@ export class Worker extends EventTarget {
         ? (shared ?? workerScriptURL(url, "Worker", prefix))
         : String(url);
     const policies = policyState.current();
-    if (worklet == null && !isAllowedURL(policies, "worker-src", href)) {
+    if (
+      worklet == null &&
+      options[SERVICE_WORKER] == null &&
+      !canRunWorker(policies, href)
+    ) {
       workers.slots.set(this, { port: null, id: 0, requests: new Map() });
       setTimeout(() => {
         const event = new Event("error", { cancelable: true });
@@ -747,10 +751,13 @@ export class Worker extends EventTarget {
       crossOriginIsolated: isCrossOriginIsolated(),
       webrtc:
         typeof Reflect.get(globalThis, "RTCPeerConnection") === "function",
-      policies: /^(?:blob|data):/u.test(href)
-        ? serializedPolicies(policies)
-        : policyState.response,
+      policies:
+        worklet != null || /^(?:blob|data):/u.test(href)
+          ? serializedPolicies(policies)
+          : policyState.response,
       responsePolicies: policyState.response,
+      creator: serializedPolicies(policies),
+      self: policies?.self(),
       service: options[SERVICE_WORKER],
       shared: shared != null,
       worklet,

@@ -1,9 +1,18 @@
 import { nativeHost } from "#connection";
 import { bundledModule } from "#hooks";
-import { evaluator, loadScriptTools, syntaxError } from "./classic-script.ts";
-import { internalFetch } from "./csp.ts";
+import type { Importer } from "./load.ts";
+import {
+  DYNAMIC_IMPORT,
+  evaluator,
+  hasRunIn,
+  isClaimed,
+  loadScriptTools,
+  syntaxError,
+} from "./classic-script.ts";
+import { internalFetch, policyState } from "./csp.ts";
 import { registerSource } from "./events.ts";
-import { Request, setResourceKind } from "./fetch.ts";
+import { checkRedirects, Request, setResourceKind } from "./fetch.ts";
+import { canLoadModule } from "./load.ts";
 import { isModuleType } from "./response-checks.ts";
 import { IMPORT_FUNCTION } from "./runtime-path.ts";
 import { sourceMap } from "./source-map.ts";
@@ -33,6 +42,7 @@ export type ModuleRecord = {
   evaluation: Promise<void> | null;
   error: unknown;
   map: ModuleMap;
+  importer: Importer;
 };
 
 type SpecifierMap = Map<string, string | null>;
@@ -46,12 +56,20 @@ export type ModuleMap = {
   imports: SpecifierMap;
   scopes: Map<string, SpecifierMap>;
   integrity: Map<string, string>;
+  scripts: Map<string, Importer>;
 };
 
-type ModuleInit = Pick<RequestInit, "integrity" | "mode">;
+type ModuleInit = Pick<RequestInit, "integrity" | "mode"> & {
+  isChecked?: boolean;
+};
 
 export class FetchFailure extends TypeError {}
 
+export const UNKNOWN_IMPORTER: Importer = {
+  nonce: "",
+  isParserInserted: false,
+};
+const EVAL_NAME = "eval";
 const inline = { count: 0 };
 const realmMaps = new WeakMap<object, ModuleMap>();
 
@@ -65,6 +83,7 @@ function newMap(global: object | null): ModuleMap {
     imports: new Map(),
     scopes: new Map(),
     integrity: new Map(),
+    scripts: new Map(),
   };
 }
 
@@ -231,6 +250,7 @@ function createRecord(
   source: string,
   context: string,
   map: ModuleMap,
+  importer: Importer,
 ): ModuleRecord {
   const transform = loadScriptTools()?.transformModule;
   if (transform == null)
@@ -265,23 +285,39 @@ function createRecord(
     evaluation: null,
     error: null,
     map,
+    importer,
   };
+}
+
+function inlineName(url: string, kind: string): string {
+  inline.count += 1;
+  return `${url.split("#", 1)[0]}#${kind}${inline.count}`;
 }
 
 export function inlineModule(
   source: string,
   url: string,
+  importer: Importer,
   context = "",
   map = mainModules,
 ): ModuleRecord {
-  inline.count += 1;
-  return createRecord(
-    url,
-    `${url.split("#", 1)[0]}#module${inline.count}`,
-    source,
-    context,
-    map,
-  );
+  const name = inlineName(url, "module");
+  return createRecord(url, name, source, context, map, importer);
+}
+
+export function nameImporter(
+  source: string,
+  url: string,
+  isInline: boolean,
+  importer: Importer,
+  map: ModuleMap,
+): string {
+  const { policies = [] } = policyState.of(map.global) ?? {};
+  if (policies.length === 0 || !DYNAMIC_IMPORT.test(source)) return url;
+  const name = isInline ? inlineName(url, "script") : url;
+  if (isInline) registerSource(name, url, []);
+  map.scripts.set(name, importer);
+  return name;
 }
 
 function valueRecord(
@@ -306,15 +342,30 @@ function valueRecord(
     evaluation: null,
     error: null,
     map,
+    importer: UNKNOWN_IMPORTER,
   };
+}
+
+function withoutFragment(url: string): string {
+  return url.split("#", 1)[0] ?? "";
 }
 
 async function fetchRecord(
   url: string,
   type: string,
   map: ModuleMap,
-  init: ModuleInit,
+  importer: Importer,
+  init: Pick<ModuleInit, "integrity" | "mode">,
 ): Promise<ModuleRecord> {
+  const allowed = new Set([withoutFragment(url)]);
+  const isAllowed = (address: string): boolean => {
+    const href = withoutFragment(address);
+    if (allowed.has(href)) return true;
+    const policies = policyState.of(map.global);
+    if (!canLoadModule(policies, type, href, importer, url)) return false;
+    allowed.add(href);
+    return true;
+  };
   let response: Response;
   try {
     const request = new Request(url, {
@@ -323,10 +374,13 @@ async function fetchRecord(
       ...init,
     });
     setResourceKind(request, "script");
+    checkRedirects(request, isAllowed);
     response = await internalFetch(request);
   } catch {
     throw new FetchFailure(`Failed to fetch module script: ${url}`);
   }
+  if (response.url !== "" && !isAllowed(response.url))
+    throw new FetchFailure(`Failed to fetch module script: ${url}`);
   if (!response.ok || !isModuleType(response.headers, type))
     throw new FetchFailure(`Failed to load module script: ${url}`);
   const text = await response.text();
@@ -339,20 +393,24 @@ async function fetchRecord(
     sheet.replaceSync(text);
     return valueRecord(url, sheet, map);
   }
-  return createRecord(url, url, text, "", map);
+  return createRecord(url, url, text, "", map, importer);
 }
 
 export async function fetchModule(
   url: string,
-  type: string | null = null,
+  importer: Importer,
+  type = "javascript",
   map = mainModules,
-  init: ModuleInit = {},
+  { isChecked = false, ...init }: ModuleInit = {},
 ): Promise<ModuleRecord> {
-  const key = `${type ?? "javascript"} ${url}`;
+  const policies = policyState.of(map.global);
+  if (!isChecked && !canLoadModule(policies, type, url, importer))
+    throw new FetchFailure(`Failed to fetch module script: ${url}`);
+  const key = `${type} ${url}`;
   const known = map.records.get(key);
   if (known != null) return known;
   const pending =
-    map.fetching.get(key) ?? fetchRecord(url, type ?? "javascript", map, init);
+    map.fetching.get(key) ?? fetchRecord(url, type, map, importer, init);
   map.fetching.set(key, pending);
   try {
     const record = await pending;
@@ -367,8 +425,14 @@ async function linkDep(
   record: ModuleRecord,
   index: number,
   url: string,
+  asked: Map<string, Promise<ModuleRecord>>,
 ): Promise<ModuleRecord> {
-  const dep = await fetchModule(url, record.types[index] ?? null, record.map);
+  const { importer, map } = record;
+  const type = record.types[index] ?? undefined;
+  const key = `${importer.nonce} ${importer.isParserInserted} ${type} ${url}`;
+  const pending = asked.get(key) ?? fetchModule(url, importer, type, map);
+  asked.set(key, pending);
+  const dep = await pending;
   record.deps[index] = dep;
   return dep;
 }
@@ -386,6 +450,7 @@ function checkRequests(record: ModuleRecord): void {
 
 export async function linkModule(root: ModuleRecord): Promise<void> {
   const seen = new Set<ModuleRecord>();
+  const asked = new Map<string, Promise<ModuleRecord>>();
   let wave = [root];
   while (wave.length > 0) {
     const next: Array<Promise<ModuleRecord>> = [];
@@ -397,7 +462,7 @@ export async function linkModule(root: ModuleRecord): Promise<void> {
         resolveModule(specifier, record.url, false, record.map),
       );
       for (const [index, url] of urls.entries())
-        next.push(linkDep(record, index, url));
+        next.push(linkDep(record, index, url, asked));
     }
     wave = await Promise.all(next);
   }
@@ -497,7 +562,13 @@ function instantiate(record: ModuleRecord): void {
     (name, value) => record.bindings.set(name, value),
     meta,
     async (specifier, options) =>
-      importModule(specifier, record.url, options, record.map),
+      importModule(
+        specifier,
+        record.url,
+        { ...record.importer, creator: undefined },
+        options,
+        record.map,
+      ),
     start,
   );
   if (record.isAsync) {
@@ -593,6 +664,7 @@ function attributesOf(options: unknown): Record<string, string> {
 export async function importModule(
   specifier: unknown,
   base: string,
+  importer: Importer,
   options?: unknown,
   map = mainModules,
 ): Promise<object> {
@@ -601,12 +673,16 @@ export async function importModule(
   const bundled =
     map === mainModules ? bundledModule(specifierString) : undefined;
   if (bundled != null) return (await bundled()) as object;
-  const record = await fetchModule(
-    resolveModule(specifierString, base, false, map),
-    type ?? null,
-    map,
-  );
-  await linkModule(record);
+  const url = resolveModule(specifierString, base, false, map);
+  let record: ModuleRecord;
+  try {
+    record = await fetchModule(url, importer, type, map);
+    await linkModule(record);
+  } catch (error) {
+    throw error instanceof FetchFailure
+      ? new TypeError(`Failed to fetch dynamically imported module: ${url}`)
+      : error;
+  }
   await evaluateModule(record);
   return namespaceOf(record);
 }
@@ -617,6 +693,18 @@ function documentBase(): string {
   return document?.baseURI ?? location?.href ?? "about:blank";
 }
 
+function unnamedImporter(script: string, map: ModuleMap): Importer {
+  const isOwn =
+    map === mainModules &&
+    script !== "" &&
+    script !== EVAL_NAME &&
+    !hasRunIn(globalThis, script) &&
+    !isClaimed(script);
+  return isOwn
+    ? { ...UNKNOWN_IMPORTER, nonce: policyState.entryNonce() }
+    : UNKNOWN_IMPORTER;
+}
+
 export function installDynamicImport(
   global: object,
   map: ModuleMap,
@@ -625,18 +713,22 @@ export function installDynamicImport(
   Object.defineProperty(global, IMPORT_FUNCTION, {
     configurable: true,
     writable: true,
-    value: async (specifier: unknown, options?: unknown): Promise<object> =>
-      importModule(specifier, base(), options, map),
+    value:
+      (script = "") =>
+      async (specifier: unknown, options?: unknown): Promise<object> => {
+        const importer =
+          map.scripts.get(script) ?? unnamedImporter(script, map);
+        return importModule(specifier, base(), importer, options, map);
+      },
   });
 }
 
 installDynamicImport(globalThis, mainModules, documentBase);
 nativeHost()?.setDynamicImportCallback?.(
-  async (specifier, attributes, _referrer, global) => {
-    const load = Reflect.get(global, IMPORT_FUNCTION) as (
-      specifier: string,
-      options: object,
-    ) => Promise<object>;
-    return load(specifier, { with: attributes });
+  async (specifier, attributes, referrer, global) => {
+    const loadFor = Reflect.get(global, IMPORT_FUNCTION) as (
+      script: string | undefined,
+    ) => (specifier: string, options: object) => Promise<object>;
+    return loadFor(referrer)(specifier, { with: attributes });
   },
 );

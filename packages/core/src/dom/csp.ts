@@ -26,6 +26,7 @@ import {
   loadPolicy,
   parsePolicies,
   policyState,
+  scriptNonce,
 } from "#web/csp";
 import { dispatch } from "#web/events";
 import { appOrigin, engine } from "#web/load";
@@ -37,6 +38,7 @@ import { nonceOf, setNonce } from "./svg-dom.ts";
 
 const DECLARED_POLICIES = [] as Array<DeclaredPolicy>;
 const RESPONSE_POLICIES = [] as Array<DeclaredPolicy>;
+const HAS_ENTRY_NONCE = true as boolean;
 const lists = new WeakMap<SNDocument, PolicyList>();
 const metas = watchElements("meta");
 const applied = new WeakSet<SNElement>();
@@ -239,7 +241,11 @@ export function installPolicies(): void {
   nativeHost()?.setCodeGenerationCallback?.(generatedCode);
   publishLoadPolicy();
   policyState.current = currentPolicies;
+  policyState.of = (global) =>
+    policiesOf((global == null ? null : realmDocument(global)) ?? document);
   policyState.response = RESPONSE_POLICIES;
+  policyState.entryNonce = () =>
+    HAS_ENTRY_NONCE ? scriptNonce(policiesOf(document)) : "";
   treeHooks.attached.push((node) => {
     if (!(node instanceof SNElement)) return;
     const { tag } = slots(node);

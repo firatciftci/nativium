@@ -127,7 +127,7 @@ function runScript(source: string, context: vm.Context, file: string): void {
   }
   const analysis = DYNAMIC_IMPORT.test(source) ? analyzeScript(source) : null;
   const script = new vm.Script(
-    analysis == null ? source : withImports(source, analysis.imports),
+    analysis == null ? source : withImports(source, analysis.imports, file),
     { filename: file },
   );
   scripts.set(file, { source, script });

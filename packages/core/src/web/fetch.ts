@@ -620,6 +620,15 @@ export function setResourceKind(request: object, kind: string): void {
   resourceKinds.set(request, kind);
 }
 
+const redirectChecks = new WeakMap<object, (url: string) => boolean>();
+
+export function checkRedirects(
+  request: object,
+  isAllowed: (url: string) => boolean,
+): void {
+  redirectChecks.set(request, isAllowed);
+}
+
 function preloadKey(request: Request): string {
   return [
     resourceKinds.get(request) ?? "fetch",
@@ -659,6 +668,8 @@ function inheritUserAgentHeaders(from: unknown, to: Request): void {
   if (embeds.has(from)) embeds.add(to);
   const kind = resourceKinds.get(from);
   if (kind != null) resourceKinds.set(to, kind);
+  const isAllowed = redirectChecks.get(from);
+  if (isAllowed != null) redirectChecks.set(to, isAllowed);
 }
 
 function requestHeaders(init: RequestInit, from: RequestSlot | null): Headers {
@@ -1569,6 +1580,18 @@ function* preflight(
   else preflights.set(key, entry);
 }
 
+function redirectTarget(
+  { request }: Flow,
+  current: URL,
+  location: string,
+): URL {
+  const next = URL.parse(location, current);
+  if (next == null) throw failed();
+  if (next.hash === "") next.hash = current.hash;
+  if (redirectChecks.get(request)?.(next.href) === false) throw failed();
+  return next;
+}
+
 function follow(
   flow: Flow,
   current: URL,
@@ -1577,13 +1600,7 @@ function follow(
   wasStreamed: boolean,
 ): void {
   if (flow.request.redirect === "error") throw failed();
-  let next: URL;
-  try {
-    next = new URL(location, current);
-  } catch {
-    throw failed();
-  }
-  if (next.hash === "") next.hash = current.hash;
+  const next = redirectTarget(flow, current, location);
   const hasCredentials = next.username !== "" || next.password !== "";
   if (
     flow.urlList.length > MAX_REDIRECTS ||

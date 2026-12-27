@@ -2,17 +2,25 @@ import type { MessagePort } from "./messaging.ts";
 import type { AudioHost } from "./parts/webaudio/host.ts";
 import "./common.ts";
 import { setCloneScope } from "./clone.ts";
+import { policyState } from "./csp.ts";
 import { define } from "./define.ts";
 import { DOMException, uncaughtEvent } from "./events.ts";
 import { exposeInterfaces, idl } from "./idl.ts";
+import { canLoadModule } from "./load.ts";
 import { listen, logError, MESSAGE, NETWORK, open, post } from "./messaging.ts";
 import {
   evaluateModule,
   fetchModule,
   inlineModule,
   linkModule,
+  UNKNOWN_IMPORTER,
 } from "./modules.ts";
-import { deliverResponse, native, settings } from "./worker-host.ts";
+import {
+  deliverResponse,
+  installWorkerPolicies,
+  native,
+  settings,
+} from "./worker-host.ts";
 
 const PROCESS = 7;
 const QUANTUM = 128;
@@ -274,11 +282,16 @@ function create(message: Record<string, unknown>, port: MessagePort): void {
 }
 
 async function didRunModule(url: string): Promise<boolean> {
+  const importer = UNKNOWN_IMPORTER;
+  if (!canLoadModule(policyState.current(), "javascript", url, importer))
+    return false;
   if (
     /^https?:/u.test(url) &&
     !new URL(url).pathname.includes("/__nativium/")
   ) {
-    const record = await fetchModule(url);
+    const record = await fetchModule(url, importer, undefined, undefined, {
+      isChecked: true,
+    });
     await linkModule(record);
     await evaluateModule(record);
     return true;
@@ -288,7 +301,7 @@ async function didRunModule(url: string): Promise<boolean> {
       ? native.read?.(url)
       : null;
   if (source == null) return native.load?.(url) === true;
-  const record = inlineModule(source, url);
+  const record = inlineModule(source, url, importer);
   await linkModule(record);
   await evaluateModule(record);
   return true;
@@ -306,6 +319,7 @@ async function loadModule(id: number, url: string): Promise<void> {
 
 export function installWorkletScope(): void {
   native.uncaught = reportError;
+  installWorkerPolicies();
   setCloneScope("AudioWorkletGlobalScope");
   define("WorkletGlobalScope", WorkletGlobalScope);
   define("AudioWorkletGlobalScope", AudioWorkletGlobalScope);

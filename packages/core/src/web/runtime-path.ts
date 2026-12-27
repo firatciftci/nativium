@@ -5,9 +5,14 @@ export const CODE_IDS = "nativium.code";
 export const REALM_HANDOFF = Symbol.for("nativium.realm");
 export const IMPORT_FUNCTION = "$snimp";
 
-export function withImports(source: string, imports: Array<number>): string {
+export function withImports(
+  source: string,
+  imports: Array<number>,
+  url: string,
+): string {
+  const load = `${IMPORT_FUNCTION}(${JSON.stringify(url)})`;
   let code = source;
   for (const index of imports)
-    code = `${code.slice(0, index)}${IMPORT_FUNCTION}${code.slice(index + 6)}`;
+    code = `${code.slice(0, index)}${load}${code.slice(index + 6)}`;
   return code;
 }

@@ -50,7 +50,7 @@ export const scriptHost: {
   realms: Realms | null;
 } = { evaluate: null, tools: null, realms: null };
 
-const DYNAMIC_IMPORT = /\bimport\s*\(/;
+export const DYNAMIC_IMPORT = /\bimport\s*\(/;
 const SOURCE_NAME = /[#@]\s*sourceURL=\s*(\S+)/gu;
 const REDECLARED = /^Identifier '(.+)' has already been declared$/;
 const state: { parser: string | null; isWarned: boolean } = {
@@ -173,9 +173,10 @@ export function runClassicScript(
   url: string,
   context = "",
   global: object | null = null,
+  evaluatedAs = url,
 ): void {
   try {
-    runScript(source, url, global);
+    runScript(source, evaluatedAs, global);
   } catch (error) {
     throw error instanceof SyntaxError
       ? compileError(error, source, url, context)
@@ -212,7 +213,7 @@ function runScript(source: string, url: string, global: object | null): void {
       ? loadScriptTools()?.analyze(source)
       : null;
   evaluator(global)(
-    analysis == null ? source : withImports(source, analysis.imports),
+    analysis == null ? source : withImports(source, analysis.imports, url),
     url,
   );
 }

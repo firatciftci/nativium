@@ -132,8 +132,15 @@ const RUNTIME_FRAME =
 
 export const policyState: {
   current: () => PolicyList | null;
+  of: (global: object | null) => PolicyList | null;
   response: Array<DeclaredPolicy>;
-} = { current: () => null, response: [] };
+  entryNonce: () => string;
+} = {
+  current: () => null,
+  of: () => policyState.current(),
+  response: [],
+  entryNonce: () => "",
+};
 
 reportingHooks.owner = () => policyState.current();
 
@@ -386,6 +393,15 @@ function hasAllowedNonce(directive: Directive, nonce: string): boolean {
   return false;
 }
 
+export function scriptNonce({ policies }: PolicyList): string {
+  for (const policy of policies) {
+    const directive = effectiveDirective(policy, "script-src-elem");
+    const source = directive?.sources.find((each) => NONCE.test(each));
+    if (source != null) return source.slice(7, -1);
+  }
+  return "";
+}
+
 export function normalizedBase64(value: string): string {
   const plain = value.replaceAll("-", "+").replaceAll("_", "/");
   return plain.replace(/=+$/u, "");
@@ -623,7 +639,7 @@ function report(violation: Violation, message: string): void {
     effectiveDirective: violation.effective,
     originalPolicy: policy.text,
     sourceFile: /^https?:/u.test(location.file)
-      ? location.file
+      ? (location.file.split("#", 1)[0] ?? "")
       : location.file.replace(/:.*$/su, ""),
     sample: violation.sample,
     disposition: policy.disposition,
@@ -746,9 +762,8 @@ const URL_KINDS: Record<string, Kind> = {
   "worker-src": "worker",
 };
 
-function isScriptDirective(name: string): boolean {
-  return name === "script-src-elem" || name === "worker-src";
-}
+const NONCE_DIRECTIVES = new Set(["script-src-elem", "style-src-elem"]);
+const DYNAMIC_DIRECTIVES = new Set(["script-src-elem", "worker-src"]);
 
 export function isAllowedURL(
   list: PolicyList | null,
@@ -762,10 +777,7 @@ export function isAllowedURL(
   const url = parseURL(href);
   if (url == null) return true;
   const self = parseURL(list.self());
-  const location =
-    check.location === undefined ? sourceLocation() : check.location;
   const kind = URL_KINDS[name] ?? "connect";
-  const isUsesStrictDynamic = name === "script-src-elem";
   return isEachAllowed(
     {
       ...list,
@@ -777,14 +789,12 @@ export function isAllowedURL(
     name,
     (directive) => {
       if (
-        directive.name.startsWith("script-src") &&
-        isScriptDirective(name) &&
+        NONCE_DIRECTIVES.has(name) &&
         hasAllowedNonce(directive, check.nonce ?? "")
       )
         return true;
       if (
-        isUsesStrictDynamic &&
-        directive.name.startsWith("script-src") &&
+        DYNAMIC_DIRECTIVES.has(name) &&
         hasKeyword(directive, "'strict-dynamic'")
       )
         return check.isParserInserted !== true;
@@ -801,7 +811,8 @@ export function isAllowedURL(
         blocked,
         sample: "",
         target: check.target ?? null,
-        location,
+        location:
+          check.location === undefined ? sourceLocation() : check.location,
       };
       const isHidden =
         kind === "frame" && (blocked === "" || blocked === url.origin);

@@ -4,6 +4,18 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-27: Which content security policy a module is held to
+
+- `canLoadModule()` in `web/load.ts` decides on every module that isn't in the app's own bundle: static imports, `import()`, JSON and CSS modules, worklet modules, and `importScripts()`. `canRunWorker()` decides on `new Worker()`, on `register()`, and on the `new SharedWorker()` that starts the worker. Each redirect is checked as well, and the check comes before the module cache, so a module that another script already loaded doesn't skip it.
+- An import inherits the nonce of the script it's in, as in Chromium. Under a policy with only a nonce, a script with that nonce may import from any address, and one that was allowed by its hash or address may not. Every module record therefore carries its importer, and an inline classic script with an `import()` gets a name of its own, so that the engine can tell which script asked.
+- The app's own scripts carry the nonce of the script that starts the app. The engine knows them as the scripts whose name it didn't give itself, and takes the nonce from the policy, because a page's nonce can change with every start. An app with an `index.html` has that nonce only where the web app has it: when `html.cspNonce` is set or, in development, when the entry's tag has a `nonce`. A build of the web app drops the tag's own `nonce`, so a release build does too. A framework without an `index.html` starts through scripts that carry the nonce its server sends.
+- A worker from a `data:` address takes `'self'` to be the app's origin, as in Chromium, and so does a worker that it starts.
+- A module worker's own static imports are checked against `worker-src` of the page that made the worker, as in Chromium, and not against the worker's own policy. Its `import()` and `importScripts()` calls are checked against `script-src` of the worker's policy. A service worker has only its own policy.
+- A JSON module asks `connect-src`, and a CSS module `style-src`. `'strict-dynamic'` also covers workers.
+- A service worker's script is no longer held to the page's `connect-src`, which Chromium doesn't ask.
+- Neither host loads a module by itself. They run the app's bundled scripts and what JavaScript asks them for.
+- Different from Chromium: code from `eval()`, `new Function()`, and timers with a string doesn't inherit the nonce of the script that ran it, so its `import()` is refused under a policy with only a nonce.
+
 ### 2026-12-27: Which caches an app's native build uses
 
 - The generated Android project turns on Gradle's build cache, for the CLI and Android Studio alike. A clean build of the starter went from 40 to 52 s down to 22 to 23 s, and Gradle's part of it from 31 to 41 s down to 13 to 14 s. A second new app gains little (53 s before, 46 to 51 s after), because R8 has to run on its own code and takes 18 s of it. A build with no change or one edit gains nothing.

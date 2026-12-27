@@ -1,4 +1,5 @@
 import type { SNElement } from "#renderer";
+import type { Importer } from "#web/load";
 import type { ModuleRecord } from "#web/modules";
 import {
   documentBaseURI,
@@ -8,6 +9,7 @@ import {
   isParserInserted,
   onFlush,
   ownerOf,
+  readAttribute,
   scriptContext,
   scriptHooks,
   SNDocument,
@@ -35,6 +37,7 @@ import {
   linkModule,
   mainModules,
   modulesOf,
+  nameImporter,
   registerImportMap,
 } from "#web/modules";
 import { trustedString } from "#web/trusted-types";
@@ -83,6 +86,13 @@ function fire(element: SNElement, type: string): void {
   dispatch(element, event);
 }
 
+function importerOf(element: SNElement): Importer {
+  return {
+    nonce: nonceOf(element),
+    isParserInserted: isParserInserted(element),
+  };
+}
+
 function evaluate(
   element: SNElement,
   source: string,
@@ -95,9 +105,13 @@ function evaluate(
   state.current = element.getRootNode() instanceof SNDocument ? element : null;
   try {
     const context = scriptContext();
+    const map = realm == null ? mainModules : modulesOf(realm);
+    const isInline = readAttribute(element, "src") == null;
+    const importer = importerOf(element);
+    const name = nameImporter(source, url, isInline, importer, map);
     during("", () => {
       inRealm(realm, () => {
-        runClassicScript(source, url, context, realm);
+        runClassicScript(source, url, context, realm, name);
       });
     });
   } catch (error) {
@@ -137,11 +151,15 @@ async function moduleGraph(
 ): Promise<ModuleRecord> {
   const map = realm == null ? mainModules : modulesOf(realm);
   const integrity = element.getAttribute("integrity");
+  const importer = importerOf(element);
   if (src != null)
-    return fetchModule(src, null, map, integrity == null ? {} : { integrity });
+    return fetchModule(src, importer, undefined, map, {
+      isChecked: true,
+      ...(integrity != null && { integrity }),
+    });
   await Promise.resolve();
   const url = documentBaseURI(ownerOf(element));
-  return inlineModule(source, url, context, map);
+  return inlineModule(source, url, importer, context, map);
 }
 
 async function reportRejection(evaluation: Promise<void>): Promise<void> {
