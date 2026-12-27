@@ -1,3 +1,4 @@
+import { ROUTES } from "@nativium/core/internal/build";
 import { Controller, HeadlessHost } from "@nativium/core/internal/dev";
 import {
   appendFileSync,
@@ -377,6 +378,9 @@ describe.for(Object.entries(CASES))(
           await walk(run, title, (code) => run(code));
         });
         await rendersWithoutOrigin(native, title);
+        const main = path.join(native, "main.js");
+        const code = readFileSync(main, "utf8");
+        writeFileSync(main, code.replace(`globalThis.${ROUTES} = `, "void "));
         const { responses } = await prerender(
           { root: folder, outDir: native, hooks: undefined },
           async () => ({ url: origin, close: async () => {} }),

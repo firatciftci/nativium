@@ -3,7 +3,7 @@ import type { Recorded, Routes } from "./routes.ts";
 import type { Page } from "./web/load.ts";
 import { nativeHost } from "./connection.ts";
 import { PAGE_DATA, ROUTES } from "./routes.ts";
-import { redirectTargetOf } from "./web/fetch.ts";
+import { manualRedirect, redirectTargetOf, setResponse } from "./web/fetch.ts";
 import { appOrigin, engine, isAppAnswer } from "./web/load.ts";
 import { essenceOf } from "./web/page.ts";
 
@@ -118,8 +118,37 @@ function isStorable(
   );
 }
 
-function replay({ status, headers, body }: Recorded): Response {
-  return new Response(body, { status, headers });
+function replay({ status, headers, body }: Recorded, key: string): Response {
+  return setResponse(new Response(body, { status, headers }), {
+    url: new URL(key, location.origin).href,
+  });
+}
+
+async function withoutServer(
+  recorded: Recorded,
+  key: string,
+  ask: typeof fetch,
+  input: RequestInfo | URL,
+  init?: RequestInit,
+): Promise<Response> {
+  const { status, headers } = recorded;
+  const target = status < 300 ? null : headers[0]?.[1];
+  if (target == null) return replay(recorded, key);
+  const request = input instanceof Request ? input : null;
+  if ((init?.redirect ?? request?.redirect) === "manual")
+    return manualRedirect(
+      setResponse(new Response(null), { status: 0, type: "opaqueredirect" }),
+      status,
+      target,
+    );
+  const url = new URL(target, location.origin);
+  const response = await ask(
+    request == null ? url : new Request(url, request),
+    init,
+  );
+  return response.redirected
+    ? response
+    : setResponse(response, { url: url.href, redirected: true });
 }
 
 function kindOf(pattern: string | null): Page | null {
@@ -305,7 +334,8 @@ export function serverData({
       (isShared(key) || isServableStale(entry))
     )
       return entry;
-    return responses[key] ?? null;
+    const recorded = responses[key];
+    return recorded?.status === 200 ? recorded : null;
   };
 
   const cached: typeof fetch = async (input, init) => {
@@ -325,7 +355,7 @@ export function serverData({
       void revalidate(key, shown, input, { ...init, signal: null }).catch(
         () => {},
       );
-      return replay(shown);
+      return replay(shown, key);
     }
     try {
       const { response, isKept, keep } = await send(key, input, init);
@@ -343,7 +373,7 @@ export function serverData({
         (error instanceof Error && error.name === "AbortError")
       )
         throw error;
-      return replay(fallback);
+      return withoutServer(fallback, key, cached, input, init);
     }
   };
 

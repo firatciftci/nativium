@@ -193,7 +193,7 @@ type Origin = { url: string; close: () => Promise<void> };
 type Prerender = (build: Build) => Promise<Origin>;
 ```
 
-After the native build, `nativium build` calls `prerender` and opens the app's first page on the headless host, using the server supplied by that call as the origin. Until the network goes quiet, it records every same-origin `GET` response with status 200 that the page loads. Those responses go into the bundle, where `serverData` finds them.
+After the native build, `nativium build` calls `prerender` and opens the app's first page on the headless host, using the server supplied by that call as the origin. Until the network goes quiet, it records the answers to the `GET` requests that your `match` picked, and the redirects between the app's own addresses. They go into the bundle, where `serverData` finds them. It starts the app on a recorded redirect only when the network fails.
 
 `previewOrigin` starts Vite's preview server, which serves the production build of SvelteKit, React Router, TanStack Start, and vinext apps. Nuxt's integration starts `.output/server/index.mjs` instead.
 

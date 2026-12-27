@@ -58,7 +58,7 @@ When you run `nativium build`, Nativium opens the first page of your production 
 
 In the Pages Router, the app keeps the newest version of its first page, and starts with it the next time, only if the page uses `getStaticProps` and your app has no middleware and no rewrites. Otherwise it starts with the version from the build each time, because a page that `getServerSideProps`, `getInitialProps`, or middleware chose can belong to whoever was signed in.
 
-If your first page redirects — `/` sends people to `/home`, for example — the app needs a connection to start, since only the first address is bundled. You can avoid that by rendering the page at `/` itself.
+If your first page redirects — `/` sends people to `/login`, for example — the app asks your server before it shows anything, because where the redirect goes can depend on who's signed in. Without a connection, it opens the page that the redirect led to during the build.
 
 ## What's supported
 

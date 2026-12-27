@@ -67,7 +67,7 @@ function type(selector: string, value: string): string {
 export const HEADING_COLOR =
   'getComputedStyle(document.querySelector("h1")).color';
 
-const UNREACHABLE = "http://127.0.0.1:9/";
+export const UNREACHABLE = "http://127.0.0.1:9/";
 export const SETTLE = { timeout: 30_000, interval: 50 };
 
 const ITEMS = `${FIND}("ul").querySelectorAll("li").length`;

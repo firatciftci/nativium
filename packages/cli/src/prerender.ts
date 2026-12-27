@@ -1,4 +1,4 @@
-import type { Routes } from "@nativium/core/internal/build";
+import type { Recorded, Routes } from "@nativium/core/internal/build";
 import type { Build, Origin } from "@nativium/vite/integration";
 import type { IncomingMessage } from "node:http";
 import { PAGE_DATA } from "@nativium/core/internal/build";
@@ -21,9 +21,67 @@ const HOP = new Set([
   "set-cookie",
   "transfer-encoding",
 ]);
+const RECORDED = new Set([200, 202]);
+const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 const IDLE = 500;
 const LIMIT = 30_000;
 const TICK = 25;
+
+function ownPath(address: string, { url }: Response): string | null {
+  const next = URL.parse(address, url);
+  if (next == null) return null;
+  const { pathname, search, hash } = next;
+  const own = pathname + search + hash;
+  return URL.parse(own, url)?.href === next.href ? own : null;
+}
+
+function headersOf(answer: Response): Array<[string, string]> {
+  return [...answer.headers]
+    .filter(([name]) => !HOP.has(name))
+    .map(([name, value]) => [
+      name,
+      name === "location" ? (ownPath(value, answer) ?? value) : value,
+    ]);
+}
+
+function recordOf(
+  answer: Response,
+  headers: Array<[string, string]>,
+  body: Buffer,
+): Recorded | null {
+  const { status } = answer;
+  if (REDIRECTS.has(status)) {
+    const location = ownPath(answer.headers.get("location") ?? "", answer);
+    return location == null
+      ? null
+      : { status, headers: [["location", location]], body: "" };
+  }
+  const type = answer.headers.get("content-type") ?? "";
+  return RECORDED.has(status) && !BINARY.test(type)
+    ? { status, headers, body: body.toString("utf8") }
+    : null;
+}
+
+function shownFrom(
+  answers: Routes["responses"],
+  asked: Iterable<string>,
+): Routes["responses"] {
+  const shown: Routes["responses"] = {};
+  for (const first of asked) {
+    const chain: Routes["responses"] = {};
+    let key = first;
+    let answer = answers[key];
+    while (answer != null && chain[key] == null) {
+      chain[key] = answer;
+      if (!REDIRECTS.has(answer.status)) break;
+      key = (answer.headers[0]?.[1] ?? "").replace(/#.*$/u, "");
+      answer = answers[key];
+    }
+    const isLoop = answer != null && REDIRECTS.has(answer.status);
+    if (!isLoop) Object.assign(shown, chain);
+  }
+  return shown;
+}
 
 async function bodyOf(
   request: IncomingMessage,
@@ -74,9 +132,9 @@ export async function prerender(
     headers: Array<[string, string]>,
     body: Buffer,
   ): void => {
-    keepFile(folder, answer, body);
-    if (!BINARY.test(answer.headers.get("content-type") ?? ""))
-      answers[route] = { status: 200, headers, body: body.toString("utf8") };
+    if (answer.status === 200) keepFile(folder, answer, body);
+    const recorded = recordOf(answer, headers, body);
+    if (recorded != null) answers[route] = recorded;
   };
   const origin = await start(build);
   const target = new URL(origin.url).origin;
@@ -104,11 +162,8 @@ export async function prerender(
           redirect: "manual",
         });
         const body = Buffer.from(await answer.arrayBuffer());
-        const kept: Array<[string, string]> = [];
-        for (const [name, value] of answer.headers)
-          if (!HOP.has(name)) kept.push([name, value]);
-        if (request.method === "GET" && answer.status === 200)
-          record(route, answer, kept, body);
+        const kept = headersOf(answer);
+        if (request.method === "GET") record(route, answer, kept, body);
         response.writeHead(answer.status, kept);
         response.end(body);
       } catch {
@@ -152,10 +207,5 @@ export async function prerender(
     await new Promise((resolve) => proxy.close(resolve));
     await origin.close();
   }
-  return {
-    id,
-    responses: Object.fromEntries(
-      Object.entries(answers).filter(([key]) => asked.has(key)),
-    ),
-  };
+  return { id, responses: shownFrom(answers, asked) };
 }

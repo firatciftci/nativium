@@ -350,6 +350,7 @@ export async function start({
 function addressOf({ redirected, url }: Response): URL {
   const address = new URL(redirected ? url : location.href);
   address.searchParams.delete(FLIGHT_QUERY);
+  if (address.hash === "") address.hash = location.hash;
   return address;
 }
 
@@ -386,10 +387,12 @@ export function showServedPages(isTrusted: boolean): void {
     }
     const isOwn = addressOf(response).origin === location.origin;
     const type = response.headers.get("content-type") ?? "";
-    if (isOwn && type.startsWith(FLIGHT))
+    if (isOwn && type.startsWith(FLIGHT)) {
+      moveTo(addressOf(response));
       return response.ok
         ? response
         : new Response(response.body, { headers: response.headers });
+    }
     if (isOwn && !isTrusted) return response;
     void showOther(response);
     return new Promise<never>(() => {});

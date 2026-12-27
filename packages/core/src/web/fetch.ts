@@ -973,11 +973,11 @@ export function redirectTargetOf(
   return redirectTargets.get(response) ?? null;
 }
 
-export function manualRedirect(
-  response: Response,
+export function manualRedirect<T extends object>(
+  response: T,
   status: number,
   location: string | null,
-): Response {
+): T {
   if (location != null) redirectTargets.set(response, { status, location });
   return response;
 }
@@ -997,10 +997,10 @@ export function setReceivedHeaders(
   if (headers != null) receivedLists.set(response, headers);
 }
 
-export function setResponse(
-  response: Response,
+export function setResponse<T extends object>(
+  response: T,
   fields: Partial<Pick<ResponseSlot, "status" | "type" | "url" | "redirected">>,
-): Response {
+): T {
   Object.assign(responses.slot(response), fields);
   return response;
 }

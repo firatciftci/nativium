@@ -891,6 +891,32 @@ it.each([404, 410])(
   },
 );
 
+it("gives bundled answers their address, and follows a bundled redirect, without a connection", async () => {
+  answers.set(`${own}/data`, { isLost: true });
+  answers.set(`${own}/kept`, { isLost: true });
+  await withApp(new Map(), "/data", async (_, openWindow) => {
+    const { responses } = BUNDLED;
+    Reflect.set(globalThis, "__nativium_routes", {
+      id: "1",
+      responses: {
+        ...responses,
+        "/kept": { status: 307, headers: [["location", "/data"]], body: "" },
+      },
+    });
+    openWindow();
+    for (const [path, redirected] of [
+      ["/data", false],
+      ["/kept", true],
+    ] as const) {
+      const response = await fetch(path);
+      expect(response).toMatchObject({ url: `http://${own}/data`, redirected });
+      expect(await response.text()).toBe('"bundled"');
+    }
+    const { type } = await fetch("/kept", { redirect: "manual" });
+    expect(type).toBe("opaqueredirect");
+  });
+});
+
 it("tells the build what every part of the app asked for", async () => {
   const app = launch(Counter, { url: `http://${own}/` });
   const network = fetch;

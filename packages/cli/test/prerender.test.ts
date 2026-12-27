@@ -81,3 +81,56 @@ it("asks only the app's own server, whatever host a request path names", async (
     rmSync(outDir, { recursive: true, force: true });
   }
 });
+
+it("records the redirects that the first page follows on its own server, and none that come back to an address they passed", async () => {
+  const moves: Record<string, string> = {
+    "/": "/login",
+    "/away": "https://example.com/login",
+    "/slashes": "//example.com/login",
+    "/tab": "/\t/example.com/login",
+    "/path": "/.//example.com/login",
+    "/self": "/self",
+    "/a": "/b",
+    "/b": "/a",
+  };
+  const paths = [...Object.keys(moves), "/login", "/other"];
+  const asked = Object.keys(moves);
+  const outDir = mkdtempSync(path.join(os.tmpdir(), "nativium-prerender-"));
+  writeFileSync(
+    path.join(outDir, "main.js"),
+    `globalThis.__nativium_page_data = ${JSON.stringify(asked)}; for (const [index, path] of ${JSON.stringify(paths)}.entries()) __nativium.request(index + 1, "GET", __nativium.baseURL + path.slice(1), [], null, false);`,
+  );
+  const app = createServer((request, response) => {
+    const { url = "" } = request;
+    const move = moves[url];
+    if (move != null)
+      response.setHeader(
+        "location",
+        url === "/" ? `http://${request.headers.host}${move}` : move,
+      );
+    response.writeHead(move == null ? 200 : 307);
+    response.end(url);
+  });
+  const origin = `http://${await listen(app)}`;
+  try {
+    const { responses } = await prerender(
+      { root: outDir, outDir, hooks: undefined },
+      async () => ({
+        url: origin,
+        close: async () => {
+          app.close();
+          await once(app, "close");
+        },
+      }),
+    );
+    expect(responses["/"]).toEqual({
+      status: 307,
+      headers: [["location", "/login"]],
+      body: "",
+    });
+    expect(responses["/login"]?.body).toBe("/login");
+    expect(new Set(Object.keys(responses))).toEqual(new Set(["/", "/login"]));
+  } finally {
+    rmSync(outDir, { recursive: true, force: true });
+  }
+});
