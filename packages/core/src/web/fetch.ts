@@ -2025,6 +2025,21 @@ function checkConnection(request: Request): () => void {
   };
 }
 
+async function untilAborted<T>(
+  answer: Promise<T>,
+  signal: AbortSignal | null,
+): Promise<T> {
+  if (signal == null) return answer;
+  return new Promise<T>((resolve, reject) => {
+    const abort = (): void => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    void answer
+      .then(resolve)
+      .catch(reject)
+      .finally(() => signal.removeEventListener("abort", abort));
+  });
+}
+
 export function createFetch(
   native: Transport & Pick<Host, "responded" | "received" | "completed">,
 ) {
@@ -2226,7 +2241,8 @@ export function createFetch(
     const reportConnection = checkConnection(request);
     noteLocalURL(request.url, baseURL());
     const local = answeredLocally(input, request);
-    const answered = local == null ? null : await local;
+    const answered =
+      local == null ? null : await untilAborted(Promise.resolve(local), signal);
     if (answered != null && !isUnreadable(answered, request))
       return followServiceRedirect(request, answered, hops);
     const stream =

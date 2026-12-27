@@ -57,6 +57,7 @@ self.addEventListener("fetch", (event) => {
   } else if (path === "/fetching/late")
     setTimeout(() => { try { event.respondWith(new Response("late")); } catch (error) { self.late = error.name + ": " + error.message; } }, 0);
   else if (path === "/fetching/through") event.respondWith(fetch(event.request));
+  else if (path === "/fetching/slow") event.respondWith(new Promise((resolve) => setTimeout(resolve, 1000, new Response("slow"))));
   else if (path === "/fetching/empty") event.respondWith(new Response(null, { status: 204 }));
   else if (path === "/fetching/info") event.respondWith(new Response(JSON.stringify([self.twice, self.late])));
   try { new FetchEvent("fetch"); } catch (error) { self.missing = error.message; }
@@ -343,6 +344,32 @@ async function fetches(): Promise<unknown> {
     "info",
   ])
     out.push(await show(`/fetching/${path}`));
+  const ended: Array<unknown> = [];
+  const ends = async (name: string, init?: RequestInit): Promise<void> => {
+    try {
+      const response = await fetch("/fetching/slow", init);
+      ended.push([name, await response.text()]);
+    } catch (error) {
+      ended.push([name, (error as Error).name]);
+    }
+  };
+  const soon = new AbortController();
+  const late = new AbortController();
+  const all = [
+    ends("kept"),
+    ends("aborted before", { signal: AbortSignal.abort() }),
+    ends("aborted at once", { signal: soon.signal }),
+    ends("aborted with a reason", {
+      method: "POST",
+      body: "x",
+      signal: late.signal,
+    }),
+    ends("timed out", { signal: AbortSignal.timeout(300) }),
+  ];
+  soon.abort();
+  setTimeout(() => late.abort(new RangeError("stale")), 50);
+  await Promise.all(all);
+  out.push(ended);
   await registration.unregister();
   return out;
 }
