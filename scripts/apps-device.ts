@@ -1054,7 +1054,7 @@ const holdsSocket: Step = {
         "ended",
         `1000 true ${size * count}`,
       );
-      const limit = 16_000_000;
+      const limit = (size * count) / 2;
       if (read === 0 || read > limit)
         say(
           `  wanted at most ${limit} bytes read during the task, got ${read}`,
@@ -1262,7 +1262,7 @@ const leavesNextPageAlone: Step = {
     if (!isLoaded) return false;
     await delay(3000);
     await target.act(["tap", "#hear"]);
-    return isShowing(target, text(".heard"), "Heard transient");
+    return isShowing(target, text(".heard"), "Heard call");
   },
 };
 

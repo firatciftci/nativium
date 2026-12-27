@@ -58,9 +58,9 @@ class LabModule : LabSpec() {
     } catch (_: StayExit) {}
   }
 
-  override fun isTransient(): Boolean =
+  override fun isCall(): Boolean =
     context.getSystemService(AudioManager::class.java).activePlaybackConfigurations.any {
-      it.audioAttributes.usage == AudioAttributes.USAGE_ASSISTANCE_SONIFICATION
+      it.audioAttributes.usage == AudioAttributes.USAGE_VOICE_COMMUNICATION
     }
 
   override fun ask(label: String, values: List<Double>, data: ByteBuffer): Asked {

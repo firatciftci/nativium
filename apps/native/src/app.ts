@@ -280,8 +280,8 @@ export default function app(body: HTMLElement): () => void {
     audioSession?: { type: string };
   };
   if (audioSession != null && localStorage.getItem("stayed") != null) {
-    audioSession.type = "transient";
-    Lab.isTransient();
+    audioSession.type = "play-and-record";
+    Lab.isCall();
   }
   showPeople();
   showTaps();
@@ -492,12 +492,12 @@ export default function app(body: HTMLElement): () => void {
     localStorage.removeItem("stayed");
     const sound = new Audio(tone());
     await sound.play();
-    let isTransient = false;
-    for (let attempt = 0; !isTransient && attempt < 15; attempt++) {
+    let isCall = false;
+    for (let attempt = 0; !isCall && attempt < 15; attempt++) {
       await new Promise((resolve) => setTimeout(resolve, 100));
-      isTransient = Lab.isTransient();
+      isCall = Lab.isCall();
     }
-    line("heard", `Heard ${isTransient ? "transient" : "other"}`);
+    line("heard", `Heard ${isCall ? "call" : "other"}`);
     sound.pause();
   });
 

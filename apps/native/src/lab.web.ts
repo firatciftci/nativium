@@ -49,7 +49,7 @@ export default {
     const end = performance.now() + ms;
     while (performance.now() < end);
   },
-  isTransient: () => false,
+  isCall: () => false,
   ask: (label, values, data) => {
     const before = sum(data);
     let answer = "nobody";

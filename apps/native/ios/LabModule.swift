@@ -42,8 +42,8 @@ final class LabModule: LabSpec {
     Thread.sleep(forTimeInterval: ms / 1000)
   }
 
-  func isTransient() -> Bool {
-    AVAudioSession.sharedInstance().categoryOptions.contains(.duckOthers)
+  func isCall() -> Bool {
+    AVAudioSession.sharedInstance().category == .playAndRecord
   }
 
   func ask(label: String, values: [Double], data: RawSpan) -> Asked {
