@@ -149,4 +149,6 @@ Svelte, Preact, and React set the elements' properties and listen for their even
 
 For types, add `import type {} from "@nativium/ui/svelte"` or `"@nativium/ui/preact"` to a file that the compiler checks.
 
+On a server-rendered page, a menu, select, combobox, popover, or link preview adds its ARIA attributes, such as `aria-haspopup` on your button, once the page has loaded or someone uses it. Put `aria-haspopup="menu"` in your own markup to give screen readers the right word before the script runs.
+
 In Vue, set `compilerOptions.isCustomElement` to treat tags that start with `nv-` as custom elements.

@@ -1,3 +1,4 @@
+import { describe } from "./describe.ts";
 import { define, missing, reflect, upgrade } from "./element.ts";
 import { MenuBase } from "./menu.ts";
 
@@ -22,10 +23,12 @@ export class NvSelect extends MenuBase {
   #decorate(): void {
     const values = this.values;
     for (const option of this.options) {
-      option.setAttribute("role", "option");
-      option.tabIndex = -1;
-      option.ariaSelected = String(values.includes(optionValue(option)));
-      option.ariaDisabled = option.hasAttribute("disabled") ? "true" : null;
+      describe(option, {
+        role: "option",
+        tabindex: "-1",
+        "aria-selected": String(values.includes(optionValue(option))),
+        "aria-disabled": option.hasAttribute("disabled") ? "true" : null,
+      });
     }
     this.#internals.ariaMultiSelectable = String(this.multiple);
     if (this.multiple) {

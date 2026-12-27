@@ -25,6 +25,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 - Prior art checked: Gradle's docs for the build cache, its cleanup, and the configuration cache, and React Native's and Expo's templates, which leave the build cache off.
 
+### 2026-12-27: On the web, `@nativium/ui` writes on the app's elements once the page has loaded
+
+- An element that a framework hydrates must look as the server sent it, or React's development build reports a mismatch, which Next shows in its overlay. The menu items, the options, and the elements a control points at (a menu's button, a combobox's input) got `role`, `tabindex`, and `aria-*` attributes as soon as the custom elements were defined, which is before React hydrates.
+- `describe.ts` holds these attributes back until the page has loaded and gone idle. A focus or a pointer on one of the elements, or opening a control, writes all of them at once, so nobody uses a control that has no description. On iOS and Android nothing hydrates, and they're written at once.
+- An idle page can still have parts that React hydrates later, on a slow phone or inside a Suspense boundary. Those warn as before. That costs a developer a warning and nobody else anything, and there is no event for the end of hydration.
+- Attributes, not `ElementInternals`: the items and options are styled by `aria-checked` and `aria-disabled`, and an app's own button has no internals of ours. Only `<nv-bar-item>`, which is always visible, has its role and its disabled state in its internals, so they are there from the start.
+- Prior art checked: React's hydration docs and `react-dom`'s development check, which compares every attribute except on elements with `suppressHydrationWarning`.
+
 ### 2026-12-26: An app keeps the versions of its Swift packages, and its Android project has its own Gradle wrapper
 
 - The iOS project is generated on every build, so Xcode's own `Package.resolved` never outlived it, and an app whose native module names a package with `from` could get another version on every computer. `nativium` now keeps the file at the app's root, in Xcode's format, and copies it into the project before it resolves. It exists only for an app with a remote Swift package.

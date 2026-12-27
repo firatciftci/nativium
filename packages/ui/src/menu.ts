@@ -6,6 +6,7 @@ import type {
 } from "@nativium/core/internal/native";
 import type { ViewProps } from "@nativium/core/native";
 import { menuItems, MenuView, raiseView, trackView } from "#platform";
+import { describe, describeAll } from "./describe.ts";
 import {
   adopt,
   Base,
@@ -131,7 +132,8 @@ export class MenuBase extends NativeElement<Menu> {
       event.type === "beforetoggle" && event.newState === "closed";
     if (isClosing) {
       this.#reflect(false);
-      this.#anchor?.setAttribute("aria-expanded", "false");
+      if (this.#anchor != null)
+        describe(this.#anchor, { "aria-expanded": "false" });
     }
     if (!this.dispatchEvent(forward(event))) event.preventDefault();
   }
@@ -238,6 +240,7 @@ export class MenuBase extends NativeElement<Menu> {
       this.#surface.hidePopover();
       return;
     }
+    describeAll();
     this.#surface.showPopover(
       this.#anchor == null ? {} : { source: this.#anchor },
     );
@@ -245,7 +248,8 @@ export class MenuBase extends NativeElement<Menu> {
       this.#reflect(false);
       return;
     }
-    this.#anchor?.setAttribute("aria-expanded", "true");
+    if (this.#anchor != null)
+      describe(this.#anchor, { "aria-expanded": "true" });
     this.initial(this.items().filter((item) => isEnabled(item)))?.focus();
   }
 
@@ -380,11 +384,11 @@ export class MenuBase extends NativeElement<Menu> {
     const anchor = this.#anchor;
     if (anchor == null || !this.isConnected) return;
     if (isSub) {
-      anchor.setAttribute("aria-haspopup", "menu");
+      describe(anchor, { "aria-haspopup": "menu" });
       return;
     }
     const isContext = this.mode() === "context";
-    if (!isContext) anchor.setAttribute("aria-haspopup", this.popup());
+    if (!isContext) describe(anchor, { "aria-haspopup": this.popup() });
     const on = (type: string, listener: (event: Event) => void): void => {
       anchor.addEventListener(type, listener, { capture: true });
       this.#listeners.push([type, listener]);
@@ -577,15 +581,20 @@ class NvMenuItem extends Base {
 
   connectedCallback(): void {
     upgrade(this);
-    if (!this.hasAttribute("role")) this.setAttribute("role", this.itemRole);
-    if (!this.hasAttribute("tabindex")) this.tabIndex = -1;
+    describe(this, {
+      role: this.getAttribute("role") ?? this.itemRole,
+      tabindex: this.getAttribute("tabindex") ?? "-1",
+    });
     this.attributeChangedCallback();
   }
 
   attributeChangedCallback(): void {
-    if (this.itemRole !== "menuitem")
-      this.setAttribute("aria-checked", String(this.hasAttribute("checked")));
-    this.ariaDisabled = this.disabled ? "true" : null;
+    describe(this, {
+      ...(this.itemRole !== "menuitem" && {
+        "aria-checked": String(this.hasAttribute("checked")),
+      }),
+      "aria-disabled": this.disabled ? "true" : null,
+    });
   }
 }
 

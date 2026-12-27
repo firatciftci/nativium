@@ -3,6 +3,7 @@ import type {
   BarItem,
   NvNavigationBar as NavigationBarSpec,
 } from "./navigation-bar.native.ts";
+import { describe } from "./describe.ts";
 import {
   adopt,
   Base,
@@ -37,11 +38,14 @@ export class NvBarItem extends Base {
     return ["disabled"];
   }
 
+  readonly #internals = this.attachInternals();
+
   declare symbol: string;
   declare disabled: boolean;
 
   constructor() {
     super();
+    this.#internals.role = "button";
     this.addEventListener("keydown", (event) => {
       if (event.key !== "Enter" && event.key !== " ") return;
       event.preventDefault();
@@ -53,8 +57,8 @@ export class NvBarItem extends Base {
   }
 
   #syncDisabled(): void {
-    this.setAttribute("aria-disabled", String(this.disabled));
-    this.tabIndex = this.disabled ? -1 : 0;
+    this.#internals.ariaDisabled = String(this.disabled);
+    describe(this, { tabindex: this.disabled ? "-1" : "0" });
   }
 
   get priority(): Priority {
@@ -68,7 +72,6 @@ export class NvBarItem extends Base {
 
   connectedCallback(): void {
     upgrade(this);
-    if (!this.hasAttribute("role")) this.setAttribute("role", "button");
     this.#syncDisabled();
   }
 

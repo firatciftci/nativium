@@ -1,6 +1,7 @@
 import type { ViewProps } from "@nativium/core/native";
 import { trackView } from "#platform";
 import type { NvPopover as PopoverSpec } from "./popover.native.ts";
+import { describe, describeAll } from "./describe.ts";
 import { adopt, BOX, forward, reflect, writeAttribute } from "./element.ts";
 import { NativeElement } from "./native-element.ts";
 import PopoverView from "./popover.native.ts";
@@ -188,6 +189,7 @@ export class NvAnchored extends NativeElement<PopoverSpec> {
     }
     this.#layout();
     this.#surface.popover = this.#mode();
+    describeAll();
     this.#surface.showPopover(
       this.#anchor == null ? {} : { source: this.#anchor },
     );
@@ -264,7 +266,7 @@ export class NvAnchored extends NativeElement<PopoverSpec> {
 
   #expanded(): void {
     if (this.kind === "tooltip" || this.#anchor == null) return;
-    this.#anchor.setAttribute("aria-expanded", String(this.open));
+    describe(this.#anchor, { "aria-expanded": String(this.open) });
   }
 
   #cancel(): void {
@@ -292,7 +294,8 @@ export class NvAnchored extends NativeElement<PopoverSpec> {
         : root.querySelector<HTMLElement>(`#${CSS.escape(id)}`);
     const anchor = this.#anchor;
     if (anchor == null || !this.isConnected) return;
-    if (this.kind !== "tooltip") anchor.setAttribute("aria-haspopup", "dialog");
+    if (this.kind !== "tooltip")
+      describe(anchor, { "aria-haspopup": "dialog" });
     this.#expanded();
     const on = (type: string, listener: (event: Event) => void): void => {
       anchor.addEventListener(type, listener, { capture: true });

@@ -1,3 +1,4 @@
+import { describe, describeAll } from "./describe.ts";
 import {
   adopt,
   Base,
@@ -107,9 +108,11 @@ export class NvCombobox extends Base {
   #decorate(): void {
     const value = this.value;
     for (const option of this.querySelectorAll("option")) {
-      option.setAttribute("role", "option");
-      option.ariaSelected = String(optionValue(option) === value);
-      option.ariaDisabled = isEnabled(option) ? null : "true";
+      describe(option, {
+        role: "option",
+        "aria-selected": String(optionValue(option) === value),
+        "aria-disabled": isEnabled(option) ? null : "true",
+      });
     }
     if (this.#active != null && !this.#active.isConnected) this.#activate(null);
     this.#internals.setFormValue(value === "" ? null : value);
@@ -192,9 +195,11 @@ export class NvCombobox extends Base {
     this.#input = found instanceof HTMLInputElement ? found : null;
     const input = this.#input;
     if (input == null || !this.isConnected) return;
-    input.setAttribute("role", "combobox");
-    input.setAttribute("aria-autocomplete", "list");
-    input.ariaExpanded = String(this.open);
+    describe(input, {
+      role: "combobox",
+      "aria-autocomplete": "list",
+      "aria-expanded": String(this.open),
+    });
     const on = (type: string, listener: (event: Event) => void): void => {
       input.addEventListener(type, listener);
       this.#listeners.push([type, listener]);
@@ -221,6 +226,7 @@ export class NvCombobox extends Base {
     if (!this.isConnected) return;
     const isShown = this.#surface.matches(":popover-open");
     if (!isShown && this.open) {
+      describeAll();
       this.#surface.showPopover(
         this.#input == null ? {} : { source: this.#input },
       );
@@ -231,7 +237,8 @@ export class NvCombobox extends Base {
       this.#track(false);
     }
     if (!this.open) this.#activate(null);
-    if (this.#input != null) this.#input.ariaExpanded = String(this.open);
+    if (this.#input != null)
+      describe(this.#input, { "aria-expanded": String(this.open) });
   }
 
   connectedCallback(): void {

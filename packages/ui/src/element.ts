@@ -82,7 +82,7 @@ export function toAttribute(
 }
 
 export function writeAttribute(
-  element: HTMLElement,
+  element: Element,
   name: string,
   value: string | null,
 ): void {
