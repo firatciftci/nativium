@@ -18,7 +18,14 @@ type Router = {
   basepath: string;
   getMatchedRoutes: (pathname: string) => [unknown, unknown, Route | undefined];
   invalidate: () => Promise<void>;
+  options: {
+    context?: { queryClient?: Partial<QueryClient> };
+    hydrate?: unknown;
+  };
   routesById: Record<string, Route>;
+};
+type QueryClient = {
+  invalidateQueries: (filters: { refetchType: "all" }) => Promise<void>;
 };
 type StartOptions = { serverFns?: { fetch?: typeof fetch } };
 
@@ -104,7 +111,9 @@ export async function startTanStack(
       const pageFetch = during("pageFetch", serverFns?.fetch ?? fetch);
       return { ...options, serverFns: { ...serverFns, fetch: pageFetch } };
     },
-    () => {},
+    () => {
+      delete router?.options.hydrate;
+    },
   );
   serverData({
     match: (_, headers) => running.pageFetch && headers.has("x-tsr-serverfn"),
@@ -118,7 +127,12 @@ export async function startTanStack(
           ({ fullPath }) =>
             (router?.basepath ?? "").replace(/\/$/u, "") + fullPath,
         ),
-    refresh: async () => router?.invalidate(),
+    refresh: async () => {
+      await router?.options.context?.queryClient?.invalidateQueries?.({
+        refetchType: "all",
+      });
+      await router?.invalidate();
+    },
   });
   createRoot(document).render(createElement(StartClient));
 }

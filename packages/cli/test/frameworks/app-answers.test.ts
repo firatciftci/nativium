@@ -44,6 +44,35 @@ function reactPage(name: string, session: string, next = "<ul>"): Edits {
   ];
 }
 
+const SESSION: Edits = [
+  [
+    "export const Route",
+    `const getSession = createServerFn({ method: "GET" }).handler(() => {
+  const cookie = getRequestHeader("cookie");
+  return { user: ${USER} };
+});
+export const Route`,
+  ],
+  [
+    'import { createServerFn } from "@tanstack/react-start";',
+    `import { createServerFn } from "@tanstack/react-start";
+import { getRequestHeader } from "@tanstack/react-start/server";`,
+  ],
+];
+
+const QUERY = {
+  "src/router.tsx": `import { QueryClient } from "@tanstack/react-query";
+import { createRouter } from "@tanstack/react-router";
+import { setupRouterSsrQueryIntegration } from "@tanstack/react-router-ssr-query";
+import { routeTree } from "./routeTree.gen";
+export function getRouter() {
+  const queryClient = new QueryClient();
+  const router = createRouter({ routeTree, context: { queryClient } });
+  setupRouterSsrQueryIntegration({ router, queryClient });
+  return router;
+}`,
+};
+
 const APPS: Array<{
   name: string;
   title?: string;
@@ -193,23 +222,45 @@ export const Route = createRootRoute({
   {
     name: "tanstack-start",
     page: "src/routes/index.tsx",
+    edits: [...reactPage("Home", "getSession()"), ...SESSION],
+    files: {},
+  },
+  {
+    name: "tanstack-start",
+    title: "tanstack-start and TanStack Query",
+    page: "src/routes/index.tsx",
     edits: [
-      ...reactPage("Home", "getSession()"),
+      [
+        "loader: async () => getItems(),",
+        "loader: async ({ context }) => context.queryClient.ensureQueryData(session),",
+      ],
+      [
+        "const items = Route.useLoaderData();",
+        `const items = ["Item 1"];
+  const loaded = Route.useLoaderData().user;
+  const { user } = useSuspenseQuery(session).data;`,
+      ],
+      [
+        "<ul>",
+        '<p className="user">{ user === loaded ? user : "two users" }</p><ul>',
+      ],
       [
         "export const Route",
-        `const getSession = createServerFn({ method: "GET" }).handler(() => {
-  const cookie = getRequestHeader("cookie");
-  return { user: ${USER} };
+        `const session = queryOptions({
+  queryKey: ["session"],
+  queryFn: async () => getSession(),
+  staleTime: 60_000,
 });
 export const Route`,
       ],
+      ...SESSION,
       [
-        'import { createServerFn } from "@tanstack/react-start";',
-        `import { createServerFn } from "@tanstack/react-start";
-import { getRequestHeader } from "@tanstack/react-start/server";`,
+        'import { useState } from "react";',
+        `import { queryOptions, useSuspenseQuery } from "@tanstack/react-query";
+import { useState } from "react";`,
       ],
     ],
-    files: {},
+    files: QUERY,
   },
   {
     name: "nuxt",

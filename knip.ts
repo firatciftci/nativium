@@ -72,6 +72,10 @@ export default {
     },
     "frameworks/tanstack-start": {
       entry: ["src/routes/**/*.tsx"],
+      ignoreDependencies: [
+        "@tanstack/react-query",
+        "@tanstack/react-router-ssr-query",
+      ],
       ignoreUnresolved: ["./routeTree.gen"],
     },
     "tools/push-check": { entry: ["public/sw.js"] },

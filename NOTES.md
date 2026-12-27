@@ -4,6 +4,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-27: TanStack Query in a TanStack Start app
+
+- `@tanstack/react-router-ssr-query` hydrates the queries that the server sent with its page, and fails if there are none. A bundled page comes without a server's data, so the router's `hydrate` option is dropped before TanStack Start calls it. A page that the server sent never gets here and hydrates as usual.
+- When the server's answer differs from the bundled one, `refresh` first invalidates and refetches the queries, also those that only a loader reads, and then runs the loaders again. Otherwise, a loader that goes through `queryClient.ensureQueryData()` would get the old answer from the cache.
+- The client is `context.queryClient` of the router, the name that TanStack's docs and templates use. An app that keeps it elsewhere isn't covered.
+
 ### 2026-12-27: Tracks, prefetches, posters, background downloads, and the pictures of notifications follow the page's policy
 
 - `<track>` asks `media-src`, `poster` asks `img-src`, and `registration.backgroundFetch.fetch()` asks `connect-src`. The icon, badge, image, and action icons of a notification and the artwork of a media session ask `img-src`. A picture that isn't allowed is left out, and the notification still appears. Chromium was measured on both: under `img-src 'self'` it doesn't request the icon, the badge, or the artwork from another origin, and it reports a violation for each.
