@@ -9,6 +9,7 @@ import android.text.Editable
 import android.text.InputType
 import android.text.Selection
 import android.text.SpannableStringBuilder
+import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.BaseInputConnection
@@ -246,7 +247,10 @@ internal class ContentEditor(
     override fun setSelection(start: Int, end: Int): Boolean =
       call { it.emitSelect(TextRange(start.toDouble(), end.toDouble())) }
 
-    override fun sendKeyEvent(event: KeyEvent): Boolean = if (event.scanCode != 0) super.sendKeyEvent(event) else key(event)
+    override fun sendKeyEvent(event: KeyEvent): Boolean {
+      val isSoft = event.flags and KeyEvent.FLAG_SOFT_KEYBOARD != 0 || event.deviceId == KeyCharacterMap.VIRTUAL_KEYBOARD
+      return if (isSoft) key(event) else super.sendKeyEvent(event)
+    }
 
     override fun performEditorAction(editorAction: Int): Boolean =
       when (editorAction) {

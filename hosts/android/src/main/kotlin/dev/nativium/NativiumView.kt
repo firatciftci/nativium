@@ -1285,10 +1285,19 @@ public class NativiumView @JvmOverloads public constructor(
       for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP))
         rootView.dispatchKeyEvent(KeyEvent(now, now, action, code, 0, modifiers))
     }
+    fun soft(code: Int, scan: Int) {
+      val now = SystemClock.uptimeMillis()
+      for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP))
+        connection.sendKeyEvent(
+          KeyEvent(now, now, action, code, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, scan, KeyEvent.FLAG_SOFT_KEYBOARD)
+        )
+    }
     when (kind) {
       "insert" -> connection.commitText(value, 1)
       "delete" -> connection.deleteSurroundingText(1, 0)
-      "enter" -> stroke(KeyEvent.KEYCODE_ENTER)
+      "enter" -> if (target is TextField) stroke(KeyEvent.KEYCODE_ENTER) else soft(KeyEvent.KEYCODE_ENTER, 28)
+      "backspace" -> soft(KeyEvent.KEYCODE_DEL, 14)
+      "press" -> press(value, false)
       "paste" -> connection.performContextMenuAction(android.R.id.paste)
       "undo" -> if (target is TextField) target.onTextContextMenuItem(android.R.id.undo) else stroke(KeyEvent.KEYCODE_Z, KeyEvent.META_CTRL_ON)
       "mark" -> connection.setComposingText(value, 1)

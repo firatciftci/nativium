@@ -24,7 +24,7 @@ type Case = {
   gap?: number;
   hold?: string;
   planted?: Fault;
-  only?: "ios";
+  only?: typeof platform;
 };
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -171,6 +171,40 @@ const CASES: Array<Case> = [
       ...typed("now"),
     ],
     wanted: "Buy\nmilk\nnow",
+  },
+  {
+    name: "edit keeps letters beside Return",
+    field: "edit",
+    steps: [
+      ...typed("Buy"),
+      "enter:",
+      ...typed("milk"),
+      "enter:",
+      ...typed("now"),
+    ],
+    wanted: "Buy<div>milk</div><div>now</div>",
+    read: "field.innerHTML",
+  },
+  {
+    name: "edit takes Backspace as a key from the keyboard",
+    field: "edit",
+    steps: [...typed("Buzz"), "backspace:", "backspace:", ...typed("y milk")],
+    wanted: LETTERS,
+    only: "android",
+  },
+  {
+    name: "edit takes a hardware Return and Backspace once",
+    field: "edit",
+    steps: [
+      ...typed("Buy"),
+      "press:Enter",
+      ...typed("milks"),
+      "press:Backspace",
+      ...typed("y"),
+    ],
+    wanted: "Buy<div>milky</div>",
+    read: "field.innerHTML",
+    only: "android",
   },
   {
     name: "input keeps letters typed after a submit that clears it",
@@ -399,7 +433,7 @@ async function run(test: Case): Promise<void> {
     `(() => { const { field } = typing; return ${test.read ?? "typing.read(field)"}; })()`,
   );
   const focused = await evaluate(
-    "typing.read(document.activeElement ?? typing.field)",
+    "(({ value, innerText }) => value ?? innerText)(document.activeElement ?? typing.field)",
   );
   const shown = await native();
   const faults = [
