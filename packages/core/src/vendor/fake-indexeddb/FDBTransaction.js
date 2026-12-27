@@ -4,6 +4,7 @@ import { AbortError, InvalidStateError, NotFoundError, TransactionInactiveError 
 import FakeDOMStringList from "./lib/FakeDOMStringList.js";
 import FakeEvent from "./lib/FakeEvent.js";
 import FakeEventTarget from "./lib/FakeEventTarget.js";
+import Queue from "./lib/Queue.js";
 import { queueTask } from "./lib/scheduling.js";
 const prioritizedListenerTypes = ["error", "abort", "complete"];
 // http://www.w3.org/TR/2015/REC-IndexedDB-20150108/#transaction
@@ -18,7 +19,7 @@ class FDBTransaction extends FakeEventTarget {
   _oncomplete = null;
   _onerror = null;
   _prioritizedListeners = new Map();
-  _requests = [];
+  _requests = new Queue();
   _createdIndexes = new Set();
   _createdObjectStores = new Set();
   constructor(storeNames, mode, durability, db) {
@@ -82,9 +83,8 @@ class FDBTransaction extends FakeEventTarget {
     }
 
     // Should this directly remove from _requests?
-    for (const {
-      request
-    } of this._requests) {
+    for (let i = 0; i < this._requests.length; i++) {
+      const { request } = this._requests.at(i);
       if (request.readyState !== "done") {
         request._readyState = "done"; // This will cancel execution of this request's operation
         if (request.source) {

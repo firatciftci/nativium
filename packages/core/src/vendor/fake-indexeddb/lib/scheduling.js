@@ -1,3 +1,5 @@
+import Queue from "./Queue.js";
+
 // When running within Node.js (including jsdom), we want to use setImmediate
 // (which runs immediately) rather than setTimeout (which enforces a minimum
 // delay of 1ms, and on Windows only has a resolution of 15ms or so).  jsdom
@@ -33,7 +35,7 @@ const doSetTimeout = fn => setTimeout(fn, 0);
 // transactions are marked as not active when the event loop runs. The next
 // tick queue and microtask queue run within the current event loop macrotask,
 // so they'd process database operations too quickly.
-const tasks = [];
+const tasks = new Queue();
 export const runTask = () => {
   const fn = tasks.shift();
   if (fn === undefined) return false;

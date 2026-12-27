@@ -1,3 +1,4 @@
+import type Queue from "#vendor/fake-indexeddb/lib/Queue.js";
 import type { Entry, HostDataStore, StoreOp } from "#web/data-store";
 import type { Key } from "#web/keys";
 import { nativeHost } from "#connection";
@@ -81,7 +82,7 @@ type QueuedRequest = {
 type RawTransaction = {
   _state: string;
   _started: boolean;
-  _requests: Array<QueuedRequest>;
+  _requests: Queue<QueuedRequest>;
   _rollbackLog: Array<() => void>;
   _scope: Set<string>;
   error: { message: string } | null;
@@ -1056,7 +1057,7 @@ class Persistence {
       index < queue.length && taken < PREFETCH;
       index++
     ) {
-      const next = queue[index];
+      const next = queue.at(index);
       if (next == null || this.prefetched.has(next)) break;
       this.prefetched.add(next);
       taken++;
@@ -1429,6 +1430,15 @@ function reportEach(failure: unknown): void {
   for (const error of errors) report(error);
 }
 
+function waitingIn(transaction: RawTransaction): QueuedRequest | null {
+  const queue = transaction._requests;
+  for (let index = 0; index < queue.length; index++) {
+    const entry = queue.at(index);
+    if (entry != null && entry.request.readyState !== "done") return entry;
+  }
+  return null;
+}
+
 async function finish(
   persistence: Persistence,
   transaction: RawTransaction,
@@ -1471,7 +1481,7 @@ Object.assign(IDBTransaction.prototype, {
     if (
       held.has(this) &&
       this._state !== "finished" &&
-      this._requests.every(({ request }) => request.readyState === "done")
+      waitingIn(this) == null
     ) {
       this._started = true;
       parked.add(this);
@@ -1479,9 +1489,7 @@ Object.assign(IDBTransaction.prototype, {
     }
     const persistence = owners.get(this.db._rawDatabase);
     if (persistence != null && this._state !== "finished") {
-      const entry = this._requests.find(
-        ({ request }) => request.readyState !== "done",
-      );
+      const entry = waitingIn(this);
       if (entry != null) {
         this._started = true;
         const pending = persistence.prepare(this, entry);
