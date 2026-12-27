@@ -177,7 +177,7 @@ enum Launches {
 final class LaunchHost: SnLaunchSpec {
   private var window: WindowState?
 
-  isolated deinit {
+  func leave() {
     window?.focused.listen(self, nil)
   }
 

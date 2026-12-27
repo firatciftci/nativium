@@ -2,6 +2,7 @@ import type { LaunchFile, LaunchRecord } from "#web/launch.native";
 import { launchedFileHandle } from "#web/file-system";
 import Native from "#web/launch.native";
 import { post } from "#web/load";
+import { whenActivated } from "#web/prerender";
 import { missingArguments, report } from "./events.ts";
 import { File, FormData } from "./form-data.ts";
 import { idl, slotted } from "./idl.ts";
@@ -213,16 +214,17 @@ export function installLaunch(): Record<string, unknown> {
     enumerable: true,
     configurable: true,
   });
-  if ((top as unknown) === globalThis && Native.supported) {
-    state.off = Native.on("focused", (record) => {
-      void launched(record, true);
+  if ((top as unknown) === globalThis && Native.supported)
+    whenActivated(() => {
+      state.off = Native.on("focused", (record) => {
+        void launched(record, true);
+      });
+      state.taken = Native.take();
+      void state.taken
+        .then(async (records) => {
+          for (const record of records) await launched(record);
+        })
+        .catch(report);
     });
-    state.taken = Native.take();
-    void state.taken
-      .then(async (records) => {
-        for (const record of records) await launched(record);
-      })
-      .catch(report);
-  }
   return { LaunchParams, LaunchQueue };
 }

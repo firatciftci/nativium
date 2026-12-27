@@ -856,6 +856,7 @@ final class NativeModules {
     for (object, _) in objects.values { try? (object as? NativeViewInstance)?.close() }
     views = [:]
     observers.removeAllObjects()
+    instance(LaunchHost.self)?.leave()
     host = nil
     isLeaving = true
   }
