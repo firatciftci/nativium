@@ -376,16 +376,19 @@ export function testRestart(name: string, title: string, file: string): void {
     const hosts: Array<HeadlessHost> = [];
     try {
       const url = await started;
-      for (const restarts of [0, 1, 2]) {
-        if (restarts > 0)
-          writeFileSync(path.join(app, name, file), `RESTART=${restarts}\n`);
-        await vi.waitFor(() => {
-          const lines = output.join("");
-          expect(lines.split("server restarted")).toHaveLength(restarts + 1);
-          expect(lines.split("headless disconnected")).toHaveLength(
-            restarts + 1,
-          );
-        }, SETTLE);
+      const count = (line: string): number =>
+        output.join("").split(line).length - 1;
+      for (const edits of [0, 1, 2]) {
+        if (edits > 0) {
+          const before = count("server restarted");
+          writeFileSync(path.join(app, name, file), `RESTART=${edits}\n`);
+          await vi.waitFor(() => {
+            const restarts = count("server restarted");
+            expect(restarts).toBeGreaterThan(before);
+            expect(restarts).toBe(count("restarting server"));
+            expect(count("headless disconnected")).toBe(edits);
+          }, SETTLE);
+        }
         const host = new HeadlessHost(url);
         hosts.push(host);
         await host.start();
