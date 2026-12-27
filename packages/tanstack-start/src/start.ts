@@ -15,6 +15,7 @@ type Route = {
   };
 };
 type Router = {
+  basepath: string;
   getMatchedRoutes: (pathname: string) => [unknown, unknown, Route | undefined];
   invalidate: () => Promise<void>;
   routesById: Record<string, Route>;
@@ -35,6 +36,10 @@ function during<Args extends Array<unknown>, Result>(
       running[phase] = false;
     }
   };
+}
+
+function isPage({ lazyFn, options }: Route): boolean {
+  return options.component != null || lazyFn != null;
 }
 
 function markLoaders({ routesById }: Router): void {
@@ -97,10 +102,15 @@ export async function startTanStack(): Promise<void> {
     headers: /^x-tss-/u,
     page: ({ pathname }) => {
       const route = router?.getMatchedRoutes(pathname)[2];
-      return route?.options.component == null && route?.lazyFn == null
-        ? null
-        : route.fullPath;
+      return route != null && isPage(route) ? route.fullPath : null;
     },
+    pages: () =>
+      Object.values(router?.routesById ?? {})
+        .filter((route) => isPage(route))
+        .map(
+          ({ fullPath }) =>
+            (router?.basepath ?? "").replace(/\/$/u, "") + fullPath,
+        ),
     refresh: async () => router?.invalidate(),
   });
   createRoot(document).render(createElement(StartClient));

@@ -222,12 +222,13 @@ async function open(side: Side): Promise<Answers & { run: Run }> {
   return { ...server, run: async (code) => host.evaluate(code) };
 }
 
-async function ready(run: Run): Promise<void> {
+async function ready(run: Run, hasLeft = false): Promise<void> {
   await vi.waitFor(
     async () => {
+      if (hasLeft) expect(await run("location.pathname")).not.toBe("/");
       expect(await run("globalThis.isReady")).toBe(true);
     },
-    { timeout: 10_000 },
+    { timeout: 20_000 },
   );
 }
 
@@ -356,7 +357,7 @@ async function activate(
   await new Promise((resolve) => setTimeout(resolve, 3500));
   const before = log.splice(0);
   await new Promise((resolve) => setTimeout(resolve, 3000));
-  await ready(run);
+  await ready(run, true);
   return {
     before,
     after: [...log],

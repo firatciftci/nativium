@@ -11,7 +11,7 @@ import { serveWebBuild } from "./web-builds.ts";
 
 type Run = (code: string) => Promise<unknown>;
 type Own = { status: number; heading: string; policy?: string };
-type Mode = "up" | "hung";
+type Mode = "up" | "hung" | "gone";
 
 const APPS = ["next", "nuxt", "react-router", "sveltekit", "tanstack-start"];
 const OWN: Record<string, Own> = {
@@ -42,12 +42,26 @@ function ownPage(heading: string): string {
 <script>document.querySelector(".note").textContent = "Its script ran at " + location.pathname + " and found " + document.querySelector(".card").shadowRoot?.textContent;</script>`;
 }
 
+const CLOSED = "script-src-attr 'none'";
+const HELD = `(() => {
+  globalThis.held = "";
+  addEventListener("securitypolicyviolation", ({ originalPolicy }) => {
+    held = originalPolicy;
+  });
+  document.body.insertAdjacentHTML("beforeend", '<button class="probe" onclick=""></button>');
+  document.querySelector(".probe").click();
+})()`;
+
 function didAnswer(
   key: string,
   request: IncomingMessage,
   response: ServerResponse,
   mode: Mode,
 ): boolean {
+  if (mode === "gone" && key === "GET /own") {
+    response.setHeader("content-security-policy", CLOSED);
+    return false;
+  }
   if (mode === "hung" && request.headers["sec-fetch-dest"] === "document")
     return true;
   const own = OWN[key];
@@ -218,6 +232,16 @@ it.for(picked === "all" ? APPS : [picked])(
       }
 
       const relaunched = await openApp();
+      await relaunched.run(goTo("/own"));
+      await shows(relaunched.run, "The server's page");
+      server.mode = "gone";
+      await relaunched.relaunch();
+      await shows(relaunched.run, "Not found");
+      await relaunched.run(HELD);
+      await vi.waitFor(async () => {
+        expect(await relaunched.run("held")).toBe(CLOSED);
+      }, SETTLE);
+      server.mode = "up";
       await relaunched.run(goTo("/own"));
       await shows(relaunched.run, "The server's page");
       server.mode = "hung";

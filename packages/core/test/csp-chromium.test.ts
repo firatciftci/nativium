@@ -139,6 +139,17 @@ it("checks scripts against script-src like Chromium", async () => {
   await compare("scripts");
 });
 
+it.each([
+  "script-src 'nonce-abc' 'strict-dynamic'",
+  "script-src 'self' 'unsafe-inline' 'nonce-abc' 'strict-dynamic' https:",
+  "script-src 'nonce-abc'",
+])(
+  "checks the scripts that a script adds under %s like Chromium",
+  async (csp) => {
+    await compare("dynamic", { csp });
+  },
+);
+
 it("checks fetch, XMLHttpRequest, and WebSocket against connect-src like Chromium", async () => {
   await compare("connect");
 });

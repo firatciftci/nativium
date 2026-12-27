@@ -243,6 +243,7 @@ function isAllowed(
       element,
       nonce,
       isSpeculationRules: type === "speculationrules",
+      isParserInserted: isParserInserted(element),
     });
   if (
     type === "importmap" ||

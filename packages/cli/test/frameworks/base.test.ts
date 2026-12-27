@@ -13,6 +13,7 @@ import {
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { prerender } from "#prerender";
+import { inFrontOf, passOn } from "./front.ts";
 import {
   devServer,
   rendersWithoutOrigin,
@@ -41,6 +42,12 @@ const NEXT_SLASH = write({
   "next.config.mjs":
     'export default { basePath: "/shop", trailingSlash: true };\n',
 });
+const POLICY = { "content-security-policy": "script-src-attr 'none'" };
+const HANDLER = `(() => {
+  document.body.insertAdjacentHTML("beforeend", '<b class="probe" onclick="globalThis.didRun = true"></b>');
+  document.querySelector(".probe").click();
+  return globalThis.didRun === true;
+})()`;
 const PICTURE =
   '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"></svg>';
 const NESTED = PICTURE.replace("24", "48");
@@ -379,14 +386,35 @@ describe.for(Object.entries(CASES))(
         });
         await rendersWithoutOrigin(native, title);
         const main = path.join(native, "main.js");
-        const code = readFileSync(main, "utf8");
-        writeFileSync(main, code.replace(`globalThis.${ROUTES} = `, "void "));
-        const { responses } = await prerender(
-          { root: folder, outDir: native, hooks: undefined },
-          async () => ({ url: origin, close: async () => {} }),
+        const script = readFileSync(main, "utf8").replace(
+          `globalThis.${ROUTES} = `,
+          "void ",
         );
-        expect(Object.keys(responses)).not.toContain("/");
-        expect(asked).not.toContain("/");
+        writeFileSync(main, script);
+        const front = await inFrontOf(origin, (_, request, response) => {
+          passOn(request, response, origin, {
+            added: (type) => (type.includes("html") ? POLICY : {}),
+          });
+          return true;
+        });
+        try {
+          const routes = await prerender(
+            { root: folder, outDir: native, hooks: undefined },
+            async () => ({ url: front.origin, close: async () => {} }),
+          );
+          expect(Object.keys(routes.responses)).not.toContain("/");
+          expect(asked).not.toContain("/");
+          writeFileSync(
+            main,
+            `globalThis.${ROUTES} = ${JSON.stringify(routes)};\n${script}`,
+          );
+          await open(front.origin, main, async (run) => {
+            await shows(run, "/shop/", title);
+            expect(await run(HANDLER)).toBe(name === "react");
+          });
+        } finally {
+          front.close();
+        }
       });
     }, 600_000);
   },

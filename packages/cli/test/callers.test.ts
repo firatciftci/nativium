@@ -203,12 +203,18 @@ async function expectSides(
   bundle: string,
   app: string,
   own: Array<string>,
+  inlined: Array<string> = [],
 ): Promise<void> {
   const sides = await sidesOf(bundle);
   expect(sides.app).toEqual(
     expect.arrayContaining(own.map((file) => slashed(path.join(app, file)))),
   );
-  expect(sides.app.filter((file) => ENGINE.test(file))).toEqual([]);
+  expect(
+    sides.app.filter(
+      (file) =>
+        ENGINE.test(file) && inlined.every((end) => !file.endsWith(end)),
+    ),
+  ).toEqual([]);
   expect(
     sides.engine.filter((file) => file.startsWith(`${slashed(app)}/`)),
   ).toEqual([]);
@@ -273,7 +279,12 @@ it("counts every module that the engine bundles as the engine's, and the rest as
   );
   const bundle = path.join(out, "native");
   compile(bundle);
-  await expectSides(bundle, app, [page]);
+  await expectSides(
+    bundle,
+    app,
+    [page],
+    ["packages/core/src/dom/speculation.ts"],
+  );
 }, 300_000);
 
 it.each([

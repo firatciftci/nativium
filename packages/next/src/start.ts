@@ -1,6 +1,7 @@
 import { serverData } from "@nativium/core/integration";
 import {
   didShowServerPage,
+  holdTo,
   loadAppPage,
   showPage,
 } from "@nativium/core/internal/navigation";
@@ -50,9 +51,16 @@ type Runtime = {
   };
   functions: { loadRouteManifest?: () => Promise<boolean> | null };
 };
+type Policies = Parameters<typeof holdTo>[0];
 type Found =
-  | { kind: "page"; url: URL; document: Document; data: NextData }
-  | { kind: "app"; url: URL }
+  | {
+      kind: "page";
+      url: URL;
+      document: Document;
+      data: NextData;
+      policies: Policies;
+    }
+  | { kind: "app"; url: URL; policies: Policies }
   | { kind: "other"; url: URL; page: Parameters<typeof showPage>[0] }
   | { kind: "outside"; url: URL }
   | { kind: "nothing" };
@@ -63,7 +71,12 @@ const FLIGHT = "text/x-component";
 const FLIGHT_QUERY = "_rsc";
 const NO_STORE = "no-store";
 const KEPT_FOR_LAUNCH = "private, stale-while-revalidate=31536000";
-const KEPT_HEADERS = ["content-security-policy", "content-type", "vary"];
+const KEPT_HEADERS = [
+  "content-security-policy",
+  "content-security-policy-report-only",
+  "content-type",
+  "vary",
+];
 const GENERATED =
   'script[type="module"], link[rel="modulepreload"], link[data-vite-dev-id], link[href*="/_next/static/"]';
 const SCRIPT_TYPES = new Set(["", "text/javascript", "application/javascript"]);
@@ -195,13 +208,13 @@ async function find(
   );
   if (page.kind === "outside") return { kind: "outside", url: page.url };
   if (page.kind !== "engine") return { kind: "nothing" };
-  const { url } = page;
-  if (shown.isApp) return { kind: "app", url };
+  const { url, policies } = page;
+  if (shown.isApp) return { kind: "app", url, policies };
   const document = parsed(page.markup);
   const data = dataOf(document);
   return data == null
     ? { kind: "other", url, page }
-    : { kind: "page", url, document, data };
+    : { kind: "page", url, document, data, policies };
 }
 
 function refuseOtherOrigins(): void {
@@ -330,6 +343,7 @@ export async function start({
     return;
   }
   if (found.kind !== "nothing") moveTo(found.url);
+  if (found.kind === "app" || found.kind === "page") holdTo(found.policies);
   if (found.kind === "app") {
     await app?.();
     return;
@@ -459,16 +473,25 @@ function pagesRouterPageOf(url: URL, base: string): string | null {
   );
 }
 
-export async function pageOf(url: URL, base: string): Promise<string | null> {
-  const segments = segmentsOf(url, base);
-  if (segments == null) return null;
+async function appRoutes(): Promise<Array<Route>> {
   const runtime = Reflect.get(
     globalThis,
     Symbol.for("vinext.navigationRuntime"),
   ) as Runtime | undefined;
   await runtime?.functions.loadRouteManifest?.();
-  return patternFor(
-    segments,
-    runtime?.bootstrap.routeManifest?.segmentGraph.routes.values() ?? [],
-  );
+  return [
+    ...(runtime?.bootstrap.routeManifest?.segmentGraph.routes.values() ?? []),
+  ];
+}
+
+export async function pageOf(url: URL, base: string): Promise<string | null> {
+  const segments = segmentsOf(url, base);
+  return segments == null ? null : patternFor(segments, await appRoutes());
+}
+
+export async function pagesOf(base: string): Promise<Array<string>> {
+  const routes = await appRoutes();
+  return routes
+    .filter(({ pageId }) => pageId != null)
+    .map(({ patternParts }) => `${base}/${patternParts.join("/")}`);
 }

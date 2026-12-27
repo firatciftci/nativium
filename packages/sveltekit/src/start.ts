@@ -7,7 +7,13 @@ import {
   isAppAnswer,
 } from "@nativium/core/internal/navigation";
 import type { Attributes, Template } from "./template.ts";
-import { DATA_TYPES, isData, servePrefetches } from "./data.ts";
+import {
+  DATA_TYPES,
+  dataURL,
+  isData,
+  pageOf,
+  servePrefetches,
+} from "./data.ts";
 
 type Payload = {
   base: string;
@@ -44,7 +50,7 @@ type Forms = { deserialize: (text: string) => unknown };
 export type Kit = {
   init: (payload: Payload) => void;
   start: (app: unknown, target: unknown) => Promise<void>;
-  app: () => Promise<unknown>;
+  app: () => Promise<{ dictionary: Record<string, unknown> }>;
   client: () => Promise<Client>;
   state: () => Promise<State>;
   forms: () => Promise<Forms>;
@@ -185,6 +191,11 @@ export async function startKit(kit: Kit, payload: Payload): Promise<void> {
       const intent = await client.get_navigation_intent(url, false);
       return intent?.route.id ?? null;
     },
+    pages: async () => {
+      const { dictionary } = await kit.app();
+      return Object.keys(dictionary).map((id) => pageOf(id, payload.base));
+    },
+    pageData: (page) => dataURL(page).pathname,
     version: payload.version,
     refresh: async () => {
       await ready.promise;

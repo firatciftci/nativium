@@ -822,6 +822,7 @@ export type InlineCheck = {
   nonce?: string;
   isNavigation?: boolean;
   isSpeculationRules?: boolean;
+  isParserInserted?: boolean;
 };
 
 function isInlineAllowed(
@@ -841,6 +842,12 @@ function isInlineAllowed(
   if (
     check.isSpeculationRules === true &&
     hasKeyword(directive, "'inline-speculation-rules'")
+  )
+    return true;
+  if (
+    isScript &&
+    check.isParserInserted === false &&
+    hasKeyword(directive, "'strict-dynamic'")
   )
     return true;
   if (!isAttribute && hasAllowedNonce(directive, check.nonce ?? ""))

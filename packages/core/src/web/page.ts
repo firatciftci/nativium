@@ -1,4 +1,5 @@
-import type { Disposition, Policy } from "./csp.ts";
+import { parse } from "parse5";
+import type { DeclaredPolicy, Disposition, Policy } from "./csp.ts";
 import { internalFetch, parsePolicies } from "./csp.ts";
 import { receivedHeaders, redirectTargetOf } from "./fetch.ts";
 
@@ -88,6 +89,30 @@ function policiesOf(headers: Headers): Array<Policy> {
   return POLICY_HEADERS.flatMap(([name, disposition]) =>
     parsePolicies(headers.get(name) ?? "", disposition, false),
   );
+}
+
+export function servedPolicies(
+  headers: Headers,
+  markup = "",
+): Array<DeclaredPolicy> {
+  const served: Array<DeclaredPolicy> = [];
+  for (const [name, disposition] of POLICY_HEADERS) {
+    const text = headers.get(name);
+    if (text != null) served.push({ text, disposition });
+  }
+  if (!/content-security-policy/iu.test(markup)) return served;
+  const root = parse(markup).childNodes.find((node) => "tagName" in node);
+  const head = root?.childNodes.find((node) => node.nodeName === "head");
+  const nodes = head != null && "childNodes" in head ? head.childNodes : [];
+  for (const node of nodes) {
+    if (!("attrs" in node) || node.nodeName !== "meta") continue;
+    const values = new Map(node.attrs.map(({ name, value }) => [name, value]));
+    const equiv = values.get("http-equiv")?.toLowerCase();
+    const text = values.get("content");
+    if (equiv === "content-security-policy" && text != null)
+      served.push({ text, disposition: "enforce", isMeta: true });
+  }
+  return served;
 }
 
 async function shownMarkup(url: URL, response: Response): Promise<string> {

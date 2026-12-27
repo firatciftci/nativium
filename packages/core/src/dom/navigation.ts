@@ -72,6 +72,7 @@ import {
   registration,
 } from "./realms.ts";
 import { canNavigateTop, sandboxOf, sandboxWithin } from "./sandbox.ts";
+import { startPolicies } from "./server-policies.ts";
 import {
   dropPrefetched,
   dropPrerendered,
@@ -2116,6 +2117,10 @@ function depart(
   );
   carry("transition", carryTransition(viewTransition));
   carry("answer", answer?.isCarried === true ? JSON.stringify(answer) : null);
+  carry(
+    "policies",
+    answer?.policies == null ? null : JSON.stringify(answer.policies),
+  );
   hideLeaving(owner.host.document(), (event) => {
     owner.host.fire(event);
   });
@@ -2896,11 +2901,13 @@ export function installNavigation(): void {
   };
 }
 
-function carry(key: "transition" | "answer", text: string | null): void {
+type Carried = "transition" | "answer" | "policies";
+
+function carry(key: Carried, text: string | null): void {
   if (Storage.supported) Storage.setSession(SESSION_HISTORY, key, text);
 }
 
-function carried(key: "transition" | "answer"): string | null {
+function carried(key: Carried): string | null {
   if (!Storage.supported) return null;
   const text = Storage.session(SESSION_HISTORY)[key] ?? null;
   if (text != null) carry(key, null);
@@ -2923,6 +2930,12 @@ function reveal(): void {
 function startSession(isPrivate: boolean): void {
   session.isPrivate = isPrivate;
   session.load(initialURL());
+  startPolicies(
+    session.current.url.pathname,
+    isPrivate
+      ? null
+      : (JSON.parse(carried("policies") ?? "null") as Answer["policies"]),
+  );
   if (!isPrivate) reveal();
   const { type } = session.activation;
   const { scroll, scrollRestoration } = session.current;

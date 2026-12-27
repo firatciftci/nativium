@@ -2,7 +2,7 @@ import type { Sandbox } from "#dom/sandbox";
 import type { Recorded } from "#routes";
 import { isDevelopment } from "#dev/state";
 import { isOpaque, sandboxWithin } from "#dom/sandbox";
-import type { Policy, PolicyList } from "./csp.ts";
+import type { DeclaredPolicy, Policy, PolicyList } from "./csp.ts";
 import type { BodyInit as EngineBody } from "./fetch.ts";
 import type { Fetcher, ServedPage } from "./page.ts";
 import {
@@ -28,7 +28,14 @@ import {
   setUserAgentHeader,
 } from "./fetch.ts";
 import { logError } from "./messaging.ts";
-import { essenceOf, follow, isLocalURL, loadPage, markupOf } from "./page.ts";
+import {
+  essenceOf,
+  follow,
+  isLocalURL,
+  loadPage,
+  markupOf,
+  servedPolicies,
+} from "./page.ts";
 import {
   isModuleType,
   scriptRefusal,
@@ -350,6 +357,7 @@ export type Answer = Recorded & {
   url: string;
   isShown: boolean;
   isCarried: boolean;
+  policies: Array<DeclaredPolicy> | null;
 };
 
 export type Landing =
@@ -531,6 +539,8 @@ async function landed(
       body: text,
       isShown,
       isCarried: answers.isRead || isShown || (isPost && answers.isFormRead),
+      policies:
+        isShown || answers.isRead ? null : servedPolicies(headers, markup),
     },
     isAnswered: true,
   };
@@ -711,6 +721,33 @@ export async function loadSubresource({
   }
   logError(refusal.reason);
   throw new Error(`${url} has the wrong type`);
+}
+
+export async function askForPolicies(
+  url: URL,
+): Promise<{ page: string; policies: Array<DeclaredPolicy> } | null> {
+  const origin = appOrigin();
+  const send = navigationFetch(
+    { ...elsewhere, origin },
+    AbortSignal.timeout(KNOWN_PAGE_LIMIT),
+  );
+  try {
+    const answer = await follow(
+      url,
+      null,
+      (next) => (next.origin === origin ? null : next),
+      send,
+    );
+    if (answer.kind === "stopped" || !answer.response.ok) return null;
+    const { headers, markup } = await read(answer.response);
+    if (markup == null) return null;
+    return {
+      page: answer.url.pathname,
+      policies: servedPolicies(headers, markup),
+    };
+  } catch {
+    return null;
+  }
 }
 
 type AppFetcher = (

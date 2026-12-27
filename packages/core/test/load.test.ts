@@ -202,6 +202,7 @@ it("shows an answer that the page before carried only at its own address", async
       body: "carried",
       isShown: false,
       isCarried: true,
+      policies: null,
     };
     const given: Array<globalThis.Response | null> = [];
     await loadAppPage(new URL(href), async (_, __, answer) => {

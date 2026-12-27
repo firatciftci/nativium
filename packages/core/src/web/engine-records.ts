@@ -7,6 +7,28 @@ export type RecordStore = {
   forget?: () => void;
 };
 
+const parsed: { version: number | null; records: Record<string, string> } = {
+  version: null,
+  records: {},
+};
+
+export function storedRecords(): Record<string, string> {
+  const store = nativeHost()?.cache;
+  const version = store?.version?.() ?? null;
+  if (version != null && parsed.version === version) return parsed.records;
+  let records: Record<string, string> = {};
+  const text = store?.load() ?? "";
+  try {
+    records = JSON.parse(text === "" ? "{}" : text) as Record<string, string>;
+  } catch {}
+  Object.assign(parsed, { version, records });
+  return records;
+}
+
+export function dropStoredRecords(): void {
+  Object.assign(parsed, { version: null, records: {} });
+}
+
 export const RECORDS_RETRY_DELAY = 60 * 1000;
 export const CLAIM_RETRY_DELAY = 5 * 1000;
 const MAX_SWAPS = 100;

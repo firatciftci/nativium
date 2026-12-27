@@ -1,8 +1,19 @@
 import type { HostStorage } from "./host.ts";
-import type { Recorded, Routes } from "./routes.ts";
+import type { Recorded } from "./routes.ts";
 import type { Page } from "./web/load.ts";
 import { nativeHost } from "./connection.ts";
-import { PAGE_DATA, ROUTES } from "./routes.ts";
+import { isDevelopment } from "./dev/state.ts";
+import {
+  answerPolicies,
+  checkPolicies,
+  isOnlyInPage,
+  keepPolicies,
+  recordPolicies,
+  renewed,
+} from "./dom/server-policies.ts";
+import { bundledRoutes, PAGE_DATA, PAGE_POLICIES } from "./routes.ts";
+import { exempt } from "./web/csp.ts";
+import { dropStoredRecords, storedRecords } from "./web/engine-records.ts";
 import { manualRedirect, redirectTargetOf, setResponse } from "./web/fetch.ts";
 import { appOrigin, engine, isAppAnswer } from "./web/load.ts";
 import { essenceOf } from "./web/page.ts";
@@ -18,26 +29,21 @@ type Sent = {
 };
 
 const LIMIT = 50;
+const CHECK_DELAY = 1000;
 const DENIED = new Set([401, 403]);
 const GONE = new Set([404, 410]);
 const REPLAYED =
   /^(?:cache-control|content-(?:type|security-policy(?:-report-only)?)|x-(?:content-type|frame)-options)$/iu;
 
-function bundledRoutes(): Routes | null {
-  return (Reflect.get(globalThis, ROUTES) as Routes | undefined) ?? null;
-}
-
-function parsed(store: HostStorage): Map<string, Entry | null> {
+function parsed(): Map<string, Entry | null> {
   const entries = new Map<string, Entry | null>();
-  let stored: Record<string, unknown> = {};
-  try {
-    stored = JSON.parse(store.load() || "{}") as Record<string, unknown>;
-  } catch {}
+  const stored = storedRecords();
+  dropStoredRecords();
   for (const [key, value] of Object.entries(stored)) {
     if (key.startsWith("nativium:")) continue;
     entries.set(key, null);
     try {
-      const entry = JSON.parse(String(value)) as Entry;
+      const entry = JSON.parse(value) as Entry;
       if (Array.isArray(entry.headers)) entries.set(key, entry);
     } catch {}
   }
@@ -51,6 +57,7 @@ function storedAnswers(
   entries: () => Map<string, Entry>;
   write: (key: string, entry: Entry | null) => void;
   writesElsewhere: () => number;
+  own: (run: () => void) => void;
 } {
   let known = new Map<string, Entry>();
   let seen: number | null = null;
@@ -70,12 +77,19 @@ function storedAnswers(
     if (store == null || seen === count()) return known;
     seen = count();
     known = new Map();
-    for (const [key, entry] of parsed(store))
+    for (const [key, entry] of parsed())
       if (entry?.version === version) known.set(key, entry);
       else write(key, null);
     return known;
   };
-  return { entries, write, writesElsewhere: () => count() - writes };
+  const own = (run: () => void): void => {
+    const before = count();
+    run();
+    const made = count() - before;
+    writes += made;
+    if (seen === before) seen += made;
+  };
+  return { entries, write, writesElsewhere: () => count() - writes, own };
 }
 
 function headerOf({ headers }: Recorded, wanted: string): string {
@@ -118,7 +132,8 @@ function isStorable(
   );
 }
 
-function replay({ status, headers, body }: Recorded, key: string): Response {
+function replay(recorded: Recorded, key: string): Response {
+  const { status, headers, body } = renewed(recorded);
   return setResponse(new Response(body, { status, headers }), {
     url: new URL(key, location.origin).href,
   });
@@ -168,6 +183,8 @@ export function serverData({
   types = [],
   headers: replayed,
   page,
+  pages,
+  pageData,
   version,
   refresh,
 }: {
@@ -176,6 +193,8 @@ export function serverData({
   types?: Array<string>;
   headers?: RegExp;
   page?: (url: URL) => string | null | Promise<string | null>;
+  pages?: () => Iterable<string> | Promise<Iterable<string>>;
+  pageData?: (page: URL) => string;
   version?: string;
   refresh: (url: URL) => Promise<void> | void;
 }): void {
@@ -186,13 +205,29 @@ export function serverData({
   const store = nativeHost()?.cache ?? null;
   const network = fetch;
   const current = version ?? id;
-  const { entries, write, writesElsewhere } = storedAnswers(store, current);
+  const { entries, write, writesElsewhere, own } = storedAnswers(
+    store,
+    current,
+  );
   const atStart = new Map(entries());
   const served = new Set<string>();
   const sent = new Map<string, number>();
   const answered = new Map<string, number>();
   const launch = location.href;
+  const launchPage = new URL(launch);
+  const launchData = pageData?.(launchPage) ?? null;
+  const latest: { answer: Promise<Response> | null } = { answer: null };
+  const answeredData = new Map<string, Headers>();
   let changes = 0;
+
+  const isLaunchData = (key: string): boolean =>
+    launchData != null && new URL(key, location.origin).pathname === launchData;
+
+  const handOut = (key: string, response: Response): Response => {
+    if (isLaunchData(key))
+      answerPolicies(launchPage.pathname, response.headers);
+    return response;
+  };
 
   const isShared = (key: string): boolean =>
     isForEveryone(new URL(key, location.origin));
@@ -275,11 +310,27 @@ export function serverData({
     init?: RequestInit,
   ): Promise<Sent> => {
     const turn = (sent.get(key) ?? 0) + 1;
+    const isForLaunch = turn === 1 && location.href === launch;
     sent.set(key, turn);
     const before = writesElsewhere();
     const changesBefore = changes;
-    const response = await network(input, init);
+    const answer = isForLaunch
+      ? exempt(async () => network(input, init))
+      : network(input, init);
+    if (isLaunchData(key)) latest.answer = answer;
+    const response = await answer;
     const verdict = verdictOf(key, response);
+    if (verdict === "keep" && bundle == null) {
+      const { pathname } = new URL(
+        response.url === "" ? key : response.url,
+        launch,
+      );
+      answeredData.set(pathname, response.headers);
+    }
+    if (verdict === "keep" && isLaunchData(key))
+      own(() => {
+        keepPolicies(launchPage.pathname, response.headers);
+      });
     const isKept = verdict === "keep" && isStorable(response, isShared(key));
     if (turn > (answered.get(key) ?? 0)) {
       answered.set(key, turn);
@@ -338,6 +389,42 @@ export function serverData({
     return recorded?.status === 200 ? recorded : null;
   };
 
+  const launchHeaders = async (): Promise<Headers | null> => {
+    try {
+      const answer = await latest.answer;
+      return answer?.headers ?? null;
+    } catch {
+      return null;
+    }
+  };
+
+  const dataOf = (page: string): Headers | null => {
+    for (const name of [page, `${page.replace(/\/$/u, "")}/`]) {
+      const data = pageData?.(new URL(name, launch)) ?? "";
+      const headers = answeredData.get(data);
+      if (headers != null) return headers;
+    }
+    return null;
+  };
+
+  const checkLaunch = async (): Promise<void> => {
+    const kind = await engine.pageAt(launchPage);
+    if (kind == null) return;
+    await checkPolicies({
+      url: launchPage,
+      hasParameters: kind === "parametric",
+      hasData: pageData != null,
+      headers: (await launchHeaders()) ?? new Headers(),
+    });
+  };
+
+  const checkWhenShown = (): void => {
+    setTimeout(() => {
+      if (document.querySelector("body > *") == null) checkWhenShown();
+      else void checkLaunch().catch(() => {});
+    }, CHECK_DELAY);
+  };
+
   const cached: typeof fetch = async (input, init) => {
     if (canChangeServer(input, init)) {
       engine.changed();
@@ -355,10 +442,11 @@ export function serverData({
       void revalidate(key, shown, input, { ...init, signal: null }).catch(
         () => {},
       );
-      return replay(shown, key);
+      return handOut(key, replay(shown, key));
     }
     try {
-      const { response, isKept, keep } = await send(key, input, init);
+      const { response, verdict, isKept, keep } = await send(key, input, init);
+      if (verdict === "keep") handOut(key, response);
       if (!isKept) return response;
       void response
         .clone()
@@ -373,9 +461,25 @@ export function serverData({
         (error instanceof Error && error.name === "AbortError")
       )
         throw error;
-      return withoutServer(fallback, key, cached, input, init);
+      const answer = await withoutServer(fallback, key, cached, input, init);
+      return answer.type === "opaqueredirect" ? answer : handOut(key, answer);
     }
   };
 
   Object.assign(globalThis, { fetch: cached });
+  if (bundle != null && isOnlyInPage(launchPage.pathname)) checkWhenShown();
+  if (bundle != null || pages == null) return;
+  Reflect.set(globalThis, PAGE_POLICIES, async () => {
+    const fixed = [...(await pages())].filter(
+      (pattern) => kindOf(pattern) === "fixed",
+    );
+    return JSON.stringify(
+      await recordPolicies(fixed, {
+        page: launchPage.pathname,
+        hasData: pageData != null,
+        dataOf,
+      }),
+    );
+  });
+  if (isDevelopment()) checkWhenShown();
 }

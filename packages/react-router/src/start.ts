@@ -81,6 +81,20 @@ function App({
   );
 }
 
+function addressOf(
+  id: string,
+  routes: Manifest["routes"],
+  basename: string,
+): string {
+  const parts: Array<string> = [];
+  let route = routes[id];
+  while (route != null) {
+    parts.unshift(route.path ?? "");
+    route = route.parentId == null ? undefined : routes[route.parentId];
+  }
+  return `/${[basename, ...parts].join("/").split("/").filter(Boolean).join("/")}`;
+}
+
 export async function startReactRouter(
   modules: Modules,
   { manifest, pages, basename, ssr: isServerRendered, future }: Payload,
@@ -185,6 +199,9 @@ export async function startReactRouter(
         ? found.map(({ route }) => route.path ?? "").join("/")
         : null;
     },
+    pages: () => pages.map((id) => addressOf(id, manifest.routes, basename)),
+    pageData: ({ pathname }) =>
+      pathname.endsWith("/") ? `${pathname}_.data` : `${pathname}.data`,
     refresh: async () => router.revalidate(),
   });
   router.initialize();

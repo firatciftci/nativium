@@ -36,7 +36,11 @@ function pageTest(base: string): string {
 const pageOf = ({ pathname }) =>
   pathname.startsWith(base)
     ? (window.useNuxtApp?.().$router?.resolve(\`/\${pathname.slice(base.length)}\`).matched?.at(-1)?.path ?? null)
-    : null;`;
+    : null;
+const pages = () =>
+  (window.useNuxtApp?.().$router?.getRoutes() ?? []).map(
+    ({ path }) => base + path.slice(1),
+  );`;
 }
 
 function entryPlugin(entry: string, setup: () => string): Plugin {
@@ -107,6 +111,7 @@ export default defineNuxtModule<Options>({
         };
         return [
           'import { serverData } from "@nativium/core/integration";',
+          `if (location.pathname === "/") history.replaceState(history.state, "", ${JSON.stringify(app.baseURL)} + location.search + location.hash);`,
           `window.__NUXT__ = ${JSON.stringify(payload)};`,
           `const root = document.createElement(${JSON.stringify(app.rootTag)});`,
           `root.id = ${JSON.stringify(app.rootAttrs.id ?? "__nuxt")};`,
@@ -116,6 +121,7 @@ export default defineNuxtModule<Options>({
           "serverData({",
           "  match: isPageData,",
           "  page: pageOf,",
+          "  pages,",
           '  types: ["application/json"],',
           '  refresh: () => root.__vue_app__?.$nuxt.hooks.callHookParallel("app:data:refresh"),',
           "});",

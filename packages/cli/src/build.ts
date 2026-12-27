@@ -499,7 +499,7 @@ async function bundle(
   if (start != null)
     prepend(
       main,
-      `globalThis.${ROUTES} = ${JSON.stringify(await prerender(built, start))};`,
+      `globalThis.${ROUTES} = ${JSON.stringify(await prerender(built, start, origin))};`,
     );
   appendFileSync(main, '\n;globalThis[Symbol.for("nativium.started")]?.();\n');
   removeUnlinked(bundle, linked.families);

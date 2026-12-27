@@ -15,7 +15,7 @@ it.for(["next", "nuxt", "react-router", "sveltekit", "tanstack-start"])(
     const front = await inFrontOf(origin, (key, request, response) => {
       const isDocument = request.headers["sec-fetch-dest"] === "document";
       if (!isDocument || key !== "GET /fallback") return false;
-      passOn(request, response, origin, "/");
+      passOn(request, response, origin, { address: "/" });
       return true;
     });
     const host = new HeadlessHost(front.origin, {

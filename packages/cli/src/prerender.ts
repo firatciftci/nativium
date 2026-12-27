@@ -1,7 +1,7 @@
 import type { Recorded, Routes } from "@nativium/core/internal/build";
 import type { Build, Origin } from "@nativium/vite/integration";
 import type { IncomingMessage } from "node:http";
-import { PAGE_DATA } from "@nativium/core/internal/build";
+import { PAGE_DATA, PAGE_POLICIES } from "@nativium/core/internal/build";
 import { HeadlessHost } from "@nativium/core/internal/dev";
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
@@ -23,6 +23,7 @@ const HOP = new Set([
 ]);
 const RECORDED = new Set([200, 202]);
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
+const POLICY = /^content-security-policy(?:-report-only)?$/u;
 const IDLE = 500;
 const LIMIT = 30_000;
 const TICK = 25;
@@ -35,13 +36,17 @@ function ownPath(address: string, { url }: Response): string | null {
   return URL.parse(own, url)?.href === next.href ? own : null;
 }
 
-function headersOf(answer: Response): Array<[string, string]> {
-  return [...answer.headers]
-    .filter(([name]) => !HOP.has(name))
-    .map(([name, value]) => [
-      name,
-      name === "location" ? (ownPath(value, answer) ?? value) : value,
-    ]);
+function headersOf(
+  answer: Response,
+  readdress: (text: string) => string,
+): Array<[string, string]> {
+  const kept: Array<[string, string]> = [];
+  for (const [name, value] of answer.headers) {
+    if (HOP.has(name)) continue;
+    if (name === "location") kept.push([name, ownPath(value, answer) ?? value]);
+    else kept.push([name, POLICY.test(name) ? readdress(value) : value]);
+  }
+  return kept;
 }
 
 function recordOf(
@@ -114,9 +119,36 @@ function keepFile(folder: string, answer: Response, body: Buffer): void {
   writeFileSync(file, body);
 }
 
+function readdressed(from: URL, to: URL): (text: string) => string {
+  const host = from.host.replaceAll(/[.[\]]/gu, String.raw`\$&`);
+  const address = new RegExp(
+    String.raw`(?<![\w.-])(?:(http|ws)s?://)?${host}(?!\d)`,
+    "giu",
+  );
+  return (text) =>
+    text.replaceAll(address, (_, scheme: string | undefined) =>
+      scheme == null
+        ? to.host
+        : `${to.protocol.replace("http", () => scheme.toLowerCase())}//${to.host}`,
+    );
+}
+
+function policiesIn(recorded: string): NonNullable<Routes["policies"]> {
+  const { policies, unknown } = JSON.parse(recorded) as {
+    policies: NonNullable<Routes["policies"]>;
+    unknown: Array<string>;
+  };
+  if (unknown.length > 0)
+    console.warn(
+      `The build got no page from the server at ${unknown.map((page) => `'${page}'`).join(", ")}, so the app can't know the Content-Security-Policy there before it asks. Set the policy in the Vite config, which always applies.`,
+    );
+  return policies;
+}
+
 export async function prerender(
   build: Build,
   start: (build: Build) => Promise<Origin>,
+  appOrigin?: string,
 ): Promise<Routes> {
   const main = path.join(build.outDir, "main.js");
   const id = createHash("sha256")
@@ -138,6 +170,7 @@ export async function prerender(
   };
   const origin = await start(build);
   const target = new URL(origin.url).origin;
+  const readdress = readdressed(new URL(target), new URL(appOrigin ?? target));
   const traffic = { pending: 0, last: 0, own: "" };
   const proxy = createServer((request, response) => {
     traffic.pending += 1;
@@ -162,7 +195,7 @@ export async function prerender(
           redirect: "manual",
         });
         const body = Buffer.from(await answer.arrayBuffer());
-        const kept = headersOf(answer);
+        const kept = headersOf(answer, readdress);
         if (request.method === "GET") record(route, answer, kept, body);
         response.writeHead(answer.status, kept);
         response.end(body);
@@ -183,6 +216,7 @@ export async function prerender(
     address == null || typeof address === "string" ? 0 : address.port;
   traffic.own = `http://127.0.0.1:${port}`;
   const host = new HeadlessHost(`${traffic.own}/`, { script: main });
+  let policies: Routes["policies"];
   try {
     await host.start();
     const begun = Date.now();
@@ -201,11 +235,19 @@ export async function prerender(
       quiet = isBusy ? 0 : quiet + next.idle - usage.idle;
       usage = next;
     }
+    const recorded = (await host.evaluate(
+      `globalThis.${PAGE_POLICIES}?.()`,
+    )) as string | undefined;
+    if (recorded != null) policies = policiesIn(readdress(recorded));
   } finally {
     host.close();
     proxy.closeAllConnections();
     await new Promise((resolve) => proxy.close(resolve));
     await origin.close();
   }
-  return { id, responses: shownFrom(answers, asked) };
+  return {
+    id,
+    ...(policies != null && { policies }),
+    responses: shownFrom(answers, asked),
+  };
 }

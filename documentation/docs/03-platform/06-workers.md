@@ -64,7 +64,7 @@ export default defineConfig({
 });
 ```
 
-If your framework sets response headers in server code, for example with SvelteKit's `setHeaders`, declare them in the Vite config as well. Nativium can't see headers set in server code.
+If your framework sets response headers in server code, for example with SvelteKit's `setHeaders`, declare them in the Vite config as well. Nativium doesn't read these two headers from your server.
 
 In an isolated app, `crossOriginIsolated` is `true`, and `postMessage()` shares a `SharedArrayBuffer` with a worker instead of copying it. Without the headers, `SharedArrayBuffer` is `undefined`, as it is in Chromium.
 

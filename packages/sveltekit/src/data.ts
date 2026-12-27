@@ -16,7 +16,12 @@ function dataKey(input: RequestInfo | URL, init?: RequestInit): string | null {
   return isData(url) ? url.href : null;
 }
 
-function dataURL(page: URL): URL {
+export function pageOf(id: string, base: string): string {
+  const page = base + id.replaceAll(/\/\([^/]+\)/gu, "");
+  return page === "" ? "/" : page;
+}
+
+export function dataURL(page: URL): URL {
   const url = new URL(page);
   url.hash = "";
   url.pathname = url.pathname.endsWith(".html")

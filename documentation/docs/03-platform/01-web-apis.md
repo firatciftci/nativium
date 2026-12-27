@@ -166,6 +166,24 @@ navigation.addEventListener("navigateerror", () => {
 
 When a page your build knows redirects only on the server, such as `/dashboard` to `/login` for someone who's signed out, the app doesn't see that redirect. Check the sign-in state when the page loads its data.
 
+### Content security policies
+
+The app holds its pages to the `Content-Security-Policy` and `Content-Security-Policy-Report-Only` headers in your Vite config: `server.headers` in development and `preview.headers` in a release build. They always apply, to every page.
+
+If your framework's server sends a policy, the app holds the page to that one too, as a browser does with two headers. With Astro and the Next.js Pages Router, the app gets each page's HTML, and the policy with it. With the other frameworks, it shows a page without asking for the HTML, so the policy comes from one of these places:
+
+- For a page without parameters, the release build asks your server for the HTML and records its policy. If the policy comes only with the HTML, the app asks for it again at each start, after the first page is displayed, and uses a new one from the next start on.
+- With the Next.js App Router, React Router, and SvelteKit, the app also reads the policy from the response with the page's data, if your server sends the same header with every response. That also covers a page with parameters, such as `/posts/[id]`. If the policy changes on your server, the app uses the new one from the next start on.
+- After a full page load that your server answered, the policy of that response applies.
+
+A page with parameters runs without a policy that your server sends only with HTML. So does a page whose HTML the build can't get, such as one that redirects to a sign-in. In development, the console warns about the first, and `nativium build` warns about the second. The build also can't see a policy that a CDN or a proxy in front of your server adds. To cover all of these, set the policy in your Vite config.
+
+If your server puts its own address into the policy, the build records your app's origin in its place.
+
+In development, the app asks your server for the page's HTML after it starts, and applies the policy from the next reload on.
+
+If a recorded policy has a nonce, the app replaces it with a new random one at each start.
+
 ### Sign-in popups and redirects
 
 OAuth and OpenID Connect sign-ins work in a popup or with a redirect, as they do in a browser. When the app opens a page on another origin, the system's sign-in browser displays it if the query includes both a `client_id` and a `redirect_uri` that points to the app's origin.

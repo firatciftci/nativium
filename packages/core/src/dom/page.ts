@@ -15,6 +15,7 @@ import { servePolicies } from "./csp.ts";
 import { isServerEntry, settleServerEntry } from "./navigation.ts";
 import { setSandbox } from "./sandbox.ts";
 import { holdScripts, replaceScript } from "./script.ts";
+import { holdTo } from "./server-policies.ts";
 
 type Parsed = DefaultTreeAdapterMap["element"];
 
@@ -65,7 +66,7 @@ export function showPage(
   replacementFor: (script: SNElement) => Replacement | null,
 ): void {
   setSandbox(document, sandbox);
-  servePolicies(policies);
+  servePolicies(policies, { isNewPage: true });
   inserting(() => {
     holdScripts(() => {
       writePage(markup);
@@ -92,7 +93,10 @@ export async function didShowServerPage(
     return false;
   }
   settleServerEntry(page.url, isShown);
-  if (!isShown) return false;
+  if (!isShown) {
+    holdTo(page.policies);
+    return false;
+  }
   engine.isServerPage = true;
   engine.pageAt = () => null;
   showPage(page, () => null);

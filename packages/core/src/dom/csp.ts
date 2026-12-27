@@ -41,7 +41,7 @@ const lists = new WeakMap<SNDocument, PolicyList>();
 const metas = watchElements("meta");
 const applied = new WeakSet<SNElement>();
 const inserted = { metas: new Set<SNElement>(), isRescan: true };
-const state = { declared: DECLARED_POLICIES };
+const state = { declared: DECLARED_POLICIES, served: [] as Array<Policy> };
 
 export const metaPolicies: {
   added: (owner: SNDocument, policies: Array<Policy>) => void;
@@ -87,20 +87,21 @@ export function setPolicies(
   lists.set(owner, create(owner, [...policies], self));
 }
 
-export function servePolicies(served: Array<Policy>): void {
-  const declared = declaredPolicies(state.declared);
-  const isDeclared = ({ text, disposition }: Policy): boolean =>
-    declared.some(
-      (policy) => policy.text === text && policy.disposition === disposition,
-    );
-  lists.set(
-    document,
-    create(
-      document,
-      [...declared, ...served.filter((policy) => !isDeclared(policy))],
-      null,
-    ),
+export function isDeclared({ text, disposition }: Policy): boolean {
+  return declaredPolicies(state.declared).some(
+    (policy) => policy.text === text && policy.disposition === disposition,
   );
+}
+
+export function servePolicies(
+  served: Array<Policy>,
+  { isNewPage = false }: { isNewPage?: boolean } = {},
+): void {
+  if (isNewPage) lists.delete(document);
+  const { policies } = policiesOf(document);
+  const others = policies.filter((policy) => !state.served.includes(policy));
+  state.served = served.filter((policy) => !isDeclared(policy));
+  policies.splice(0, policies.length, ...others, ...state.served);
   publishLoadPolicy();
 }
 
@@ -148,7 +149,11 @@ function applyMeta(meta: SNElement): void {
   const content = readAttribute(meta, "content");
   if (equiv !== "content-security-policy" || content == null) return;
   applied.add(meta);
-  const added = parsePolicies(content, "enforce", true);
+  const added = parsePolicies(content, "enforce", true).filter(
+    ({ text }) =>
+      owner !== document ||
+      state.served.every((policy) => !(policy.isMeta && policy.text === text)),
+  );
   policiesOf(owner).policies.push(...added);
   metaPolicies.added(owner, added);
   if (owner === document) publishLoadPolicy();
