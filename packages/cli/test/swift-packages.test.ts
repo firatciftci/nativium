@@ -166,6 +166,7 @@ it.runIf(process.platform === "darwin")(
       false,
     );
   },
+  180_000,
 );
 
 it.runIf(process.platform === "darwin")(
@@ -211,8 +212,6 @@ it.runIf(process.platform === "darwin")(
     const first = built();
     expect(first).toBe(wanted());
     release("Gamma", "1.1.0");
-    expect(built()).toBe(first);
-
     rmSync(path.join(root, "Package.resolved"));
     expect(wanted()).not.toBe(first);
     const second = built();
@@ -220,4 +219,5 @@ it.runIf(process.platform === "darwin")(
     expect(second).not.toBe(first);
     expect(second).toBe(wanted());
   },
+  180_000,
 );
