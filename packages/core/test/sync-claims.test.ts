@@ -92,6 +92,7 @@ type Handled = { type: string; tag: unknown; end: (isOk: boolean) => void };
 
 async function wake(
   local: Pick<LocalService, "kind"> & object,
+  isStarted = true,
 ): Promise<Array<Handled>> {
   vi.resetModules();
   const { localService } = await import("#web/service-worker-local");
@@ -114,7 +115,7 @@ async function wake(
       end: (isOk) => service.send(["done", id, isOk]),
     });
   });
-  service.send(["evaluated", true, false]);
+  service.send(["evaluated", isStarted, false]);
   await vi.advanceTimersByTimeAsync(0);
   return handled;
 }
@@ -191,6 +192,47 @@ it.each([true, false])(
     });
   },
 );
+
+it("a sync whose worker can't load backs off, and ends with an error after its last attempt", async () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  save(
+    SYNC,
+    JSON.stringify({
+      oneShot: [SEND],
+      periodic: [{ scope: SCOPE, tag: "news", minInterval: 0, next: 0 }],
+    }),
+  );
+  const started = Date.now();
+  for (const [index, minutes] of [5, 15].entries()) {
+    expect(await wake({ kind: "wake" }, false)).toEqual([]);
+    expect(stored(SYNC)).toEqual({
+      oneShot: [
+        { ...SEND, attempts: index + 1, next: Date.now() + minutes * 60_000 },
+      ],
+      periodic: [
+        {
+          scope: SCOPE,
+          tag: "news",
+          minInterval: 0,
+          next: started + 12 * HOUR,
+        },
+      ],
+    });
+    await vi.advanceTimersByTimeAsync(minutes * 60_000);
+  }
+  expect(errors).not.toHaveBeenCalled();
+  await wake({ kind: "wake" }, false);
+  expect(stored(SYNC)).toMatchObject({
+    oneShot: [],
+    periodic: [{ tag: "news" }],
+  });
+  expect(errors.mock.calls).toEqual([
+    [
+      "[nativium] The sync 'send' ended after 3 attempts, because the service worker of 'https://example.com/' couldn't load. Register it again to try again.",
+    ],
+  ]);
+  errors.mockRestore();
+});
 
 it("runs a sync in the page once the wake that claimed it is gone", async () => {
   save(SYNC, JSON.stringify({ oneShot: [SEND], periodic: [] }));

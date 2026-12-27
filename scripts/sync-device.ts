@@ -38,6 +38,7 @@ const app = mkdtempSync(
   path.join(root, "packages/core/test/fixtures/.dev-sync-"),
 );
 const events: Array<string> = [];
+const served = { script: "", count: 0 };
 const orders: Array<string> = [];
 const held: Array<ServerResponse> = [];
 const sockets = new Set<Duplex>();
@@ -46,12 +47,20 @@ function answer(url: string, response: ServerResponse): void {
   response.setHeader("access-control-allow-origin", "*");
   const [, kind = "", text = ""] = decodeURIComponent(url).split("/", 3);
   if (kind === "event") events.push(text);
-  if (kind === "event" && text.startsWith("send by")) held.push(response);
+  if (kind === "event" && text.startsWith("send")) held.push(response);
   else response.end(kind === "order" ? (orders.shift() ?? "") : "");
 }
 
 const server = createServer((request, response) => {
-  answer(request.url ?? "", response);
+  if (request.url !== "/served.js") {
+    answer(request.url ?? "", response);
+    return;
+  }
+  served.count += 1;
+  response.writeHead(served.script === "" ? 404 : 200, {
+    "content-type": "text/javascript",
+  });
+  response.end(served.script);
 });
 server.on("upgrade", (request, socket) => {
   const accept = createHash("sha1")
@@ -84,6 +93,11 @@ setInterval(async () => {
   const tag = await (await fetch("${url}order")).text();
   if (tag === "") return;
   if (tag.startsWith("daily")) await registerDue(tag);
+  else if (tag.startsWith("send with")) {
+    const served = await navigator.serviceWorker.register("/served.js", { scope: "/served/" });
+    while (served.active == null) await new Promise((resolve) => setTimeout(resolve, 50));
+    await served.sync.register(tag);
+  }
   else await sync.register(tag);
   await tell("registered " + tag);
 }, 250);
@@ -99,6 +113,8 @@ addEventListener("sync", (event) => event.waitUntil(run(event.tag)));
 addEventListener("periodicsync", (event) => event.waitUntil(run(event.tag)));
 `;
 
+served.script = WORKER;
+
 const files = {
   "index.html":
     '<!doctype html><html lang="en"><body><script type="module" src="/main.ts"></script></body></html>\n',
@@ -113,7 +129,7 @@ const files = {
   "vite.config.ts": `import { nativium } from "@nativium/vite";
 
 export default {
-  plugins: [nativium({ entry: "/main.ts", app: { name: "Sync", id: "${ID}" } })],
+  plugins: [nativium({ entry: "/main.ts", app: { name: "Sync", id: "${ID}", origin: "${url}" } })],
 };
 `,
 };
@@ -196,6 +212,23 @@ function runs(isPeriodic = false): string {
     .join(", ");
 }
 
+async function runWakeJob(): Promise<void> {
+  adb(serial, ["shell", "input", "keyevent", "KEYCODE_HOME"]);
+  leaveRecents();
+  await delay(3000);
+  try {
+    adb(serial, [
+      "shell",
+      "cmd",
+      "jobscheduler",
+      "run",
+      "-f",
+      ID,
+      String(SYNC_JOB),
+    ]);
+  } catch {}
+}
+
 async function wakeWithoutThePage(pid: number): Promise<void> {
   if (isIos) {
     process.kill(pid, "SIGKILL");
@@ -206,22 +239,7 @@ async function wakeWithoutThePage(pid: number): Promise<void> {
       "-nativiumServiceWake",
       Buffer.from("{}").toString("base64"),
     );
-  } else {
-    adb(serial, ["shell", "input", "keyevent", "KEYCODE_HOME"]);
-    leaveRecents();
-    await delay(3000);
-    try {
-      adb(serial, [
-        "shell",
-        "cmd",
-        "jobscheduler",
-        "run",
-        "-f",
-        ID,
-        String(SYNC_JOB),
-      ]);
-    } catch {}
-  }
+  } else await runWakeJob();
   await happens("send by the wake");
   if (!isIos) launch();
   await happens("page opened", 2);
@@ -274,6 +292,30 @@ try {
     runs(true),
     "daily in the wake by the wake, daily in the page by the page",
   );
+  if (!isIos) {
+    orders.push("send with a worker that goes away", "send after it");
+    await happens("send with a worker that goes away by the page");
+    await happens("send after it by the page");
+    served.script = "";
+    served.count = 0;
+    await runWakeJob();
+    const isNext = await isEventually(
+      () => events.includes("send after it by the wake"),
+      20_000,
+    );
+    check(
+      "a worker that can't load ends, and the wake goes on to the next one",
+      String(isNext),
+      "true",
+    );
+    release();
+    await delay(60_000);
+    check(
+      "a sync whose worker can't load starts it once in a minute, which asks for its script twice",
+      `${served.count} requests`,
+      "2 requests",
+    );
+  }
 } finally {
   uninstall();
   if (!isIos) {

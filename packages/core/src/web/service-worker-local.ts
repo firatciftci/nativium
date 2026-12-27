@@ -314,10 +314,14 @@ export function localService(local: LocalService): {
       events.set(id, resolve);
       reply(["event", id, type, init]);
     });
-  const start = async (): Promise<void> => {
+  const start = async (isStarted: boolean): Promise<void> => {
     try {
       if (local.kind === "wake") {
-        await runDueSyncs(local.scope, isFired, serviceRecords(SYNC_KEY));
+        await runDueSyncs(
+          local.scope,
+          isStarted ? isFired : async () => "unstarted",
+          serviceRecords(SYNC_KEY),
+        );
         serviceHost().finish(false);
         return;
       }
@@ -340,7 +344,8 @@ export function localService(local: LocalService): {
     const [op, ...rest] = value as Array<unknown>;
     switch (op) {
       case "evaluated": {
-        if (rest[0] === true) void start();
+        if (rest[0] === true || local.kind === "wake")
+          void start(rest[0] === true);
         else serviceHost().finish(false);
         break;
       }

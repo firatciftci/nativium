@@ -197,9 +197,7 @@ export function installWorkerScope(): void {
         evaluated(false);
       }
     } catch (error) {
-      evaluated(false, !(error instanceof FetchFailure));
-      post(settings.port, FAILED, null, "");
-      native.close?.();
+      failed(!(error instanceof FetchFailure));
     } finally {
       const { messages } = held;
       held.messages = null;
@@ -293,6 +291,13 @@ export function installWorkerScope(): void {
     const hasFetch =
       hasListeners(scope, "fetch") || typeof handler("onfetch") === "function";
     sendService(["evaluated", isOk, hasFetch, isFetched]);
+  }
+
+  function failed(isFetched = true): void {
+    evaluated(false, isFetched);
+    if (local != null) return;
+    post(settings.port, FAILED, null, "");
+    native.close?.();
   }
 
   const reachable = {
@@ -755,7 +760,5 @@ export function installWorkerScope(): void {
     return;
   }
 
-  evaluated(false);
-  post(settings.port, FAILED, null, "");
-  native.close?.();
+  failed();
 }

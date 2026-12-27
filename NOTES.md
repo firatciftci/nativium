@@ -107,7 +107,8 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - A background fetch is still marked as dispatched before its event, so its event fires at most once even if the process dies in the middle.
 - A push runs in its own process on iOS and claims nothing, because it touches neither list.
 - Proof: `sync-claims.test.ts` runs the wake's code and a page's on one store. `scripts/sync-device.ts` (`pnpm verify:sync`) opens a page on a device while the wake's handler is still running. It starts the wake directly instead of waiting for the system's schedule.
-- Prior art checked: Chromium's `background_sync_manager.cc` (its states, what registering a tag again does, and what happens after a restart).
+- A worker that can't start counts as a failed attempt, in a wake as in a page: the sync runs again after 5 minutes, then after 15, and then ends with a console error that names its tag. Before, a wake left the entry due, so Android started the next one at once and asked the server for the worker's script 6,104 times in a minute (sn-android). The service runtime now stays open until the wake has stored the attempt.
+- Prior art checked: Chromium's `content/browser/background_sync/background_sync_manager.cc` (its states, what registering a tag again does, what happens after a restart, and `DidStartWorkerForSyncEvent`, which passes a failed start on as the event's failed result).
 
 ### 2026-12-26: A framework's page is held to the policy its server sends
 

@@ -8,12 +8,15 @@ import {
   RECORDS_RETRY_DELAY,
 } from "./engine-records.ts";
 import { DOMException } from "./events.ts";
+import { logError } from "./messaging.ts";
+
+type Outcome = boolean | null | "unstarted";
 
 export type Fire = (
   scope: string,
   type: "sync" | "periodicsync",
   init: Record<string, unknown>,
-) => Promise<boolean | null>;
+) => Promise<Outcome>;
 
 type OneShot = {
   scope: string;
@@ -87,7 +90,7 @@ function nextPeriod(minInterval: number): number {
   return Date.now() + Math.max(minInterval, MIN_PERIODIC_INTERVAL);
 }
 
-async function inTime(run: Promise<boolean | null>): Promise<boolean | null> {
+async function inTime(run: Promise<Outcome>): Promise<Outcome> {
   const timer: { id?: ReturnType<typeof setTimeout> } = {};
   const timeout = new Promise<false>((resolve) => {
     timer.id = setTimeout(() => {
@@ -109,7 +112,7 @@ function remove<T>(list: Array<T>, item: T): void {
 async function runOneShot(fire: Fire, started: OneShot): Promise<void> {
   const { scope, tag, attempts } = started;
   const isLastChance = attempts + 1 >= MAX_ATTEMPTS;
-  let result: boolean | null | "unsent";
+  let result: Outcome | "unsent";
   try {
     result = await inTime(
       fire(scope, "sync", { tag, lastChance: isLastChance }),
@@ -117,9 +120,9 @@ async function runOneShot(fire: Fire, started: OneShot): Promise<void> {
   } catch {
     result = "unsent";
   }
-  await records.settle(({ oneShot }) => {
+  const isLost = await records.settle(({ oneShot }) => {
     const entry = find(oneShot, started);
-    if (entry == null) return;
+    if (entry == null) return false;
     const isAgain = entry.isAgain === true;
     delete entry.isAgain;
     if (result === "unsent") {
@@ -128,16 +131,23 @@ async function runOneShot(fire: Fire, started: OneShot): Promise<void> {
     } else if (isAgain) {
       entry.attempts = 0;
       entry.next = 0;
-    } else if (result !== false || isLastChance) remove(oneShot, entry);
-    else {
+    } else if (result === true || result == null || isLastChance) {
+      remove(oneShot, entry);
+      return result === "unstarted";
+    } else {
       entry.attempts = attempts + 1;
       entry.next = Date.now() + RETRY_DELAY * RETRY_FACTOR ** attempts;
     }
+    return false;
   });
+  if (isLost)
+    logError(
+      `[nativium] The sync '${tag}' ended after ${MAX_ATTEMPTS} attempts, because the service worker of '${scope}' couldn't load. Register it again to try again.`,
+    );
 }
 
 async function runPeriodic(fire: Fire, started: Periodic): Promise<void> {
-  let result: boolean | null | "unsent";
+  let result: Outcome | "unsent";
   try {
     result = await inTime(
       fire(started.scope, "periodicsync", { tag: started.tag }),

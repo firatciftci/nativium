@@ -1242,7 +1242,11 @@ export function installServiceWorkers(): Record<string, unknown> {
       ? null
       : isFired(version, "cookiechange", { ...change });
   });
-  listenToSync(fireEvent);
+  listenToSync(async (scope, type, init) => {
+    const version = activeVersion(scope);
+    if (version != null && !(await isStarted(version))) return "unstarted";
+    return fireEvent(scope, type, init);
+  });
   listenToBackgroundFetch(fireEvent, (info) => {
     broadcast(["backgroundFetch", info]);
   });
