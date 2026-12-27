@@ -85,7 +85,7 @@ public class NativiumView @JvmOverloads public constructor(
   internal val typesetter = Typesetter(density) { face -> Halves.toJs { fonts.load(face) } }
   internal val measuring = Typesetter(density) { face -> fonts.load(face) }
   internal val host = NativeHost(this, baseURL, url)
-  internal val editor = ContentEditor(context, ::editorHost, host::sync)
+  internal val editor = ContentEditor(context, ::editorHost) { host.queue(it) }
   internal val selection = TextSelectionOverlay(context, ::editorHost, host::sync)
   private val tapHighlight = TapHighlight(context)
   private var isShowPressPending = false

@@ -1,8 +1,14 @@
-import type { EditorTraits } from "#web/editor.native";
+import type {
+  EditorTraits,
+  Replacement,
+  TextRange,
+  Typed,
+} from "#web/editor.native";
 import { profile } from "#profile";
 import {
   caretPoint,
   computedOf,
+  flush,
   isTextControl,
   SNElement,
   textHooks,
@@ -108,12 +114,35 @@ const PUNCTUATION_CODES: Record<string, number> = {
   "(": 57,
 };
 
+type Splice = { from: number; removed: number; inserted: number };
+type Replaced = { start: number; end: number; size: number };
+type Change = Splice & { number: number; replaced: Replaced | null };
+
+const MOST_PAGE_CHANGES = 1000;
+
 const session: {
   host: Element | null;
   composition: Range | null;
   sent: string;
   isEditing: boolean;
-} = { host: null, composition: null, sent: "", isEditing: false };
+  text: string;
+  changes: Array<Change>;
+  number: number;
+  first: number;
+  typed: Typed | null;
+  isLost: boolean;
+} = {
+  host: null,
+  composition: null,
+  sent: "",
+  isEditing: false,
+  text: "",
+  changes: [],
+  number: 0,
+  first: 0,
+  typed: null,
+  isLost: false,
+};
 
 function isText(node: Node | null | undefined): node is Text {
   return node?.nodeType === 3;
@@ -156,6 +185,7 @@ function build(host: Element): Model {
   let isSpaceEnd = false;
   let pending: Element | null = null;
   let isLeaving = false;
+  let isAfterEmptyLine = false;
   const last = (): Segment | undefined => segments.at(-1);
   const dropSpace = (): void => {
     if (!isSpaceEnd) return;
@@ -168,12 +198,13 @@ function build(host: Element): Model {
   const push = (kind: Segment["kind"], node: Node, value: string): void => {
     segments.push({ kind, start: text.length, node, offsets: [] });
     text += value;
+    isAfterEmptyLine = false;
   };
   const breakBefore = (fallback: Element): void => {
     if (pending == null) return;
     const block = pending;
     pending = null;
-    if (text === "" || text.endsWith("\n")) return;
+    if (!isAfterEmptyLine && (text === "" || text.endsWith("\n"))) return;
     dropSpace();
     push("block", block === host ? fallback : block, "\n");
     const segment = last();
@@ -220,6 +251,7 @@ function build(host: Element): Model {
     if (segment?.kind !== "break" || segments.length <= from) return;
     segments.pop();
     text = text.slice(0, -1);
+    isAfterEmptyLine = text === "" || text.endsWith("\n");
   };
   const visit = (parent: Element): void => {
     for (const child of parent.childNodes) {
@@ -293,7 +325,7 @@ function pointAt(model: Model, index: number): Point {
   if (boundary != null) return boundary;
   const final = segments.at(-1);
   if (final != null && index >= model.text.length) return endOf(final);
-  return [model.host, 0];
+  return firstPosition(model.host);
 }
 
 function compare(first: Point, second: Point): number {
@@ -582,13 +614,15 @@ function compositionText(): string {
   return session.composition?.toString() ?? "";
 }
 
-function selectIndices(model: Model, start: number, end: number): void {
+function didSelect(range: TextRange): boolean {
+  const model = currentModel();
   const found = selection();
-  if (found == null) return;
-  const length = model.text.length;
-  const from = pointAt(model, Math.max(0, Math.min(start, length)));
-  const to = pointAt(model, Math.max(0, Math.min(end, length)));
+  const carried = carriedRange(range);
+  if (model == null || found == null || carried == null) return false;
+  const from = pointAt(model, carried.start);
+  const to = pointAt(model, carried.end);
   found.setBaseAndExtent(from[0], from[1], to[0], to[1]);
+  return true;
 }
 
 function replaceComposed(text: string): Range | null {
@@ -750,19 +784,18 @@ function insert(text: string): void {
   }
 }
 
-function deleteSurrounding(before: number, after: number): void {
+function deleteSurrounding(around: TextRange): void {
   const model = currentModel();
   const range = currentRange();
-  if (model == null || range == null) return;
+  const carried = carriedRange(around);
+  if (model == null || range == null || carried == null) return;
   const start = indexAt(model, [range.startContainer, range.startOffset]);
   const end = indexAt(model, [range.endContainer, range.endOffset]);
   withKey(IME_KEY, () => {
-    for (const [from, to, inputType] of [
-      [end, end + after, "deleteContentForward"],
-      [start - before, start, "deleteContentBackward"],
+    for (const [first, last, inputType] of [
+      [end, carried.end, "deleteContentForward"],
+      [carried.start, start, "deleteContentBackward"],
     ] as const) {
-      const first = Math.max(0, from);
-      const last = Math.min(model.text.length, to);
       if (last <= first || !didFireInput("beforeinput", inputType, null))
         continue;
       const fresh = currentModel();
@@ -789,15 +822,21 @@ function deleteSurrounding(before: number, after: number): void {
   });
 }
 
-function setRegion(start: number, end: number): void {
+function setRegion(region: TextRange): void {
   const model = currentModel();
   if (model == null) return;
-  if (start === end) {
+  const carried = carriedRange(region);
+  if (carried == null) {
+    session.isLost = true;
+    return;
+  }
+  const { start, end } = carried;
+  if (start >= end) {
     unmark();
     return;
   }
-  const [startNode, startOffset] = pointAt(model, Math.min(start, end));
-  const [endNode, endOffset] = pointAt(model, Math.max(start, end));
+  const [startNode, startOffset] = pointAt(model, start);
+  const [endNode, endOffset] = pointAt(model, end);
   const range = page().createRange();
   range.setStart(startNode, startOffset);
   range.setEnd(endNode, endOffset);
@@ -806,11 +845,12 @@ function setRegion(start: number, end: number): void {
   session.composition = range;
 }
 
-function replace(start: number, end: number, text: string): void {
-  const model = currentModel();
-  if (model == null) return;
-  selectIndices(model, start, end);
-  if (!didFireInput("beforeinput", "insertReplacementText", null)) return;
+function replace({ text, ...range }: Replacement): void {
+  if (
+    !didSelect(range) ||
+    !didFireInput("beforeinput", "insertReplacementText", null)
+  )
+    return;
   edited((range, host) => {
     insertText(range, host, text);
   });
@@ -821,29 +861,131 @@ function currentModel(): Model | null {
   return session.host == null ? null : build(session.host);
 }
 
+function differ(old: string, text: string, caret: number): Splice {
+  const kept = Math.min(old.length, text.length);
+  let from = 0;
+  while (from < Math.min(kept, caret) && old[from] === text[from]) from += 1;
+  let end = 0;
+  while (end < kept - from && old.at(-1 - end) === text.at(-1 - end)) end += 1;
+  return {
+    from,
+    removed: old.length - from - end,
+    inserted: text.length - from - end,
+  };
+}
+
+function typedStart(
+  old: string,
+  text: string,
+  caret: number,
+  { start: first, end: last, size }: Replaced,
+): number {
+  const after = Math.min(text.length - caret, old.length);
+  let end = 0;
+  while (end < after && old.at(-1 - end) === text.at(-1 - end)) end += 1;
+  const before = Math.min(caret, old.length - end);
+  let start = 0;
+  while (start < before && old[start] === text[start]) start += 1;
+  return Math.max(start - (last - first), caret - size, 0);
+}
+
+function record(splice: Splice, replaced: Replaced | null): void {
+  const { changes } = session;
+  session.number += 1;
+  changes.push({ ...splice, number: session.number, replaced });
+  const extra = changes.length - MOST_PAGE_CHANGES;
+  if (
+    extra <= 0 ||
+    changes.slice(extra).some((change) => change.replaced != null)
+  )
+    return;
+  session.first = changes[extra - 1]?.number ?? session.first;
+  changes.splice(0, extra);
+}
+
+function noteText(model: Model, replaced: Replaced | null = null): void {
+  const { text: old, composition } = session;
+  const { text } = model;
+  if (replaced == null && text === old) return;
+  session.text = text;
+  const range = composition ?? currentRange();
+  const caret =
+    range == null
+      ? text.length
+      : indexAt(model, [range.endContainer, range.endOffset]);
+  if (replaced == null) {
+    record(differ(old, text, caret), null);
+    return;
+  }
+  const from = typedStart(old, text, caret, replaced);
+  const rest = differ(old, text.slice(0, from) + text.slice(caret), from);
+  if (rest.removed > 0 || rest.inserted > 0) record(rest, null);
+  record({ from, removed: 0, inserted: caret - from }, replaced);
+}
+
+function moved(
+  at: number,
+  { from, removed, inserted }: Splice,
+  isAfter: boolean,
+): number {
+  if (at < from || (at === from && (!isAfter || removed > 0))) return at;
+  if (at >= from + removed) return at + inserted - removed;
+  return from + Math.min(at - from, inserted);
+}
+
+function carried(state: number, position: number, isStart: boolean): number {
+  const { changes } = session;
+  const later: Array<[Change, boolean]> = [];
+  let at = position;
+  for (const change of changes.toReversed()) {
+    if (change.number <= state) break;
+    const { replaced } = change;
+    if (replaced == null) {
+      later.push([change, isStart]);
+      continue;
+    }
+    const { start, end, size } = replaced;
+    if (at >= start && at <= start + size) {
+      at = change.from + Math.min(at - start, change.inserted);
+      break;
+    }
+    later.push([change, at > start]);
+    if (at > start) at += end - start - size;
+  }
+  for (const [change, isAfter] of later.toReversed())
+    at = moved(at, change, isAfter);
+  return at;
+}
+
+function carriedRange({ start, end }: TextRange): TextRange | null {
+  const state = session.typed?.state ?? session.number;
+  if (state < session.first) return null;
+  const last = carried(state, end, false);
+  const first = start === end ? last : carried(state, start, true);
+  return { start: first, end: Math.max(first, last) };
+}
+
 export type EditorState = {
+  number: number;
   text: string;
   start: number;
   end: number;
   composition: [number, number] | null;
+  undo: boolean;
+  redo: boolean;
 };
 
 export function editorState(): EditorState | null {
   const model = currentModel();
   const range = currentRange();
   if (model == null || range == null) return null;
-  const found = selection();
-  const anchor = indexAt(model, [range.startContainer, range.startOffset]);
-  const focus = indexAt(model, [range.endContainer, range.endOffset]);
-  const isBackward =
-    found?.anchorNode === range.endContainer &&
-    found.anchorOffset === range.endOffset &&
-    !range.collapsed;
+  noteText(model);
   const composed = session.composition;
   return {
+    number: session.number,
     text: model.text,
-    start: isBackward ? focus : anchor,
-    end: isBackward ? anchor : focus,
+    start: indexAt(model, [range.startContainer, range.startOffset]),
+    end: indexAt(model, [range.endContainer, range.endOffset]),
     composition:
       composed == null
         ? null
@@ -851,6 +993,8 @@ export function editorState(): EditorState | null {
             indexAt(model, [composed.startContainer, composed.startOffset]),
             indexAt(model, [composed.endContainer, composed.endOffset]),
           ],
+    undo: canUndo(),
+    redo: canRedo(),
   };
 }
 
@@ -959,6 +1103,10 @@ export function syncEditor(): void {
     }
     session.host = next;
     session.sent = "";
+    session.text = "";
+    session.changes = [];
+    session.number += 1;
+    session.first = session.number;
     if (next == null) {
       if (Editor.supported) Editor.blur();
       return;
@@ -992,7 +1140,7 @@ function run(
   body: () => void,
   kind?: EditKind,
   deleted?: "backward" | "forward",
-): EditorState | null {
+): void {
   session.isEditing = true;
   try {
     syncEditor();
@@ -1000,12 +1148,44 @@ function run(
     if (host != null && kind == null) body();
     else if (host != null && kind != null)
       recordEdit(host, kind, body, deleted);
+    flush();
   } finally {
     session.isEditing = false;
   }
-  const state = editorState();
-  session.sent = JSON.stringify(state);
-  return state;
+}
+
+function answer(
+  body: (isLost: boolean) => void,
+  ...kind: [EditKind?, ("backward" | "forward")?]
+): void {
+  const { typed, isLost } = session;
+  session.isLost = false;
+  try {
+    run(
+      () => {
+        const model = currentModel();
+        if (model != null) noteText(model);
+        if (typed != null)
+          session.changes = session.changes.filter(
+            ({ number }) => number > typed.state,
+          );
+        body(isLost && typed != null && typed.state < session.first);
+      },
+      ...kind,
+    );
+  } finally {
+    session.typed = null;
+    const model = currentModel();
+    const [start, end, size] =
+      typed != null && typed.state >= session.first
+        ? (typed.replaced ?? [])
+        : [];
+    if (model != null && start != null && end != null && size != null)
+      noteText(model, { start, end, size });
+    const state = editorState();
+    session.sent = JSON.stringify(state);
+    Editor.answer(state);
+  }
 }
 
 function firstPosition(element: Element): Point {
@@ -1114,42 +1294,54 @@ export function editorFocused(focused: SNElement | null): void {
 }
 
 export function installEditor(): void {
-  Editor.on("sync", () => run(() => {}));
-  Editor.on("insert", (text) =>
-    run(
-      () => {
-        insert(text);
+  Editor.on("typed", (typed) => {
+    session.typed = typed;
+  });
+  Editor.on("insert", (text) => {
+    answer(
+      (isLost) => {
+        if (!isLost) insert(text);
       },
       profile() === "android" || session.composition != null ? "ime" : "typing",
-    ),
-  );
-  Editor.on("mark", ({ text, start, end }) =>
-    run(() => {
-      mark(text, start, end);
-    }, "compose"),
-  );
-  Editor.on("unmark", () => run(unmark, "ime"));
-  Editor.on("history", () => ({ undo: canUndo(), redo: canRedo() }));
-  Editor.on("undo", () => run(platformUndo));
-  Editor.on("copy", () =>
-    run(() => {
+    );
+  });
+  Editor.on("mark", ({ text, start, end }) => {
+    answer((isLost) => {
+      if (isLost) session.isLost = true;
+      else mark(text, start, end);
+    }, "compose");
+  });
+  Editor.on("unmark", () => {
+    answer((isLost) => {
+      if (!isLost) unmark();
+    }, "ime");
+  });
+  Editor.on("undo", () => {
+    answer(platformUndo);
+  });
+  Editor.on("redo", () => {
+    answer(platformRedo);
+  });
+  Editor.on("copy", () => {
+    answer(() => {
       didCopySelection("copy");
-    }),
-  );
-  Editor.on("cut", () => run(cutSelection, "command"));
-  Editor.on("paste", (value) =>
-    run(() => {
+    });
+  });
+  Editor.on("cut", () => {
+    answer(cutSelection, "command");
+  });
+  Editor.on("paste", (value) => {
+    answer(() => {
       pasteText(value);
-    }, "command"),
-  );
-  Editor.on("redo", () => run(platformRedo));
-  Editor.on("region", ({ start, end }) =>
-    run(() => {
-      setRegion(start, end);
-    }),
-  );
-  Editor.on("key", ({ key, shift }) =>
-    run(
+    }, "command");
+  });
+  Editor.on("region", (range) => {
+    answer(() => {
+      setRegion(range);
+    });
+  });
+  Editor.on("key", ({ key, shift }) => {
+    answer(
       () => {
         switch (key) {
           case "Enter": {
@@ -1168,28 +1360,27 @@ export function installEditor(): void {
       },
       "typing",
       KEY_DELETIONS.get(key),
-    ),
-  );
-  Editor.on("surrounding", ({ before, after }) =>
-    run(
+    );
+  });
+  Editor.on("surrounding", (range) => {
+    answer(
       () => {
-        deleteSurrounding(before, after);
+        deleteSurrounding(range);
       },
       "ime",
       "backward",
-    ),
-  );
-  Editor.on("select", ({ start, end }) =>
-    run(() => {
-      const model = currentModel();
-      if (model != null) selectIndices(model, start, end);
-    }),
-  );
-  Editor.on("replace", ({ start, end, text }) =>
-    run(() => {
-      replace(start, end, text);
-    }, "command"),
-  );
+    );
+  });
+  Editor.on("select", (range) => {
+    answer(() => {
+      didSelect(range);
+    });
+  });
+  Editor.on("replace", (replacement) => {
+    answer(() => {
+      replace(replacement);
+    }, "command");
+  });
   Editor.on("rects", ({ start, end }) => {
     const model = currentModel();
     return model == null ? [] : rectsOf(model, start, end);

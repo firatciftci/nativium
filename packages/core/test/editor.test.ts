@@ -586,9 +586,30 @@ describe("the editing bridge", () => {
     expect(focusFromScript(markup)).toEqual(expected);
   });
 
+  it("tells the keyboard what a hardware key typed", () => {
+    const view = open("android", "ab|");
+    view.hardwareKey("c");
+    expect(view.editor()).toMatchObject({ text: "abc", start: 3, end: 3 });
+  });
+
+  it("tells the keyboard about every empty line", () => {
+    const view = open("android", "ab|");
+    view.ime("key", { key: "Enter" });
+    expect(view.editor()).toMatchObject({ text: "ab\n", start: 3, end: 3 });
+    view.ime("key", { key: "Enter" });
+    expect(view.editor()).toMatchObject({ text: "ab\n\n", start: 4, end: 4 });
+    view.ime("insert", { text: "c" });
+    expect(view.editor()).toMatchObject({ text: "ab\n\nc", start: 5 });
+  });
+
+  it("tells the keyboard about an empty first line", () => {
+    const view = open("android", "<div><br></div><div>|ab</div>");
+    expect(view.editor()).toMatchObject({ text: "\nab", start: 1, end: 1 });
+  });
+
   it("deletes around the caret for deleteSurroundingText", () => {
     const view = open("android", "hello| world");
-    view.ime("surrounding", { before: 2, after: 3 });
+    view.ime("surrounding", { start: 3, end: 8 });
     expect(view.editor()).toMatchObject({ text: "helrld", start: 3, end: 3 });
     expect(log()).toEqual([
       ["keydown", "Unidentified", 229, true, false],
@@ -689,11 +710,11 @@ describe("the editing bridge", () => {
   it("runs the platform's undo and redo with a cancelable beforeinput", () => {
     const view = open("android", "ab|");
     view.ime("insert", { text: "c" });
-    expect(view.ime("history")).toEqual({ undo: true, redo: false });
+    expect(view.editor()).toMatchObject({ undo: true, redo: false });
     log().length = 0;
     view.ime("undo");
     expect(view.editor()).toMatchObject({ text: "ab", start: 2 });
-    expect(view.ime("history")).toEqual({ undo: false, redo: true });
+    expect(view.editor()).toMatchObject({ undo: false, redo: true });
     document
       .querySelector("#editor")
       ?.addEventListener("beforeinput", (event) => {

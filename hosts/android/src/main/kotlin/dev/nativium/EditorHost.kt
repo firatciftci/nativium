@@ -7,12 +7,19 @@ import dev.nativium.specs.SelectionView
 import dev.nativium.specs.SnEditorSpec
 
 internal class EditorHost : SnEditorSpec() {
+  var unanswered = 0
+
   override fun focus(traits: EditorTraits, state: EditorState?) {
-    nativeView?.editor?.begin(traits, state ?: EditorState("", 0.0, 0.0))
+    nativeView?.editor?.begin(traits, state ?: EditorState(0.0, "", 0.0, 0.0, undo = false, redo = false))
   }
 
   override fun update(state: EditorState) {
-    nativeView?.editor?.state(state)
+    if (unanswered == 0) nativeView?.editor?.state(state)
+  }
+
+  override fun answer(state: EditorState?) {
+    unanswered -= 1
+    if (state != null && unanswered == 0) nativeView?.editor?.state(state)
   }
 
   override fun blur() {

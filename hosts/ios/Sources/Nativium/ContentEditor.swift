@@ -47,8 +47,8 @@ private func offsetOf(_ position: UITextPosition?) -> Int {
 private final class EditorUndoManager: UndoManager {
   weak var editor: ContentEditor?
 
-  override var canUndo: Bool { editor?.history()?.undo ?? false }
-  override var canRedo: Bool { editor?.history()?.redo ?? false }
+  override var canUndo: Bool { editor?.hasUndo ?? false }
+  override var canRedo: Bool { editor?.hasRedo ?? false }
   override func undo() { editor?.edit { $0.emitUndo() } }
   override func redo() { editor?.edit { $0.emitRedo() } }
   override func registerUndo(withTarget target: Any, selector: Selector, object anObject: Any?) {}
@@ -57,11 +57,14 @@ private final class EditorUndoManager: UndoManager {
 final class ContentEditor: UIView, UITextInput {
   var module: () -> EditorHost? = { nil }
   private(set) var isEditing = false
+  private(set) var hasUndo = false
+  private(set) var hasRedo = false
   private var text: NSString = ""
   private var lower = 0
   private var upper = 0
   private var composition: NSRange?
-  private var isApplying = false
+  private var shown = 0.0
+  private var replaced: Array<Double>?
   private var hidesKeyboard = false
   private let noKeyboard = UIView()
   private lazy var undoHistory: EditorUndoManager = {
@@ -92,7 +95,10 @@ final class ContentEditor: UIView, UITextInput {
 
   override func copy(_ sender: Any?) { edit { $0.emitCopy() } }
 
-  override func cut(_ sender: Any?) { edit { $0.emitCut() } }
+  override func cut(_ sender: Any?) {
+    write("", over: NSRange(location: lower, length: upper - lower))
+    edit { $0.emitCut() }
+  }
 
   override func paste(_ sender: Any?) { edit { $0.emitPaste(Clipboard.pasteValue()) } }
 
@@ -111,9 +117,6 @@ final class ContentEditor: UIView, UITextInput {
     if !rest.isEmpty { super.pressesCancelled(rest, with: event) }
   }
 
-  func history() -> EditHistory? {
-    ask { $0.emitHistory() }
-  }
   override var inputView: UIView? { hidesKeyboard ? noKeyboard : nil }
 
   func begin(_ traits: EditorTraits, _ initial: EditorState) {
@@ -165,8 +168,7 @@ final class ContentEditor: UIView, UITextInput {
   }
 
   func state(_ next: EditorState) {
-    guard isEditing, !isApplying else { return }
-    apply(next, notify: true)
+    if isEditing { apply(next, notify: true) }
   }
 
   private func apply(_ state: EditorState, notify: Bool) {
@@ -182,23 +184,41 @@ final class ContentEditor: UIView, UITextInput {
     let isSelectionChanged = start != lower || end != upper
     if notify, isTextChanged { inputDelegate?.textWillChange(self) }
     if notify, isSelectionChanged { inputDelegate?.selectionWillChange(self) }
+    shown = state.number
     text = next
     lower = start
     upper = end
     composition = marked
+    hasUndo = state.undo
+    hasRedo = state.redo
     if notify, isSelectionChanged { inputDelegate?.selectionDidChange(self) }
     if notify, isTextChanged { inputDelegate?.textDidChange(self) }
   }
 
   private func ask<Answer>(_ send: (EditorHost) -> Answer?) -> Answer? {
     guard isEditing, let module = module() else { return nil }
-    isApplying = true
-    defer { isApplying = false }
     return send(module)
   }
 
-  func edit(_ send: (EditorHost) -> EditorState??) {
-    if case let state?? = ask(send) { apply(state, notify: false) }
+  func edit(_ send: (EditorHost) -> Void) {
+    if isEditing { module()?.edit(Typed(state: shown, replaced: replaced), send) }
+    replaced = nil
+  }
+
+  private var edited: NSRange { composition ?? NSRange(location: lower, length: upper - lower) }
+
+  private func write(_ value: String, over range: NSRange) {
+    text = text.replacingCharacters(in: range, with: value) as NSString
+    let length = (value as NSString).length
+    replaced = [Double(range.location), Double(range.location + range.length), Double(length)]
+    lower = range.location + length
+    upper = lower
+    composition = nil
+  }
+
+  private func place(_ range: EditorRange) -> TextRange {
+    let length = text.length
+    return TextRange(start: Double(min(range.lower, length)), end: Double(min(range.upper, length)))
   }
 
   func drive(_ input: EditorInput) {
@@ -224,10 +244,19 @@ final class ContentEditor: UIView, UITextInput {
   var hasText: Bool { text.length > 0 }
 
   func insertText(_ value: String) {
+    write(value, over: edited)
     edit { $0.emitInsert(value) }
   }
 
   func deleteBackward() {
+    let marked = composition
+    let range =
+      lower == upper && lower > 0
+      ? text.rangeOfComposedCharacterSequence(at: lower - 1) : NSRange(location: lower, length: upper - lower)
+    write("", over: range)
+    if let marked, marked.length > range.length {
+      composition = NSRange(location: marked.location, length: marked.length - range.length)
+    }
     edit { $0.emitKey(KeyPress(key: "Backspace", shift: false)) }
   }
 
@@ -239,14 +268,19 @@ final class ContentEditor: UIView, UITextInput {
 
   func replace(_ range: UITextRange, withText value: String) {
     guard let range = range as? EditorRange else { return }
-    edit { $0.emitReplace(Replacement(start: Double(range.lower), end: Double(range.upper), text: value)) }
+    let edited = place(range)
+    write(value, over: NSRange(location: Int(edited.start), length: Int(edited.end - edited.start)))
+    edit { $0.emitReplace(Replacement(start: edited.start, end: edited.end, text: value)) }
   }
 
   var selectedTextRange: UITextRange? {
     get { EditorRange(lower, upper) }
     set {
       guard let range = newValue as? EditorRange, range.lower != lower || range.upper != upper else { return }
-      edit { $0.emitSelect(TextRange(start: Double(range.lower), end: Double(range.upper))) }
+      let edited = place(range)
+      lower = Int(edited.start)
+      upper = Int(edited.end)
+      edit { $0.emitSelect(edited) }
     }
   }
 
@@ -255,16 +289,26 @@ final class ContentEditor: UIView, UITextInput {
   }
 
   func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
+    let value = markedText ?? ""
+    let start = edited.location
+    write(value, over: edited)
+    let length = lower - start
+    if length > 0 {
+      composition = NSRange(location: start, length: length)
+      lower = start + min(selectedRange.location, length)
+      upper = start + min(selectedRange.location + selectedRange.length, length)
+    }
     edit {
       $0.emitMark(
         Marked(
-          text: markedText ?? "", start: Double(selectedRange.location),
+          text: value, start: Double(selectedRange.location),
           end: Double(selectedRange.location + selectedRange.length)))
     }
   }
 
   func unmarkText() {
     guard composition != nil else { return }
+    composition = nil
     edit { $0.emitUnmark() }
   }
 

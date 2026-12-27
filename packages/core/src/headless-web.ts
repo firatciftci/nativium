@@ -63,6 +63,9 @@ type EditorState = {
   start: number;
   end: number;
   composition: Array<number> | null;
+  number: number;
+  undo: boolean;
+  redo: boolean;
 };
 type SelectionView = Detail & {
   caret: { rect: Array<number>; color: string } | null;
@@ -691,6 +694,9 @@ export class HeadlessWeb {
         },
         update: (state: EditorState) => {
           this.editor = { ...this.editor, ...state };
+        },
+        answer: (state: EditorState | null) => {
+          if (this.editor != null) this.editor = { ...this.editor, ...state };
         },
         blur: () => {
           this.editor = null;

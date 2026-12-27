@@ -318,11 +318,15 @@ internal class NativeHost(private val page: NativiumView, baseURL: String, url: 
   var lateness = 0L
   var takesStaleAnswers = false
 
+  fun queue(input: () -> Unit) {
+    inputs += { if (handle != 0L) input() }
+    if (lateness > 0) handler.postDelayed({ takeInputs(1) }, lateness) else takeInputs()
+  }
+
   private fun queue(answer: FieldAnswer, input: (Int) -> Unit) {
     val token = ++asked
     answers[token] = answer
-    inputs += { if (handle != 0L) input(token) }
-    if (lateness > 0) handler.postDelayed({ takeInputs(1) }, lateness) else takeInputs()
+    queue { input(token) }
   }
 
   private fun takeInputs(limit: Int = Int.MAX_VALUE) {

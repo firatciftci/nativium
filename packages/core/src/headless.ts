@@ -385,9 +385,6 @@ function imeEvent(
   detail: Record<string, unknown>,
 ): [string, unknown] {
   switch (op) {
-    case "state": {
-      return ["sync", undefined];
-    }
     case "insert": {
       return [op, String(detail.text ?? "")];
     }
@@ -1311,10 +1308,9 @@ class Headless {
 
   ime(op: string, detail: Record<string, unknown> = {}): unknown {
     this.settle();
-    const result = this.internal.web.emit("sn.editor", ...imeEvent(op, detail));
-    const { editor } = this.internal.web;
-    if (editor != null && result != null && !Array.isArray(result))
-      this.internal.web.editor = { ...editor, ...result };
+    const { web } = this.internal;
+    if (detail.typed != null) web.emit("sn.editor", "typed", detail.typed);
+    const result = web.emit("sn.editor", ...imeEvent(op, detail));
     this.settle();
     return result;
   }

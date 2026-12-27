@@ -2,10 +2,13 @@ import type { Event } from "#native/types";
 import { defineHostModule as defineModule } from "#native/module";
 
 export interface EditorState {
+  number: number;
   text: string;
   start: number;
   end: number;
   composition: Array<number> | null;
+  undo: boolean;
+  redo: boolean;
 }
 
 export interface EditorTraits {
@@ -33,14 +36,14 @@ export interface TextRange {
   end: number;
 }
 
+export interface Typed {
+  state: number;
+  replaced: Array<number> | null;
+}
+
 export interface KeyPress {
   key: string;
   shift: boolean;
-}
-
-export interface Surrounding {
-  before: number;
-  after: number;
 }
 
 export interface Replacement {
@@ -52,11 +55,6 @@ export interface Replacement {
 export interface EditPoint {
   x: number;
   y: number;
-}
-
-export interface EditHistory {
-  undo: boolean;
-  redo: boolean;
 }
 
 export interface HighlightPiece {
@@ -95,24 +93,24 @@ export interface HandleDrag {
 export interface EditorHost {
   focus(traits: EditorTraits, state: EditorState | null): void;
   update(state: EditorState): void;
+  answer(state: EditorState | null): void;
   blur(): void;
   drive(input: EditorInput): void;
   showSelection(view: SelectionView | null): void;
-  sync: Event<void, EditorState | null>;
-  insert: Event<string, EditorState | null>;
-  mark: Event<Marked, EditorState | null>;
-  unmark: Event<void, EditorState | null>;
-  history: Event<void, EditHistory>;
-  undo: Event<void, EditorState | null>;
-  copy: Event<void, EditorState | null>;
-  cut: Event<void, EditorState | null>;
-  paste: Event<string, EditorState | null>;
-  redo: Event<void, EditorState | null>;
-  region: Event<TextRange, EditorState | null>;
-  key: Event<KeyPress, EditorState | null>;
-  surrounding: Event<Surrounding, EditorState | null>;
-  select: Event<TextRange, EditorState | null>;
-  replace: Event<Replacement, EditorState | null>;
+  typed: Event<Typed>;
+  insert: Event<string>;
+  mark: Event<Marked>;
+  unmark: Event<void>;
+  undo: Event<void>;
+  redo: Event<void>;
+  copy: Event<void>;
+  cut: Event<void>;
+  paste: Event<string>;
+  region: Event<TextRange>;
+  key: Event<KeyPress>;
+  surrounding: Event<TextRange>;
+  select: Event<TextRange>;
+  replace: Event<Replacement>;
   rects: Event<TextRange, Array<Array<number>>>;
   caret: Event<number, Array<number> | null>;
   closest: Event<EditPoint, number | null>;

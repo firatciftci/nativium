@@ -145,12 +145,12 @@ const CASES: Array<Case> = [
     only: "ios" as const,
     ...(field === "input" && { planted: "undo" as const }),
   })),
-  ...(["input", "area"] as const).map((field) => ({
+  ...FIELDS.map((field) => ({
     name: `${field} keeps letters typed after an undo`,
     field,
     steps: [...typed("Buy"), "undo:", ...typed("milk")],
     wanted: "true",
-    read: 'String(field.value.endsWith("milk"))',
+    read: 'String(typing.read(field).endsWith("milk"))',
   })),
   ...FIELDS.map((field) => ({
     name: `${field} keeps letters from a hardware keyboard`,
