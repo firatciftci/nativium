@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
@@ -132,6 +132,15 @@ type Stores = {
   windows: Set<HeadlessHost>;
 };
 
+const FILE_TYPES: Record<string, string | undefined> = {
+  ".css": "text/css",
+  ".html": "text/html",
+  ".js": "text/javascript",
+  ".json": "application/json",
+  ".svg": "image/svg+xml",
+  ".txt": "text/plain",
+};
+
 export class HeadlessHost {
   private readonly url: string;
   private readonly script: string | null;
@@ -206,6 +215,18 @@ export class HeadlessHost {
       clearInterval(run.ticker);
       run.ticker = null;
     }, FRAME);
+  }
+
+  private bundledFile(address: string): string | null {
+    if (this.script == null) return null;
+    const { origin, pathname } = new URL(address);
+    if (origin !== new URL(this.url).origin) return null;
+    const folder = path.dirname(path.resolve(this.script));
+    const file = path.join(folder, decodeURIComponent(pathname));
+    const isFile =
+      file.startsWith(folder + path.sep) &&
+      statSync(file, { throwIfNoEntry: false })?.isFile() === true;
+    return isFile ? file : null;
   }
 
   private async connect(): Promise<{ source: string; socket: WebSocket }> {
@@ -435,6 +456,19 @@ export class HeadlessHost {
         const controller = new AbortController();
         const entry = { controller, isKept: keepalive != null };
         requests.set(id, entry);
+        const file = method === "GET" ? this.bundledFile(url) : null;
+        if (file != null) {
+          setTimeout(() => {
+            if (!requests.delete(id)) return;
+            const body = readFileSync(file);
+            const type =
+              FILE_TYPES[path.extname(file)] ?? "application/octet-stream";
+            host.responded?.(id, 200, "OK", url, [["content-type", type]]);
+            host.received?.(id, Uint8Array.from(body).buffer);
+            host.completed?.(id, null);
+          }, 0);
+          return;
+        }
         void transfer(
           host,
           id,

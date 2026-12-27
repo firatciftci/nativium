@@ -23,6 +23,17 @@ async (a) => {
     xhr.send();
   });
   result.xhr = xhr.status;
+  const link = document.createElement("link");
+  link.rel = "preload";
+  link.setAttribute("as", "fetch");
+  link.setAttribute("crossorigin", "");
+  link.href = `${a}/preloaded.json`;
+  await new Promise((resolve) => {
+    link.onload = resolve;
+    link.onerror = resolve;
+    document.head.append(link);
+  });
+  result.preloaded = (await fetch(`${a}/preloaded.json`)).status;
   const script = document.createElement("script");
   script.setAttribute("nonce", "abc");
   script.textContent = "window.noncedRan = 1";

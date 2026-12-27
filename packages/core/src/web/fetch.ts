@@ -616,6 +616,20 @@ export function setResourceKind(request: object, kind: string): void {
   resourceKinds.set(request, kind);
 }
 
+function preloadKey(request: Request): string {
+  return [
+    resourceKinds.get(request) ?? "fetch",
+    request.mode,
+    request.credentials,
+    request.integrity,
+    request.url.split("#", 1)[0],
+  ].join(" ");
+}
+
+export const preloadFetch: {
+  current: ((request: Request) => Promise<Response>) | null;
+} = { current: null };
+
 const readable = new WeakMap<object, Response>();
 
 export function readableAnswer(
@@ -1985,11 +1999,37 @@ async function checkIntegrity(
   throw failed(isOwnLoad ? null : loadFailure);
 }
 
+function checkConnection(request: Request): () => void {
+  const policies = isConnectExempt() ? null : policyState.current();
+  const location =
+    policies == null || policies.policies.length === 0
+      ? null
+      : sourceLocation();
+  if (
+    policies != null &&
+    !isAllowedURL(policies, "connect-src", request.url, { location })
+  )
+    throw failed(
+      `Fetch API cannot load ${request.url}. Refused to connect because it violates the document's Content Security Policy.`,
+    );
+  return () => {
+    if (policies != null)
+      isAllowedURL(policies, "connect-src", request.url, {
+        disposition: "report",
+        location,
+      });
+  };
+}
+
 export function createFetch(
   native: Transport & Pick<Host, "responded" | "received" | "completed">,
 ) {
   const pending = new Map<number, Pending>();
   const preflights = new Map<string, Preflight>();
+  const preloads = new Map<
+    string,
+    { answer: Promise<Response>; whole: Promise<Response> }
+  >();
   let nextId = 0;
   const clientURL = (): string =>
     (globalThis as { location?: { href?: string } }).location?.href ??
@@ -2055,6 +2095,16 @@ export function createFetch(
       entry.reject(new TypeError("Failed to fetch", { cause: error }));
     else
       entry.controller.error(new TypeError("network error", { cause: error }));
+  };
+  const takePreload = (request: Request): Promise<Response> | null => {
+    if (request.method !== "GET" || request.keepalive || request.signal != null)
+      return null;
+    const key = preloadKey(request);
+    const ready = preloads.get(key);
+    if (ready == null) return null;
+    checkConnection(request)();
+    preloads.delete(key);
+    return ready.answer;
   };
   const { requestSync } = native;
   if (requestSync != null)
@@ -2156,7 +2206,8 @@ export function createFetch(
     keepalive.inflight += size;
     const current = { id: 0 };
     try {
-      const response = await fetchRequest(input, request, hops, current);
+      const response = await (takePreload(request) ??
+        fetchRequest(input, request, hops, current));
       await checkIntegrity(request, response, isOwnLoad);
       return response;
     } finally {
@@ -2171,18 +2222,7 @@ export function createFetch(
     current: { id: number },
   ): Promise<Response> {
     const { signal } = request;
-    const policies = isConnectExempt() ? null : policyState.current();
-    const location =
-      policies == null || policies.policies.length === 0
-        ? null
-        : sourceLocation();
-    if (
-      policies != null &&
-      !isAllowedURL(policies, "connect-src", request.url, { location })
-    )
-      throw failed(
-        `Fetch API cannot load ${request.url}. Refused to connect because it violates the document's Content Security Policy.`,
-      );
+    const reportConnection = checkConnection(request);
     noteLocalURL(request.url, baseURL());
     const local = answeredLocally(input, request);
     const answered = local == null ? null : await local;
@@ -2240,14 +2280,29 @@ export function createFetch(
     let step = steps.next();
     while (step.done !== true) step = steps.next(await send(step.value));
     const response = answerTo(request, step.value);
-    if (policies != null)
-      isAllowedURL(policies, "connect-src", request.url, {
-        disposition: "report",
-        location,
-      });
+    reportConnection();
     return response;
   }
   browserFetch.current = async (input) => fetchWith(input, undefined, 0);
+  preloadFetch.current = async (request) => {
+    const key = preloadKey(request);
+    const known = preloads.get(key);
+    if (known != null) return known.whole;
+    const answer = fetchWith(request, undefined, 0);
+    const wholeOf = async (): Promise<Response> => {
+      const copy = (readable.get(await answer) ?? (await answer)).clone();
+      await copy.arrayBuffer();
+      return copy;
+    };
+    const entry = { answer, whole: wholeOf() };
+    preloads.set(key, entry);
+    try {
+      return await entry.whole;
+    } catch (error) {
+      if (preloads.get(key) === entry) preloads.delete(key);
+      throw error;
+    }
+  };
   return async function fetch(
     input: string | URL | Request,
     init?: RequestInit,

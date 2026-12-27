@@ -54,7 +54,7 @@ If you serve your app under a base path, such as `/shop`, the native app follows
 
 A release app shows its first page right away, even without a connection. It then requests the page from your server and updates it if it has changed.
 
-When you run `nativium build`, Nativium opens the first page of your production build and bundles the page's data with the app: the Server Component payload, or the props of a Pages Router page. The build sends no cookies, so if the first page depends on who's signed in, the app shows the signed-out version until your server responds.
+When you run `nativium build`, Nativium opens the first page of your production build and bundles the page's data with the app: the Server Component payload, or the props of a Pages Router page. It also bundles the stylesheets that the page loads. The build sends no cookies, so if the first page depends on who's signed in, the app shows the signed-out version until your server responds.
 
 In the Pages Router, the app keeps the newest version of its first page, and starts with it the next time, only if the page uses `getStaticProps` and your app has no middleware and no rewrites. Otherwise it starts with the version from the build each time, because a page that `getServerSideProps`, `getInitialProps`, or middleware chose can belong to whoever was signed in.
 

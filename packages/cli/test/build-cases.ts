@@ -92,7 +92,8 @@ it("compiles the feed to bytecode and runs its release bundle strict from the bu
     expect(
       Number(host.evaluate('document.querySelectorAll("article").length')),
     ).toBeGreaterThanOrEqual(20);
-    expect(requests).toContain("/api/posts/0.json");
+    expect(existsSync(path.join(bundle, "api/posts/0.json"))).toBe(true);
+    expect(requests).not.toContain("/api/posts/0.json");
     expect(host.evaluate("globalThis.strictProbe")).toBe(true);
   } finally {
     host.close();

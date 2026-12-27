@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { expect, it, vi } from "vitest";
 import {
   devServer,
+  HEADING_COLOR,
   releaseBundle,
   rendersWithoutOrigin,
   SETTLE,
@@ -71,6 +72,11 @@ it("runs Next.js through vinext in development, with Server Components on the de
     const url = await started;
     const connected = await Controller.connect(url);
     controller = connected;
+    await vi.waitFor(async () => {
+      expect(await connected.drive("eval", [HEADING_COLOR], "headless")).toBe(
+        "rgb(1, 2, 3)",
+      );
+    }, SETTLE);
     await walk(
       async (code) => connected.drive("eval", [code], "headless"),
       async (selector) => connected.drive("tap", [selector], "headless"),
@@ -125,13 +131,14 @@ async function open(
 
 it("runs Next.js through vinext in a release build, with its first route in the bundle and Server Components on the app's origin", async () => {
   await inRelease(async (bundle, origin) => {
-    await rendersWithoutOrigin(bundle, "Next.js");
-    await open(bundle, origin, async (host) =>
-      walk(
+    await rendersWithoutOrigin(bundle, "Next.js", "rgb(1, 2, 3)");
+    await open(bundle, origin, async (host) => {
+      expect(host.evaluate(HEADING_COLOR)).toBe("rgb(1, 2, 3)");
+      await walk(
         (code) => host.evaluate(code),
         (selector) => host.evaluate(tap(selector)),
-      ),
-    );
+      );
+    });
   });
 }, 300_000);
 

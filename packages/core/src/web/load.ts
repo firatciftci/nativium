@@ -17,6 +17,7 @@ import { saveAnswer } from "./download.ts";
 import { AbortSignal } from "./events.ts";
 import {
   browserFetch,
+  preloadFetch,
   readableAnswer,
   receivedHeaders,
   redirectTargetOf,
@@ -29,6 +30,7 @@ import {
 import { logError } from "./messaging.ts";
 import { essenceOf, follow, isLocalURL, loadPage, markupOf } from "./page.ts";
 import {
+  isModuleType,
   scriptRefusal,
   sheetRefusal,
   unverifiable,
@@ -93,13 +95,26 @@ const UNFETCHED_PROTOCOLS = new Set(["about:", "javascript:"]);
 
 const SERVERLESS_ORIGIN = "https://localhost";
 const KNOWN_PAGE_LIMIT = 10_000;
+const NAVIGATION_ACCEPT =
+  "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
 const NAVIGATION_HEADERS: Array<[string, string]> = [
-  ["accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"],
+  ["accept", NAVIGATION_ACCEPT],
   ["sec-fetch-dest", "document"],
   ["sec-fetch-mode", "navigate"],
   ["upgrade-insecure-requests", "1"],
 ];
 
+const RESOURCE_KINDS: Record<string, string | undefined> = {
+  style: "CSS stylesheet",
+  module: "script",
+};
+const ACCEPT: Record<string, string | undefined> = {
+  style: "text/css,*/*;q=0.1",
+  css: "text/css,*/*;q=0.1",
+  json: "application/json,*/*;q=0.5",
+  prefetch: NAVIGATION_ACCEPT,
+};
+const KEPT_PRELOADS = new Set(["style", "script", "module", "fetch"]);
 const APP_ANSWERS = new Set<ResponseType>(["basic", "default"]);
 
 export type Page = "fixed" | "parametric";
@@ -615,25 +630,71 @@ export type Subresource = {
   isCors: boolean;
 };
 
-export async function loadSubresource({
+export type Preload = {
+  kind: "style" | "script" | "font" | "fetch" | "track" | "module" | "prefetch";
+  url: string;
+  integrity: string;
+  crossorigin: string | null;
+  type?: string;
+};
+
+function isElsewhere({ url, isCors }: Omit<Subresource, "kind">): boolean {
+  return !isCors && !isLocalURL(url) && new URL(url).origin !== appOrigin();
+}
+
+function subresourceRequest(
+  wanted: Omit<Subresource, "kind">,
+  kind: string,
+  type = kind,
+): Request {
+  const { url, integrity, isCors } = wanted;
+  const request = new Request(url, {
+    ...(!isCors && { mode: "no-cors" }),
+    ...(!isElsewhere(wanted) && { integrity }),
+  });
+  setResourceKind(request, RESOURCE_KINDS[kind] ?? kind);
+  setUserAgentHeader(request, "accept", ACCEPT[type] ?? "*/*");
+  if (!isCors) setEmbed(request);
+  return request;
+}
+
+export async function isPreloaded({
   kind,
   url,
   integrity,
-  isCors,
+  crossorigin,
+  type = "",
+}: Preload): Promise<boolean> {
+  const isModule = kind === "module";
+  const request = subresourceRequest(
+    { url, integrity, isCors: isModule || crossorigin != null },
+    kind,
+    isModule ? type : kind,
+  );
+  try {
+    const send = KEPT_PRELOADS.has(kind) ? preloadFetch.current : null;
+    const response =
+      send == null
+        ? readableAnswer(await internalFetch(request))
+        : await exempt(async () => send(request));
+    if (send == null) await response.arrayBuffer();
+    if (isModule && !isModuleType(response.headers, type)) return false;
+    return response.ok || kind === "fetch" || kind === "track";
+  } catch {
+    return false;
+  }
+}
+
+export async function loadSubresource({
+  kind,
+  ...wanted
 }: Subresource): Promise<{ source: string; base: string; isOpaque: boolean }> {
-  const isElsewhere =
-    !isCors && !isLocalURL(url) && new URL(url).origin !== appOrigin();
-  const request = new Request(url, {
-    ...(!isCors && { mode: "no-cors" }),
-    ...(!isElsewhere && { integrity }),
-  });
-  setResourceKind(request, kind === "script" ? kind : "CSS stylesheet");
-  if (!isCors) setEmbed(request);
-  const answer = await internalFetch(request);
+  const { url, integrity } = wanted;
+  const answer = await internalFetch(subresourceRequest(wanted, kind));
   const isOpaque = answer.type === "opaque";
   const response = readableAnswer(answer);
   if (!response.ok) throw new Error(`${url} answered ${response.status}`);
-  if (isElsewhere && integrity.trim() !== "") {
+  if (isElsewhere(wanted) && integrity.trim() !== "") {
     logError(unverifiable(url));
     throw new Error(`${url} can't be checked`);
   }

@@ -64,6 +64,9 @@ function type(selector: string, value: string): string {
   })()`;
 }
 
+export const HEADING_COLOR =
+  'getComputedStyle(document.querySelector("h1")).color';
+
 const UNREACHABLE = "http://127.0.0.1:9/";
 export const SETTLE = { timeout: 30_000, interval: 50 };
 
@@ -185,6 +188,7 @@ export async function releaseBundle(
 export async function rendersWithoutOrigin(
   bundle: string,
   title: string,
+  color: string | null = null,
 ): Promise<void> {
   const host = new HeadlessHost(UNREACHABLE, {
     script: path.join(bundle, "main.js"),
@@ -195,6 +199,7 @@ export async function rendersWithoutOrigin(
       () => {
         expect(host.evaluate(text("h1"))).toBe(title);
         expect(host.evaluate(ITEMS)).toBe(2);
+        if (color != null) expect(host.evaluate(HEADING_COLOR)).toBe(color);
       },
       { timeout: 60_000, interval: 25 },
     );
@@ -203,7 +208,11 @@ export async function rendersWithoutOrigin(
   }
 }
 
-export function testFramework(name: string, title: string): void {
+export function testFramework(
+  name: string,
+  title: string,
+  color: string | null = null,
+): void {
   const root = fileURLToPath(
     new URL(`../../../../frameworks/${name}`, import.meta.url),
   );
@@ -228,6 +237,7 @@ export function testFramework(name: string, title: string): void {
         },
         { timeout: 120_000, interval: 100 },
       );
+      if (color != null) expect(await run(HEADING_COLOR)).toBe(color);
       expect(await run(text(".count"))).toBe("Count: 0");
       for (const expected of ["Count: 1", "Count: 2"]) {
         await connected.drive("tap", [".count"], "headless");
@@ -265,6 +275,7 @@ export function testFramework(name: string, title: string): void {
         },
         { timeout: 60_000, interval: 25 },
       );
+      if (color != null) expect(host.evaluate(HEADING_COLOR)).toBe(color);
       expect(host.evaluate(text(".count"))).toBe("Count: 0");
       for (const expected of ["Count: 1", "Count: 2"]) {
         host.evaluate(tap(".count"));

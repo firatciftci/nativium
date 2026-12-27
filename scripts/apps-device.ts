@@ -71,6 +71,7 @@ type App = {
   title: string;
   routes: boolean;
   release: Release;
+  color?: string;
   steps?: Array<Step>;
   devSteps?: Array<Step>;
   hasNativeCode?: boolean;
@@ -1839,12 +1840,15 @@ const APPS: Record<string, App> = {
   angular: counter("Angular"),
   lit: counter("Lit"),
   preact: counter("Preact"),
-  react: counter("React"),
+  react: { ...counter("React"), color: "rgb(1, 2, 3)" },
   solid: counter("Solid"),
   svelte: counter("Svelte"),
   vue: counter("Vue"),
   "react-router": metaframework("react-router", "React Router", "serve"),
-  next: metaframework("next", "Next.js", "vinext"),
+  next: {
+    ...metaframework("next", "Next.js", "vinext"),
+    color: "rgb(1, 2, 3)",
+  },
   "next-pages": metaframework("next-pages", "Next.js", "vinext"),
   "tanstack-start": metaframework(
     "tanstack-start",
@@ -2354,6 +2358,14 @@ async function isWorking(
 ): Promise<boolean> {
   const flow: Array<Step> = app.steps ?? [
     shows(text("h1"), app.title),
+    ...(app.color == null
+      ? []
+      : [
+          shows(
+            'getComputedStyle(document.querySelector("h1")).color',
+            app.color,
+          ),
+        ]),
     shows('document.querySelectorAll("astro-island[ssr]").length', "0"),
     acts(["tap", ".count"], text(".count"), "Count: 1"),
     ...(app.routes

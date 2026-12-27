@@ -1,5 +1,6 @@
 import { Controller, HeadlessHost } from "@nativium/core/internal/dev";
 import {
+  appendFileSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -388,14 +389,23 @@ describe.for(Object.entries(CASES))(
 );
 
 it.for(["next", "next-pages"])(
-  "opens frameworks/%s on /shop/ when its addresses end with a slash",
+  "opens frameworks/%s on /shop/ when its addresses end with a slash and its first page leaves a rejection unhandled",
   { timeout: 600_000 },
   async (name) => {
     const app = CASES[name];
     if (app == null) throw new Error(`no ${name}`);
     await withRelease(
       name,
-      { ...app, prepare: NEXT_SLASH },
+      {
+        ...app,
+        prepare(folder) {
+          NEXT_SLASH(folder);
+          appendFileSync(
+            path.join(folder, app.pictures, "counter.tsx"),
+            'if (typeof window !== "undefined") void Promise.reject(new Error("left"));\n',
+          );
+        },
+      },
       async ({ native, origin, asked }) => {
         await open(origin, path.join(native, "main.js"), async (run) => {
           await shows(run, "/shop/", app.title);
@@ -403,7 +413,11 @@ it.for(["next", "next-pages"])(
           await run(tap(".about"));
           await shows(run, "/shop/about/", "About");
         });
-        await rendersWithoutOrigin(native, app.title);
+        await rendersWithoutOrigin(
+          native,
+          app.title,
+          name === "next" ? "rgb(1, 2, 3)" : null,
+        );
         expect(asked).not.toContain("/");
       },
     );

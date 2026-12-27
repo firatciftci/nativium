@@ -22,6 +22,7 @@ import { idl, illegal, unsupportedIndex } from "#web/idl";
 import { loadSubresource } from "#web/load";
 import { elementPolicies, nonceOf } from "./csp.ts";
 import { upgradeRules } from "./css-rules.ts";
+import { linkResourceChanged } from "./link-resources.ts";
 import {
   CSSStyleDeclaration,
   parseInMode,
@@ -1526,7 +1527,10 @@ function defineSheets(target: object): void {
   });
 }
 
-watchSheetOwners(ownerChanged);
+watchSheetOwners((element) => {
+  if (slots(element).tag === "link") linkResourceChanged(element);
+  ownerChanged(element);
+});
 beforeFlush(syncScopes);
 defineSheets(SNShadowRoot.prototype);
 

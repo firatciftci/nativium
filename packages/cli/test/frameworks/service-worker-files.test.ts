@@ -55,6 +55,8 @@ void (async () => { while (!isReady) { await fetch("/picture.svg"); await new Pr
         },
         null,
       );
+      for (const file of [FILE, "/picture.svg"])
+        rmSync(path.join(out, "native", file));
       const main = path.join(out, "native/main.js");
       writeFileSync(
         main,

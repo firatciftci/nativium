@@ -1,4 +1,4 @@
-import type { Integration } from "@nativium/vite/integration";
+import type { Integration, Origin } from "@nativium/vite/integration";
 import type { Connect, Plugin, ResolvedConfig, UserConfig } from "vite";
 import { RELEASE_DRIVER } from "@nativium/core/internal/build";
 import {
@@ -8,6 +8,7 @@ import {
   restrict,
   scoped,
 } from "@nativium/vite/integration";
+import process from "node:process";
 import { hasNextImport } from "./externals.ts";
 import { hasNextErrors, withNextErrors } from "./navigation-errors.ts";
 import { documentWarning, failurePage, withRoot } from "./pages.ts";
@@ -23,6 +24,7 @@ const ROOT = "virtual:nativium/next-root";
 const APP_ENTRY = "virtual:vinext-app-browser-entry";
 const PAGES_ENTRY = "virtual:vinext-client-entry";
 const BASE = 'process.env.__NEXT_ROUTER_BASEPATH ?? ""';
+const RUNNING_SERVER = Symbol.for("vinext.socketErrorBackstop.runningServer");
 const BUILD_LIFECYCLE = "__vinextBuildLifecycle";
 const WEB_ONLY = new Set([
   "rsc:virtual:vite-rsc/assets-manifest",
@@ -321,6 +323,27 @@ function withSlash(base: string): Connect.NextHandleFunction {
   };
 }
 
+function baseFiles(base: string): Connect.NextHandleFunction {
+  const bare = base.replace(/\/$/, "");
+  return (request, _, next) => {
+    const { url = "" } = request;
+    if (/^[^?]*\/_next\/static\//.test(url)) request.url = bare + url;
+    next();
+  };
+}
+
+async function previewServer(app: { root: string }): Promise<Origin> {
+  Reflect.set(process, RUNNING_SERVER, true);
+  const { url, close } = await previewOrigin(app);
+  return {
+    url,
+    close: async () => {
+      Reflect.deleteProperty(process, RUNNING_SERVER);
+      await close();
+    },
+  };
+}
+
 function baseAddress(): Plugin {
   return {
     name: "nativium:next-base-address",
@@ -329,6 +352,7 @@ function baseAddress(): Plugin {
     },
     configurePreviewServer({ config, middlewares }) {
       middlewares.use(withSlash(config.base));
+      middlewares.use(baseFiles(config.base));
     },
   };
 }
@@ -368,7 +392,7 @@ export function integration(): Array<Integration> {
         optimized(),
         ...scoped([ownChunks(), entryPlugin()], NATIVE),
       ],
-      prerender: previewOrigin,
+      prerender: previewServer,
       pair(group) {
         restrict(
           group.filter((plugin) => WEB_ONLY.has(plugin.name)),

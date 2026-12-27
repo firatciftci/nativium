@@ -1,4 +1,5 @@
 import { useState } from "react";
+import sheet from "./sheet.css?url";
 
 export function App() {
   const [count, setCount] = useState(0);
@@ -6,6 +7,7 @@ export function App() {
   const [sent, setSent] = useState("nobody");
   return (
     <main>
+      <link rel="stylesheet" href={sheet} precedence="default" />
       <h1>React</h1>
       <button className="count" onClick={() => setCount(count + 1)}>
         Count: {count}

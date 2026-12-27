@@ -8705,7 +8705,14 @@ function removeNodeNow(node: SNChild, isRecorded: boolean): void {
   dialogs.hooks?.removed(node);
 }
 
-const SHEET_ATTRIBUTES = new Set(["media", "title", "type", "rel", "href"]);
+const SHEET_ATTRIBUTES = new Set([
+  "as",
+  "media",
+  "title",
+  "type",
+  "rel",
+  "href",
+]);
 
 function isSheetOwner(node: SNNode): node is SNElement {
   return (
