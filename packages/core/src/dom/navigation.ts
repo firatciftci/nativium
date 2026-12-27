@@ -2841,13 +2841,17 @@ function navigableOf(source: SNElement): SessionHistory {
 }
 
 const RESTORE_ATTEMPTS = 60;
+const RESTORE_WAITS = 600;
 
 function restoreScroll(
   target: [number, number],
-  attempts: number,
+  { key } = session.current,
+  attempts = RESTORE_ATTEMPTS,
   last: [number, number] | null = null,
 ): void {
   setTimeout(() => {
+    const { current } = session;
+    if (current.key !== key || current.scrollRestoration !== "auto") return;
     const root = rootOf(session);
     const now: [number, number] | null =
       root == null ? null : [root.scrollLeft, root.scrollTop];
@@ -2858,8 +2862,20 @@ function restoreScroll(
     const reached: [number, number] | null =
       root == null ? null : [root.scrollLeft, root.scrollTop];
     if (reached?.[0] !== target[0] || reached[1] !== target[1])
-      restoreScroll(target, attempts - 1, reached);
+      restoreScroll(target, current, attempts - 1, reached);
   }, 1000 / 60);
+}
+
+function restoreScrollOnceShown(
+  target: [number, number],
+  waits = RESTORE_WAITS,
+): void {
+  if (waits <= 0 || document.body?.firstElementChild != null)
+    restoreScroll(target);
+  else
+    setTimeout(() => {
+      restoreScrollOnceShown(target, waits - 1);
+    }, 1000 / 60);
 }
 
 export function persistPageState(): void {
@@ -2955,9 +2971,9 @@ function startSession(isPrivate: boolean): void {
   );
   if (!isPrivate) reveal();
   const { type } = session.activation;
-  const { scroll, scrollRestoration } = session.current;
-  if (type === "reload" && scroll != null && scrollRestoration === "auto")
-    restoreScroll(scroll, RESTORE_ATTEMPTS);
+  const { scroll } = session.current;
+  if (scroll != null && (type === "reload" || type === "traverse"))
+    restoreScrollOnceShown(scroll);
   navigationTiming.type =
     type === "traverse"
       ? "back_forward"

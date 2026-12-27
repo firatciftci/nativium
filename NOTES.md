@@ -118,6 +118,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - iOS gives the scene of a new start the identifier of the scene that it discarded, and reports the discard (`didDiscardSceneSessions`) only after the new scene has connected. The host therefore keeps the state of a connected window. Before, a start soon after the app was closed could lose its launch record: a probe on `sn-ios-2` lost every other link and one of four opened files.
 - A link with the app's own scheme becomes the `protocol_handlers` URL on the app's origin, with the whole link in place of `%s`, so a code in it reaches only the app's own server.
 
+### 2026-12-26: Going back over a full page load keeps the scroll position
+
+- `startSession` in `dom/navigation.ts` restores the entry's scroll position after going back or forward, as it did after a reload. It waits up to 10 s for the page's first element, because a page that comes from the server isn't there yet when the session starts, and then scrolls for up to 60 frames while the page grows.
+- `history.scrollRestoration` is read each time, so a framework that sets it to `manual` as it starts keeps its own scrolling. That now holds after a reload too.
+- The position belongs to the entry that is current when the page first shows something, so an entry that the page adds before that gets it, and one that it adds later doesn't. Chromium draws the line where the page has loaded, which the app's page has no exact match for. The two can differ for a page that adds an entry after its first element and before its load ends.
+
 ### 2026-12-26: The server's own pages
 
 - `didShowServerPage` in `dom/page.ts` runs first in every framework's start. If the server answered the last full page load with a page of its own, it shows that page in the document, with its policies and sandbox, and the framework doesn't start. `web/load.ts` decides it when the answer comes, while the router still runs: the router doesn't know the address (or a form's `POST` got the answer), the answer is HTML from the app's origin, and the framework's mark isn't in it.
