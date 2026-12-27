@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -841,6 +842,41 @@ try {
     still === "1" && (ends === "left " || ends === "left abort"),
     `written ${String(still)} times, ${String(ends)}`,
   );
+
+  if (isIos) {
+    const folder = path.dirname(files.local);
+    await evaluate("globalThis.isOld = true");
+    await stop();
+    renameSync(folder, `${folder} aside`);
+    writeFileSync(folder, "");
+    await start();
+    const without = await evaluate('item("kept")');
+    check(
+      "storage fails while its folder can't be made",
+      String(without).startsWith("threw"),
+      without,
+    );
+    rmSync(folder);
+    const made = [
+      await evaluate('localStorage.setItem("made", "yes"); item("made")'),
+      await evaluate("putNote(1)"),
+    ].join(", ");
+    check(
+      "the storage folder is made again without a restart once it can be",
+      made === "yes, complete" &&
+        (await isEventually(
+          () =>
+            existsSync(files.local) &&
+            sql(files.local, `SELECT key FROM ${local};`).trim() === "made",
+        )),
+      made,
+    );
+    await evaluate("globalThis.isOld = true");
+    await stop();
+    rmSync(folder, { recursive: true });
+    renameSync(`${folder} aside`, folder);
+    await start();
+  }
 
   await relaunch();
   await evaluate(

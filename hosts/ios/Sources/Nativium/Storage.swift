@@ -15,11 +15,11 @@ private enum Value {
 }
 
 private final class Database {
-  private let file: URL?
+  private let file: URL
   private let schema: String
   private var handle: OpaquePointer?
 
-  init(_ file: URL?, schema: String) {
+  init(_ file: URL, schema: String) {
     self.file = file
     self.schema = schema
   }
@@ -28,20 +28,7 @@ private final class Database {
     sqlite3_close(handle)
   }
 
-  static func folder() -> URL? {
-    let files = FileManager.default
-    let base = try? files.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-    let folder = base?.appending(path: "Nativium/Storage", directoryHint: .isDirectory)
-    if let folder { try? files.createDirectory(at: folder, withIntermediateDirectories: true) }
-    return folder
-  }
-
-  static func engineFolder() -> URL {
-    let folder = SharedCache.folder
-    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    Backups.exclude(AppGroup.folder)
-    return folder
-  }
+  static let folder = URL.applicationSupportDirectory.appending(path: "Nativium/Storage", directoryHint: .isDirectory)
 
   func transaction(isStrict: Bool = false, _ body: () throws -> Void) throws {
     let log = isStrict ? try openLog() : nil
@@ -77,7 +64,6 @@ private final class Database {
 
   private func openLog() throws -> Int32? {
     _ = try open()
-    guard let file else { return nil }
     let log = Darwin.open(file.path + "-wal", O_RDONLY)
     guard log >= 0 else { throw Self.logFailure() }
     return log
@@ -89,7 +75,7 @@ private final class Database {
 
   private func open() throws -> OpaquePointer {
     if let handle { return handle }
-    guard let file else { throw StorageFailure(message: "no storage folder") }
+    try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
     let format = try StorageFormat.checked(file.path)
     var opened: OpaquePointer?
     let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX
@@ -159,14 +145,15 @@ final class Storage: @unchecked Sendable {
   private(set) var version = 0.0
 
   static func of(origin: String) -> Storage {
-    open(origin, in: Database.folder())
+    open(origin, in: Database.folder)
   }
 
   static func engine(origin: String) -> Storage {
-    open("\(origin) cache", in: Database.engineFolder())
+    Backups.exclude(AppGroup.folder)
+    return open("\(origin) cache", in: SharedCache.folder)
   }
 
-  private static func open(_ scope: String, in folder: URL?) -> Storage {
+  private static func open(_ scope: String, in folder: URL) -> Storage {
     lock.withLock {
       if let store = stores[scope] { return store }
       let store = Storage(scope, in: folder)
@@ -175,10 +162,10 @@ final class Storage: @unchecked Sendable {
     }
   }
 
-  private init(_ scope: String, in folder: URL?) {
+  private init(_ scope: String, in folder: URL) {
     let name = scope.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "default"
     database = Database(
-      folder?.appending(path: "\(name).sqlite"),
+      folder.appending(path: "\(name).sqlite"),
       schema: "items (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)")
   }
 
@@ -294,12 +281,12 @@ final class DataStore: @unchecked Sendable {
   }
 
   private let queue = DispatchQueue(label: "dev.nativium.data")
-  private let file: URL?
+  private let file: URL
   private let database: Database
 
   private init(origin: String) {
     let name = origin.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "default"
-    file = Database.folder()?.appending(path: "\(name).sqlite")
+    file = Database.folder.appending(path: "\(name).sqlite")
     database = Database(file, schema: "entries (key BLOB PRIMARY KEY NOT NULL, value BLOB NOT NULL)")
   }
 
@@ -363,13 +350,11 @@ final class DataStore: @unchecked Sendable {
 
   func estimate() -> Dictionary<String, Any> {
     var usage = 0
-    if let file {
-      for suffix in ["", "-wal"] {
-        let path = file.path + suffix
-        usage += (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int) ?? 0
-      }
+    for suffix in ["", "-wal"] {
+      let path = file.path + suffix
+      usage += (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int) ?? 0
     }
-    let capacity = (try? file?.resourceValues(forKeys: [.volumeTotalCapacityKey]).volumeTotalCapacity) ?? 0
+    let capacity = (try? file.resourceValues(forKeys: [.volumeTotalCapacityKey]).volumeTotalCapacity) ?? 0
     return ["usage": usage, "quota": Int(Double(capacity) * 0.6)]
   }
 
