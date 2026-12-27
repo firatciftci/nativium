@@ -68,6 +68,18 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
+it.skipIf(process.platform === "win32")(
+  "ends a build whose Swift packages don't resolve with the reason, which Xcode prints on the next lines",
+  () => {
+    const error =
+      "error: Could not resolve package dependencies:\n  Failed to clone repository https://example.com/clock.git:\n    fatal: repository not found";
+    const { stdout } = build(
+      `cat >&2 <<'END'\nxcodebuild: ${error}\n\nResolved nothing\nEND\nexit 74`,
+    );
+    expect(stdout).toBe(`thrown: ${error}\n\nxcodebuild exited with 74\n`);
+  },
+);
+
 it("ends a failed Gradle build with each Kotlin, Java, and C++ error, its file, and its line", () => {
   const output = String.raw`e: file:///app/android/Lab.kt:72:23 Initializer type mismatch: expected 'Int', actual 'String'.
 e: file:///C:/app/android/Lab.kt:72:23 Unresolved reference 'x'.

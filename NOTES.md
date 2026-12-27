@@ -4,6 +4,16 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-26: An app keeps the versions of its Swift packages, and its Android project has its own Gradle wrapper
+
+- The iOS project is generated on every build, so Xcode's own `Package.resolved` never outlived it, and an app whose native module names a package with `from` could get another version on every computer. `nativium` now keeps the file at the app's root, in Xcode's format, and copies it into the project before it resolves. It exists only for an app with a remote Swift package.
+- The build writes it back only when a pin changed, and prints the names with their old and new versions. `originHash` is left out, because it is a hash of the project's own package list and moves when no version did.
+- A development build links every native package of the app and a release only those it uses, so a pin that a build doesn't need stays in the file.
+- There is no command to update a package. Deleting its entry, or the file, resolves it again. SwiftPM would answer from the clones it already has, without looking for newer tags, so a checked-out package without an entry makes the build delete the project's clones first.
+- `Package.resolved` counts in the development app's build stamp, so a new version asks for a rebuild. The app gets its stamp after its packages resolve, because the build itself can write the file.
+- The JDK was pinned already. The Gradle wrapper is now copied into the generated project, so a build from Android Studio uses the same Gradle, checked against the same checksum, as a build from the CLI.
+- Prior art checked: Expo and React Native commit `Podfile.lock` for the same reason, and Xcode's advice is to commit `Package.resolved`.
+
 ### 2026-12-26: The names in `@nativium/ui` are frozen
 
 - An attribute is its property's name in lowercase, as in HTML (`closedBy` and `closedby`), and every attribute has a property. That also suits JSX, because `setAttribute` lowercases `snapPoints`. `NativeElement` follows the same rule, where it used to write kebab case.

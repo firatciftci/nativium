@@ -34,7 +34,6 @@ import {
   lockHost,
   run,
   runXcode,
-  sourceLicense,
   stage,
   stageLicenses,
   write,
@@ -43,6 +42,8 @@ import {
 import { explain, sourcesOf, swiftModule } from "./link.ts";
 import { DEV_SCHEME } from "./phones.ts";
 import { writeHostSpecs } from "./specs.ts";
+import { devStamp } from "./stamp.ts";
+import { lockSwiftPackages, swiftPackageLicenses } from "./swift-packages.ts";
 import { writeBundleManifest } from "./updates.ts";
 import { embedNativeWasm, precompileWasm } from "./wasm.ts";
 
@@ -1094,45 +1095,6 @@ function xcodebuild(
   );
 }
 
-function swiftPackageLicenses(app: App, project: string): Array<License> {
-  const packages = path.join(project, "build", "SourcePackages");
-  runXcode(
-    [
-      "-resolvePackageDependencies",
-      "-project",
-      path.join(project, `${app.product}.xcodeproj`),
-      "-scheme",
-      app.product,
-      "-derivedDataPath",
-      path.join(project, "build"),
-      "-quiet",
-    ],
-    project,
-  );
-  const state = JSON.parse(
-    readFileSync(path.join(packages, "workspace-state.json"), "utf8"),
-  ) as {
-    object: {
-      dependencies: Array<{
-        packageRef: { kind: string; name: string };
-        state: { checkoutState?: { version?: string; revision: string } };
-        subpath: string;
-      }>;
-    };
-  };
-  return state.object.dependencies
-    .filter((item) => item.packageRef.kind === "remoteSourceControl")
-    .map((item) =>
-      sourceLicense(
-        item.packageRef.name,
-        item.state.checkoutState?.version ??
-          item.state.checkoutState?.revision ??
-          "",
-        path.join(packages, "checkouts", item.subpath),
-      ),
-    );
-}
-
 function hostPackageLicenses(ios: Host): Array<License> {
   return isPrebuilt(ios.directory)
     ? (JSON.parse(
@@ -1184,7 +1146,7 @@ async function buildIosApp(
   const spec = iosProject(app, ios, project);
   const references = generateIosProject(app, ios, project, spec);
   stageLicenses(app.bundle, target, "ios", app.linked.units.ios, [
-    ...swiftPackageLicenses(app, project),
+    ...swiftPackageLicenses(app, ios, project, spec),
     ...hostPackageLicenses(ios),
   ]);
   writeBundleManifest(app, "ios", target, iosNeeds(app, spec));
@@ -1296,16 +1258,30 @@ export function debuggerPackage(directory: string, project: string): string {
   return overlay;
 }
 
+export function generateIosDevProject(
+  shell: Shell,
+  ios: Host,
+  project: string,
+): Array<References> {
+  const spec = iosProject(shell, ios, project);
+  const references = generateIosProject(shell, ios, project, spec);
+  lockSwiftPackages(shell, project, spec);
+  const stamp = devStamp("ios", shell.linked, shell.root);
+  return stamp === shell.stamp
+    ? references
+    : generateIosProject({ ...shell, stamp }, ios, project);
+}
+
 async function buildIosDevShell(shell: Shell, phone?: Phone): Promise<string> {
   const ios = host("ios");
   await prepare(ios, shell);
   const project = path.join(shell.root, ".nativium", "dev-ios");
   await devEngine(path.join(project, "engine"));
-  const references = generateIosProject(
-    shell,
-    { ...ios, directory: debuggerPackage(ios.directory, project) },
-    project,
-  );
+  const overlay = {
+    ...ios,
+    directory: debuggerPackage(ios.directory, project),
+  };
+  const references = generateIosDevProject(shell, overlay, project);
   xcodebuild(shell, project, "Debug", references, [
     ...devBuildSettings(phone),
     "build",

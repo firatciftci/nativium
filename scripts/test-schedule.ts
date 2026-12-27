@@ -30,6 +30,7 @@ const MAC = [
   "packages/cli/test/navigation-transitions.test.ts",
   "packages/cli/test/xcode-project.test.ts",
   "packages/cli/test/ios-package.test.ts",
+  "packages/cli/test/swift-packages.test.ts",
   "packages/cli/test/licenses.test.ts",
   "packages/cli/test/vm.test.ts",
   "packages/cli/test/symbolicate.test.ts",

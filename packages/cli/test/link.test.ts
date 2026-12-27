@@ -290,7 +290,7 @@ it("writes a Kotlin implementation's full name, with keywords in backticks", () 
 it("rebuilds the dev app when the app's namespace or Android resources change", () => {
   const root = app({ "src/clock.native.ts": SPEC, ...FOLDERS });
   const stamp = (android: { namespace: string; resources?: Array<string> }) =>
-    devStamp("android", link(root, { config: { native: { android } } }));
+    devStamp("android", link(root, { config: { native: { android } } }), root);
   const before = stamp({ namespace: "com.todos" });
   expect(stamp({ namespace: "com.todos" })).toBe(before);
   expect(stamp({ namespace: "com.tasks" })).not.toBe(before);

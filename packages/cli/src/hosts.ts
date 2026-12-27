@@ -162,7 +162,7 @@ export function lockHost(platform: NativePlatform): () => void {
 type Explain = (output: string) => Array<string>;
 
 const COMPILER_ERROR =
-  /^(?:e: (?:file:\/\/(?:\/(?=[A-Z]:))?)?(\S.*?:\d+(?::\d+)?):? (.+)|(\S.*?:\d+(?::\d+)?): (?:fatal )?error: (.+)|(?:xcodebuild: )?error: (.+))$/gm;
+  /^(?:e: (?:file:\/\/(?:\/(?=[A-Z]:))?)?(\S.*?:\d+(?::\d+)?):? (.+)|(\S.*?:\d+(?::\d+)?): (?:fatal )?error: (.+)|(?:xcodebuild: )?error: (.+(?:\n[ \t]+\S.*)*))$/gm;
 
 function compilerErrors(output: string): Array<string> {
   return [

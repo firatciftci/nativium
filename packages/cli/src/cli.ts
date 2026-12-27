@@ -62,7 +62,7 @@ import {
   stopWithParent,
   takenPort,
 } from "./servers.ts";
-import { rebuildCommand } from "./stamp.ts";
+import { devStamp, rebuildCommand } from "./stamp.ts";
 import { artifact, submitAndroid, submitIos } from "./submit.ts";
 import { symbolicate } from "./symbolicate.ts";
 import { screenshot, verify } from "./verify.ts";
@@ -235,7 +235,12 @@ async function launchIphone(
     async (app) => {
       print(`Installing the dev app on ${device.name}`);
       await installOnIphone(stdout, device.id, app);
-      recordInstall(root, device.id, phone.id, phone.stamp ?? "");
+      recordInstall(
+        root,
+        device.id,
+        phone.id,
+        devStamp("ios", phone.linked, root),
+      );
     },
     async () => buildIosDevApp(phone, { udid: device.id, team: signer }),
   );

@@ -337,7 +337,7 @@ export async function devShell(
     icon: ICON,
     splash: { image: SPLASH, background: "#ffffff" },
     origin: null,
-    stamp: devStamp(platform, linked),
+    stamp: devStamp(platform, linked, root),
     driver: false,
     linked,
     hooks: config.hooks,

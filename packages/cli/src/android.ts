@@ -76,10 +76,10 @@ function gradle(
   if (android.checkout != null) forgetMovedBuild(android.directory);
   runExplained(
     path.join(
-      android.directory,
+      project,
       process.platform === "win32" ? "gradlew.bat" : "gradlew",
     ),
-    ["-p", project, ...tasks, "--no-daemon", "--quiet"],
+    [...tasks, "--no-daemon", "--quiet"],
     project,
     (output) => explain(output, references),
   );
@@ -785,11 +785,16 @@ export function resources(shell: Shell): Record<string, string> {
   };
 }
 
-export function daemonJvmProperties(android: Host): string {
-  return readFileSync(
-    path.join(android.directory, "gradle", "gradle-daemon-jvm.properties"),
-    "utf8",
-  );
+export function pinGradle(android: Host, project: string): void {
+  for (const file of [
+    "gradlew",
+    "gradlew.bat",
+    "gradle/wrapper",
+    "gradle/gradle-daemon-jvm.properties",
+  ])
+    cpSync(path.join(android.directory, file), path.join(project, file), {
+      recursive: true,
+    });
 }
 
 export function removeStale(project: string, modules: Array<string>): void {
@@ -873,11 +878,11 @@ function generate(
         generateComposeSupport(),
     }),
     "gradle.properties": properties,
-    "gradle/gradle-daemon-jvm.properties": daemonJvmProperties(android),
     "app/build.gradle.kts": appBuild(shell, android, model, hasDebugKey),
   };
   for (const [file, text] of Object.entries(files))
     write(path.join(project, file), text);
+  pinGradle(android, project);
   if (shell.stamp != null) return references;
   const main = path.join(project, "app", "src", "main");
   const res = path.join(main, "res");

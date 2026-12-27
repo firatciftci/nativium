@@ -403,4 +403,6 @@ The keys for Android:
 
 A package sets the same keys in the `nativium` field of its `package.json`. In a package with [native modules](native-modules#publish-it) or views, `settings`, `dependencies`, and `plugins` apply to the package's own code. All other keys apply to the whole app.
 
+The first iOS build of an app with Swift packages writes the versions it used to `Package.resolved` in the app's folder. Commit this file: later builds use the versions it lists. To move a package to a newer version that `from` allows, delete its entry (or the whole file) and build again. A build that changes the file prints which versions changed.
+
 If the build can't detect that your code uses an API, list the API in `capabilities.include`. To make other changes to the generated projects, use [`hooks`](nativium-vite).

@@ -8,6 +8,8 @@ import { host } from "./hosts.ts";
 import { hasNativeCode } from "./link.ts";
 import { hostSpecs } from "./specs.ts";
 
+export const SWIFT_LOCK = "Package.resolved";
+
 export function nativeSources(platform: NativePlatform): Array<string> {
   return [
     "Cargo.lock",
@@ -77,7 +79,11 @@ export function sourceStamp(
   return hash.digest("hex").slice(0, 16);
 }
 
-export function devStamp(platform: NativePlatform, linked: Linked): string {
+export function devStamp(
+  platform: NativePlatform,
+  linked: Linked,
+  root: string,
+): string {
   const base = sourceStamp(platform);
   if (!hasNativeCode(linked)) return base;
   const hash = createHash("sha256");
@@ -89,7 +95,12 @@ export function devStamp(platform: NativePlatform, linked: Linked): string {
       linked.packages.map((item) => [item.namespace, item[platform]]),
     ]),
   );
-  for (const file of linked.files) {
+  const lock = path.join(root, SWIFT_LOCK);
+  const files =
+    platform === "ios" && existsSync(lock)
+      ? [...linked.files, lock]
+      : linked.files;
+  for (const file of files) {
     hash.update(file);
     hash.update("\0");
     hash.update(readFileSync(file));
