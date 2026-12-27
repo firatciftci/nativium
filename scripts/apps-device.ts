@@ -608,6 +608,20 @@ const dialogSteps: Array<Step> = [
     : []),
 ];
 
+const NAVIGATION = 'document.querySelector("nv-navigation-bar")';
+const navigationSteps: Array<Step> = [
+  acts(
+    [
+      "eval",
+      `document.body.insertAdjacentHTML("afterbegin", '<nv-navigation-bar heading="Mail" subheading="3 unread"></nv-navigation-bar>')`,
+    ],
+    `${NAVIGATION}?.heading`,
+    "Mail",
+  ),
+  ...(platform === "android" ? [reads(/3 unread/)] : []),
+  acts(["eval", `${NAVIGATION}.remove()`], `${NAVIGATION} == null`, "true"),
+];
+
 async function hasAskedAtStart(target: Target): Promise<boolean> {
   await target.read(
     'localStorage.setItem("held-file", "yes"), setTimeout(() => location.reload(), 1), 1',
@@ -2397,6 +2411,7 @@ const APPS: Record<string, App> = {
       ...(isPhone
         ? [
             ...dialogSteps,
+            ...navigationSteps,
             runsAfterAlert("focus() and setSelectionRange()", {
               ready:
                 'document.body.insertAdjacentHTML("afterbegin", `<textarea id="caret">caret</textarea>`), 1',

@@ -44,9 +44,7 @@ class NavigationBarView(context: Context, private val events: NvNavigationBarEve
   }
 
   private fun makeToolbar(): MaterialToolbar {
-    val theme = context.resources.getIdentifier("Nativium.Toolbar", "style", context.packageName)
-    val themed = ContextThemeWrapper(context, theme)
-    val toolbar = MaterialToolbar(themed)
+    val toolbar = MaterialToolbar(ContextThemeWrapper(context, R.style.Nativium_Toolbar))
     toolbar.setBackgroundColor(MaterialColors.getColor(toolbar, Material.attr.colorSurface))
     toolbar.setNavigationOnClickListener { events.back() }
     toolbar.setOnMenuItemClickListener { item ->
