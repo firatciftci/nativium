@@ -198,6 +198,12 @@ const MESSAGES = {
   },
 } satisfies Record<string, Message>;
 
+const LATE: Message = {
+  title: "Push after unregistering",
+  body: "Nothing may show this one.",
+  tag: "unregistered",
+};
+
 function build(platform: "ios" | "android", flags: Array<string> = []): void {
   run("node", [CLI, "build", platform, ...flags]);
 }
@@ -875,6 +881,58 @@ function androidPasskey(serial: string): Status["passkey"] | null {
   return JSON.parse(text) as Status["passkey"];
 }
 
+async function checkUnregistering(
+  serial: string,
+  drive: (code: string) => string,
+  isShown: (title: string) => boolean,
+  sendLate: () => Promise<string>,
+): Promise<void> {
+  drive("globalThis.__refresh(), 1");
+  const kept = await until(
+    () =>
+      drive("String(globalThis.__status.subscription?.endpoint)").includes(
+        "fcm:",
+      )
+        ? true
+        : null,
+    30,
+  );
+  report("subscription kept until the worker is unregistered", kept != null);
+  drive("globalThis.__unregister(), 1");
+  const left = await until(() => {
+    const text = drive(
+      'String(globalThis.__status.events.at(-1)?.[0] === "unregistered" && globalThis.__status.subscription)',
+    );
+    return text.includes("false") ? null : text;
+  }, 30);
+  report(
+    "no subscription after unregistering the worker",
+    left?.includes("null") === true,
+    left ?? "unregistering never ended",
+  );
+  adb(serial, ["shell", "input", "keyevent", "KEYCODE_HOME"]);
+  await sleep(10_000);
+  const answer = await (async () => {
+    try {
+      return await sendLate();
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    }
+  })();
+  const isRefused = /answered 4(?:04|10):/u.test(answer);
+  const isShownAnyway =
+    !isRefused &&
+    (await until(
+      () => (isShown(LATE.title) || isShown(FALLBACK) ? true : null),
+      45,
+    )) != null;
+  report(
+    "a push to the old subscription is refused or shows nothing",
+    isRefused || (answer.startsWith("status ") && !isShownAnyway),
+    answer,
+  );
+}
+
 async function android(): Promise<void> {
   if (!existsSync(pushFile("google-services.json")))
     throw new Error(`no google-services.json in ${FOLDER}`);
@@ -928,34 +986,39 @@ async function android(): Promise<void> {
         .trim()
         .split("\n")
         .at(-1) ?? "";
-    adb(serial, [
-      "shell",
-      "am",
-      "start",
-      "-S",
-      "-n",
-      activity,
-      "--es",
-      "nativiumServer",
-      withToken(url, savedToken(HERE)),
-      "--es",
-      "nativiumDevice",
-      serial,
-    ]);
+    const start = (): string =>
+      adb(serial, [
+        "shell",
+        "am",
+        "start",
+        "-S",
+        "-n",
+        activity,
+        "--es",
+        "nativiumServer",
+        withToken(url, savedToken(HERE)),
+        "--es",
+        "nativiumDevice",
+        serial,
+      ]);
+    start();
     const drive = (code: string): string =>
-      spawnSync("node", [CLI, "drive", "eval", code, "--on", serial], {
+      spawnSync("node", [CLI, "drive", "eval", code, "--on", "android"], {
         cwd: HERE,
         encoding: "utf8",
       })
         .stdout.trim()
         .split("\n")
         .at(-1) ?? "";
-    const isReady = await until(
-      () =>
-        drive("typeof globalThis.__allow").includes("function") ? true : null,
-      120,
-    );
-    if (isReady == null) throw new Error("the app never became ready");
+    const becomesReady = async (): Promise<void> => {
+      const isReady = await until(
+        () =>
+          drive("typeof globalThis.__allow").includes("function") ? true : null,
+        120,
+      );
+      if (isReady == null) throw new Error("the app never became ready");
+    };
+    await becomesReady();
     drive("globalThis.__allow(), 1");
     const subscribed = await until(() => {
       const text = drive("JSON.stringify(globalThis.__status.subscription)");
@@ -1024,6 +1087,11 @@ async function android(): Promise<void> {
         : null;
     }, 45);
     report("image push shown with its picture", hasPicture != null);
+    start();
+    await becomesReady();
+    await checkUnregistering(serial, drive, isShown, async () =>
+      send(subscribed, LATE, fcm),
+    );
     if (isPhone && flags.unattended) {
       skipOwnerSteps(
         [

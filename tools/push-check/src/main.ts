@@ -97,6 +97,16 @@ async function allow(): Promise<void> {
   render();
 }
 
+async function unregister(): Promise<void> {
+  const registration = await ready;
+  await registration.unregister();
+  const again = await navigator.serviceWorker.register("/sw.js");
+  const subscription = await again.pushManager.getSubscription();
+  status.subscription = subscription?.toJSON() ?? null;
+  status.events.push(["unregistered"]);
+  render();
+}
+
 async function startSync(): Promise<void> {
   const registration = await ready;
   const sync = Reflect.get(registration, "sync") as {
@@ -207,6 +217,7 @@ document.addEventListener("visibilitychange", () => {
 });
 Object.assign(globalThis, {
   __allow: allow,
+  __unregister: unregister,
   __startSync: startSync,
   __create: create,
   __signIn: signIn,
