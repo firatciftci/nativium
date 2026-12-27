@@ -45,6 +45,10 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - iOS's own copy of the cookies is the one thing that an older engine deletes. The copy only fills in what the system's cookie store lost, and that store stays right. A newer copy left in place would bring the cookies back after a person signed out in the older app and updated again. Only a number that was read, and is newer, deletes it. An error while reading deletes nothing, and a missing copy leaves the system's cookies as they are.
 - `Clear-Site-Data` will be the other exception: a server that signs a user out has to be able to erase the data, and removing whole files needs no knowledge of their format.
 
+### 2026-12-27: localStorage keeps text that isn't well formed
+
+- Half a surrogate pair, which `slice()` leaves of an emoji, came back changed after a relaunch: SQLite's text and Swift's strings hold only well-formed text. The page now quotes such a key or value as JSON behind a NUL (`\0"a\ud83d"`) before it goes to the host, and a string that starts the same way is quoted too, so both hosts keep it without a change of their own. `sessionStorage` has the same path.
+
 ### 2026-12-26: An app keeps the versions of its Swift packages, and its Android project has its own Gradle wrapper
 
 - The iOS project is generated on every build, so Xcode's own `Package.resolved` never outlived it, and an app whose native module names a package with `from` could get another version on every computer. `nativium` now keeps the file at the app's root, in Xcode's format, and copies it into the project before it resolves. It exists only for an app with a remote Swift package.

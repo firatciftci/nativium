@@ -60,6 +60,18 @@ function versionOf(slot: Slot): number | null {
   return slot.backend?.version?.() ?? null;
 }
 
+const QUOTED = '\0"';
+
+function toStored(text: string): string {
+  return text.isWellFormed() && !text.startsWith(QUOTED)
+    ? text
+    : `\0${JSON.stringify(text)}`;
+}
+
+function fromStored(text: string): string {
+  return text.startsWith(QUOTED) ? (JSON.parse(text.slice(1)) as string) : text;
+}
+
 function itemsOf(slot: Slot): Map<string, string> {
   const version = versionOf(slot);
   if (slot.items != null && version === slot.version) return slot.items;
@@ -72,8 +84,10 @@ function itemsOf(slot: Slot): Map<string, string> {
   slot.items = items;
   slot.size = 0;
   slot.version = version;
-  for (const [key, value] of Object.entries(stored)) {
-    if (typeof value !== "string") continue;
+  for (const [storedKey, storedValue] of Object.entries(stored)) {
+    if (typeof storedValue !== "string") continue;
+    const key = fromStored(storedKey);
+    const value = fromStored(storedValue);
     items.set(key, value);
     slot.size += key.length + value.length;
   }
@@ -166,7 +180,7 @@ export class Storage {
       );
     slot.size = size;
     items.set(name, text);
-    slot.backend?.set(name, text);
+    slot.backend?.set(toStored(name), toStored(text));
     slot.version = versionOf(slot);
     storageHooks.changed(this, name, previous ?? null, text);
   }
@@ -179,7 +193,7 @@ export class Storage {
     if (previous == null) return;
     slot.size -= name.length + previous.length;
     items.delete(name);
-    slot.backend?.set(name, null);
+    slot.backend?.set(toStored(name), null);
     slot.version = versionOf(slot);
     storageHooks.changed(this, name, previous, null);
   }

@@ -421,24 +421,16 @@ try {
   );
 
   const long = '"aé€😀".repeat(60_000)';
-  const odd: Array<[string, string, string | null]> = [
-    [
-      "ending in half a surrogate pair",
-      String.raw`"a\ud83d"`,
-      isIos ? String.raw`"a\ufffd"` : null,
-    ],
-    [
-      "with half a surrogate pair in the middle",
-      String.raw`"a\ud83db"`,
-      isIos ? String.raw`"a\ufffdb"` : String.raw`"a\ud83d\udc62"`,
-    ],
-    ["with a NUL in the middle", String.raw`"a\0b"`, null],
+  const odd: Array<[string, string]> = [
+    ["ending in half a surrogate pair", String.raw`"a\ud83d"`],
+    ["with half a surrogate pair in the middle", String.raw`"a\ud83db"`],
+    ["with a NUL in the middle", String.raw`"a\0b"`],
     [
       "over 512 KiB ending in half a surrogate pair",
       String.raw`${long} + "\ud83d"`,
-      isIos ? String.raw`${long} + "\ufffd"` : null,
     ],
   ];
+  await evaluate(String.raw`localStorage.setItem("odd\ud83d", "a key"); true`);
   for (const [index, [, code]] of odd.entries())
     await evaluate(`localStorage.setItem("odd ${index}", ${code}); true`);
   const count = `SELECT count(*) FROM ${local} WHERE key LIKE 'odd %';`;
@@ -447,17 +439,19 @@ try {
     20_000,
   );
   await relaunch();
-  for (const [index, [name, code, known]] of odd.entries()) {
+  const oddKey = await evaluate(
+    String.raw`(() => { const got = localStorage.getItem("odd\ud83d"); localStorage.removeItem("odd\ud83d"); return got; })()`,
+  );
+  check(
+    "localStorage keeps a key ending in half a surrogate pair",
+    oddKey === "a key",
+    oddKey,
+  );
+  for (const [index, [name, code]] of odd.entries()) {
     const got = await evaluate(
-      `(() => { const got = localStorage.getItem("odd ${index}") ?? "", want = ${known ?? code}; const at = Math.max(0, want.length - 3); return got === want ? "same" : got.length + " of " + want.length + ": " + Array.from({ length: 6 }, (_, i) => got.charCodeAt(at + i).toString(16)).join(" "); })()`,
+      `(() => { const got = localStorage.getItem("odd ${index}") ?? "", want = ${code}; const at = Math.max(0, want.length - 3); return got === want ? "same" : got.length + " of " + want.length + ": " + Array.from({ length: 6 }, (_, i) => got.charCodeAt(at + i).toString(16)).join(" "); })()`,
     );
-    check(
-      known == null
-        ? `localStorage keeps a value ${name}`
-        : `localStorage still changes a value ${name} to ${known.replace(long, "...")} (expected: webapi/localstorage-half-surrogates)`,
-      got === "same",
-      got,
-    );
+    check(`localStorage keeps a value ${name}`, got === "same", got);
     await evaluate(`localStorage.removeItem("odd ${index}"); true`);
   }
 
