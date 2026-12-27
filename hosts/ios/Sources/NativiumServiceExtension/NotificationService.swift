@@ -24,6 +24,10 @@ public struct SharedCache: Sendable {
   }
 
   private func rows(_ query: String, _ values: [String?], each: (OpaquePointer?) -> Void) throws {
+    try StoreLock.held(path) { try run(query, values, each: each) }
+  }
+
+  private func run(_ query: String, _ values: [String?], each: (OpaquePointer?) -> Void) throws {
     _ = try StorageFormat.checked(path)
     var database: OpaquePointer?
     defer { sqlite3_close(database) }

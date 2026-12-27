@@ -1,4 +1,5 @@
 import { DEV_ACTIVITY } from "nativium/internal/hosts";
+import { Buffer } from "node:buffer";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
@@ -202,32 +203,58 @@ function sessions(): string {
   );
 }
 
-function damage(file: string, query: string): () => void {
-  sql(file, "PRAGMA wal_checkpoint(TRUNCATE);");
-  const size = Number(sql(file, "PRAGMA page_size;"));
-  const page = Number(sql(file, query));
+function clearPage(file: string, page: number, from: number, to: number): void {
   if (page <= 1 || Number.isNaN(page))
     throw new Error(`no page to damage in ${file}`);
-  const block = String(((page - 1) * size) / 8);
-  const whole = `${file}.whole`;
-  tool("cp", file, whole);
-  const patch = (from: string, skip: string): void => {
-    tool(
-      "dd",
-      `if=${from}`,
-      `of=${file}`,
-      "bs=8",
-      "count=1",
-      `skip=${skip}`,
-      `seek=${block}`,
-      "conv=notrunc",
-    );
-  };
-  patch("/dev/zero", "0");
-  return () => {
-    patch(whole, block);
-    tool("rm", whole);
-  };
+  const size = Number(sql(file, "PRAGMA page_size;"));
+  tool(
+    "dd",
+    "if=/dev/zero",
+    `of=${file}`,
+    "bs=8",
+    `count=${String((Math.min(to, size) - from) / 8)}`,
+    `seek=${String(((page - 1) * size + from) / 8)}`,
+    "conv=notrunc",
+  );
+  tool("cp", file, `${file}.planted`);
+}
+
+function damage(file: string, query: string): void {
+  sql(file, "PRAGMA wal_checkpoint(TRUNCATE);");
+  clearPage(file, Number(sql(file, query)), 0, 8);
+}
+
+function damageForWrites(file: string): void {
+  sql(file, "PRAGMA wal_checkpoint(TRUNCATE);");
+  if (!isIos) {
+    clearPage(file, 2, 0, Infinity);
+    return;
+  }
+  const bytes = tool("od", "-An", "-tu1", "-j32", "-N4", file)
+    .trim()
+    .split(/\s+/)
+    .map(Number);
+  clearPage(file, Buffer.from(bytes).readUInt32BE(), 8, Infinity);
+}
+
+function lost(file: string): string {
+  const kept = `${file}.damaged/${path.posix.basename(file)}`;
+  try {
+    tool("cmp", "-l", `${file}.planted`, kept);
+    return "";
+  } catch (error) {
+    const bytes = String((error as { stdout?: unknown }).stdout ?? "");
+    return `${String(error)}\n${bytes.slice(0, 1000)}\n${tool("ls", "-lR", path.posix.dirname(file))}`;
+  } finally {
+    tool("rm", "-rf", `${file}.planted`, `${file}.damaged`);
+  }
+}
+
+function checkKept(name: string, damaged: Array<string>): void {
+  const problems = damaged
+    .map((file) => lost(file))
+    .filter((each) => each !== "");
+  check(name, problems.length === 0, problems.join("\n"));
 }
 
 function plantFull(file: string, table: string): void {
@@ -555,59 +582,121 @@ try {
 
   await evaluate("fillNotes(400)");
   await evaluate('localStorage.setItem("kept", "again")');
+  await isEventually(
+    () => sql(files.local, stored).includes("kept=again"),
+    20_000,
+  );
+  await evaluate("globalThis.isOld = true");
+  await stop();
+  for (const file of [files.data, files.local]) tool("chmod", "0", file);
+  await start();
+  const closed = [
+    await evaluate("readNotes()"),
+    await evaluate('item("kept")'),
+  ].map(String);
+  await stop();
+  for (const file of [files.data, files.local]) tool("chmod", "600", file);
+  await start();
+  const reopened = [
+    await evaluate("readNotes()"),
+    await evaluate('item("kept")'),
+  ].join(",");
+  check(
+    "files that can't be opened yet fail the reads, and keep what they hold",
+    closed[0] === "open UnknownError" &&
+      closed[1]?.includes("open") === true &&
+      reopened === "403,again",
+    `${closed.join(",")}, then ${reopened}`,
+  );
+
   const firstPage = (table: string): string =>
     `SELECT rootpage FROM sqlite_master WHERE name = '${table}';`;
   for (const [name, page, expected] of [
-    ["the first page", firstPage("entries"), "open UnknownError"],
+    ["the first page", firstPage("entries"), "0"],
     [
       "a page in the middle",
       "SELECT page_count / 2 FROM pragma_page_count;",
       "UnknownError",
     ],
   ] as const) {
-    await isEventually(
-      () => sql(files.local, stored).includes("kept=again"),
-      20_000,
-    );
+    await evaluate("fillNotes(400)");
     await evaluate("globalThis.isOld = true");
     await stop();
-    const mend = damage(files.data, page);
+    damage(files.data, page);
     await start();
     const got = await evaluate("readNotes()");
+    await relaunch();
+    const next = await evaluate("readNotes()");
+    await evaluate("putNote(1)");
+    await relaunch();
+    const count = await evaluate("countNotes()");
     check(
-      `a file with damage in ${name} fails the read`,
-      got === expected,
-      got,
+      `IndexedDB starts empty after damage in ${name}, and works again`,
+      [got, next, count].join(",") === `${expected},0,1`,
+      [got, next, count].join(","),
     );
-    await stop();
-    mend();
-    await start();
-    const whole = await evaluate("readNotes()");
-    check(
-      `every record is there once ${name} is mended${isIos ? " (a guard: iOS passed before the fix)" : ""}`,
-      whole === "403",
-      whole,
-    );
+    checkKept(`the file with damage in ${name} is kept beside the new one`, [
+      files.data,
+    ]);
   }
 
   await evaluate("globalThis.isOld = true");
   await stop();
-  const mend = damage(files.local, firstPage(local));
+  damage(files.local, firstPage(local));
   await start();
-  const damaged = await evaluate('item("kept")');
-  check(
-    "localStorage reports a damaged file",
-    String(damaged).includes("malformed"),
-    damaged,
+  const emptied = await evaluate('item("kept")');
+  await evaluate('localStorage.setItem("kept", "new")');
+  await isEventually(
+    () => sql(files.local, stored).includes("kept=new"),
+    20_000,
   );
-  await stop();
-  mend();
-  await start();
-  const mended = await evaluate('item("kept")');
+  await relaunch();
+  const renewed = await evaluate('item("kept")');
   check(
-    "localStorage is there once the file is mended",
-    mended === "again",
-    mended,
+    "localStorage starts empty after damage, and works again",
+    emptied === "null" && renewed === "new",
+    `${String(emptied)}, then ${String(renewed)}`,
+  );
+  checkKept("the damaged localStorage file is kept beside the new one", [
+    files.local,
+  ]);
+
+  if (!isIos)
+    await evaluate('localStorage.setItem("last", "z".repeat(30_000)); true');
+  await evaluate(
+    'for (let index = 0; index < 50; index++) localStorage.setItem("page" + index, "x".repeat(3000)); for (let index = 25; index < 50; index++) localStorage.removeItem("page" + index); localStorage.setItem("kept", "carried"); true',
+  );
+  await isEventually(
+    () => sql(files.local, stored).includes("kept=carried"),
+    20_000,
+  );
+  await evaluate("globalThis.isOld = true");
+  await stop();
+  damageForWrites(files.local);
+  await start();
+  const whole = Number(await evaluate("localStorage.length"));
+  await evaluate('localStorage.setItem("last", "y".repeat(9000)); true');
+  const lastRows = `SELECT count(*) FROM ${local} WHERE key = 'last' AND length(value) = 9000;`;
+  await isEventually(() => sql(files.local, lastRows).trim() === "1", 20_000);
+  await relaunch();
+  const carried = await evaluate(
+    '[localStorage.length, localStorage.getItem("last")?.length, localStorage.getItem("kept")].join(" ")',
+  );
+  check(
+    "a write that meets damage which reads don't carries every item over",
+    whole > 25 && carried === `${isIos ? whole + 1 : whole} 9000 carried`,
+    `${whole}, then ${String(carried)}`,
+  );
+  checkKept("the file that a write found damaged is kept beside the new one", [
+    files.local,
+  ]);
+  const leftovers = tool("ls", "-a", path.posix.dirname(files.local))
+    .split(/\s+/)
+    .filter((name) => /\.(?:carried|damag)/.test(name));
+  check(
+    "nothing of the file that carried the items is left",
+    leftovers.length === 0,
+    leftovers.join(" "),
   );
 
   for (const [name, key, value] of [
@@ -678,10 +767,7 @@ try {
       throw new Error(
         "the page and the service workers should each have a cache database",
       );
-    const mends = caches.map((file) => {
-      sql(file, "INSERT OR REPLACE INTO entries VALUES ('planted', 'kept');");
-      return damage(file, firstPage("entries"));
-    });
+    for (const file of caches) damage(file, firstPage("entries"));
     await start();
     const pid = adb("shell", "pidof", id).trim();
     const isBack = await didReload();
@@ -696,16 +782,9 @@ try {
       `back: ${isBack}, process ${pid} then ${after}`,
     );
     await stop();
-    for (const mend of mends) mend();
-    const left = caches.map((file) =>
-      sql(file, "SELECT value FROM entries WHERE key = 'planted';").trim(),
-    );
-    for (const file of caches)
-      sql(file, "DELETE FROM entries WHERE key = 'planted';");
-    check(
-      "the cache database keeps its rows",
-      left.every((value) => value === "kept"),
-      left.join(","),
+    checkKept(
+      "the damaged cache databases are kept beside the new ones",
+      caches,
     );
   }
   await start();

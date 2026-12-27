@@ -2,7 +2,7 @@ import Foundation
 import SQLite3
 
 public struct StorageFailure: LocalizedError {
-  public enum Reason: Sendable { case full, newer, other }
+  public enum Reason: Sendable { case full, newer, damaged, other }
 
   public var message: String
   public var reason: Reason
@@ -15,7 +15,13 @@ public struct StorageFailure: LocalizedError {
   }
 
   public init(_ database: OpaquePointer?, _ code: Int32) {
-    self.init(message: String(cString: sqlite3_errmsg(database)), reason: code == SQLITE_FULL ? .full : .other)
+    let reason: Reason =
+      switch code & 0xff {
+      case SQLITE_FULL: .full
+      case SQLITE_CORRUPT, SQLITE_NOTADB: .damaged
+      default: .other
+      }
+    self.init(message: String(cString: sqlite3_errmsg(database)), reason: reason)
   }
 }
 
@@ -55,5 +61,18 @@ public enum StorageFormat {
     if code == SQLITE_OK { code = sqlite3_step(statement) }
     guard code == SQLITE_ROW else { throw StorageFailure(database, code) }
     return Int(sqlite3_column_int(statement, 0))
+  }
+}
+
+public enum StoreLock {
+  public static func held<T>(_ path: String, isExclusive: Bool = false, _ body: () throws -> T) throws -> T {
+    let lock = open(path + ".lock", O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+    guard lock >= 0 else { throw StorageFailure(message: "locking \(path) failed: \(String(cString: strerror(errno)))") }
+    defer { close(lock) }
+    for _ in 0..<20 {
+      if flock(lock, (isExclusive ? LOCK_EX : LOCK_SH) | LOCK_NB) == 0 { return try body() }
+      usleep(100_000)
+    }
+    throw StorageFailure(message: "\(path) is in use")
   }
 }

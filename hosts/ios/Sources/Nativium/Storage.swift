@@ -25,14 +25,14 @@ private final class Database {
   }
 
   deinit {
-    sqlite3_close(handle)
+    close()
   }
 
   static let folder = URL.applicationSupportDirectory.appending(path: "Nativium/Storage", directoryHint: .isDirectory)
 
   func transaction(isStrict: Bool = false, _ body: () throws -> Void) throws {
     let log = isStrict ? try openLog() : nil
-    defer { if let log { close(log) } }
+    defer { if let log { Darwin.close(log) } }
     try exec("BEGIN IMMEDIATE")
     do {
       try body()
@@ -62,6 +62,73 @@ private final class Database {
     }
   }
 
+  func recovering<T>(
+    startsAgain: Bool = true, carry: (Database) throws -> Void = { _ in }, _ body: () throws -> T
+  ) throws -> T {
+    do {
+      return try body()
+    } catch let first as StorageFailure where first.reason == .damaged {
+      close()
+      return try StoreLock.held(file.path, isExclusive: true) {
+        do {
+          return try body()
+        } catch let error as StorageFailure where error.reason == .damaged {
+          let files = FileManager.default
+          for suffix in ["", "-wal", "-shm"] where files.fileExists(atPath: carried.path + suffix) {
+            try files.removeItem(atPath: carried.path + suffix)
+          }
+          let next = Database(carried, schema: schema)
+          defer { next.close() }
+          try carry(next)
+          if next.handle != nil { try next.exec("PRAGMA journal_mode = DELETE") }
+          next.close()
+          if files.fileExists(atPath: carried.path + "-wal") {
+            throw StorageFailure(message: "what \(file.path) held couldn't be copied")
+          }
+          try? files.removeItem(atPath: carried.path + "-shm")
+          close()
+          let isCarried = files.fileExists(atPath: carried.path)
+          try files.createDirectory(at: aside, withIntermediateDirectories: true)
+          try setAside()
+          log.error(
+            """
+            \(self.file.path, privacy: .public) is damaged (\(error.message, privacy: .public)), so it was moved to \
+            \(self.damaged.path, privacy: .public), and \
+            \(isCarried ? "all items were carried over" : "the storage starts empty", privacy: .public)
+            """)
+          if !startsAgain { throw error }
+          return try body()
+        }
+      }
+    }
+  }
+
+  private var aside: URL { file.appendingPathExtension("damaging") }
+  private var damaged: URL { file.appendingPathExtension("damaged") }
+  private var carried: URL { file.appendingPathExtension("carried") }
+
+  private func setAside() throws {
+    let files = FileManager.default
+    let kept = aside.appending(path: file.lastPathComponent).path
+    if !files.fileExists(atPath: kept), files.fileExists(atPath: file.path) {
+      try files.moveItem(atPath: file.path, toPath: kept)
+    }
+    if !files.fileExists(atPath: file.path) {
+      if files.fileExists(atPath: file.path + "-wal") {
+        try files.moveItem(atPath: file.path + "-wal", toPath: kept + "-wal")
+      }
+      try? files.removeItem(atPath: file.path + "-shm")
+      if files.fileExists(atPath: carried.path) { try files.moveItem(at: carried, to: file) }
+    }
+    if files.fileExists(atPath: damaged.path) { try files.removeItem(at: damaged) }
+    try files.moveItem(at: aside, to: damaged)
+  }
+
+  private func close() {
+    sqlite3_close(handle)
+    handle = nil
+  }
+
   private func openLog() throws -> Int32? {
     _ = try open()
     let log = Darwin.open(file.path + "-wal", O_RDONLY)
@@ -76,6 +143,9 @@ private final class Database {
   private func open() throws -> OpaquePointer {
     if let handle { return handle }
     try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    if FileManager.default.fileExists(atPath: aside.path) {
+      try StoreLock.held(file.path, isExclusive: true) { try setAside() }
+    }
     let format = try StorageFormat.checked(file.path)
     var opened: OpaquePointer?
     let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX
@@ -142,6 +212,7 @@ final class Storage: @unchecked Sendable {
   private var pending = Writes()
   private var isQueued = false
   private var isRetrying = false
+  private var live: Dictionary<String, String>?
   private(set) var version = 0.0
 
   static func of(origin: String) -> Storage {
@@ -172,14 +243,31 @@ final class Storage: @unchecked Sendable {
   func load() throws -> String {
     try queue.sync {
       drain()
-      var items: Dictionary<String, String> = [:]
-      try database.run("SELECT key, value FROM items") { statement in
-        items[Self.column(statement, 0)] = Self.column(statement, 1)
-      }
+      var items = try database.recovering(carry: carry, stored)
+      live = items
       let unwritten = pendingLock.withLock { pending }
       if unwritten.isCleared { items = [:] }
       for (key, value) in unwritten.items { items[key] = value }
       return String(decoding: try JSONSerialization.data(withJSONObject: items), as: UTF8.self)
+    }
+  }
+
+  private func stored() throws -> Dictionary<String, String> {
+    var items: Dictionary<String, String> = [:]
+    try database.run("SELECT key, value FROM items") { statement in
+      items[Self.column(statement, 0)] = Self.column(statement, 1)
+    }
+    return items
+  }
+
+  private func carry(to next: Database) throws {
+    var found = live
+    do { found = try stored() } catch let error as StorageFailure where error.reason == .damaged {}
+    guard let items = found else { return }
+    try next.transaction {
+      for (key, value) in items {
+        try next.run("INSERT INTO items (key, value) VALUES (?, ?)", .text(key), .text(value))
+      }
     }
   }
 
@@ -193,8 +281,12 @@ final class Storage: @unchecked Sendable {
       if pendingLock.withLock({ pending.isCleared || pending.items[key] != nil }) {
         throw StorageFailure(message: "an earlier change to the storage isn't saved yet")
       }
-      var isSwapped = false
-      try database.run(SharedCache.swapQuery(from: from, to: to), .text(key), Value(from), Value(to)) { _ in isSwapped = true }
+      let isSwapped = try database.recovering(carry: carry) {
+        var isSwapped = false
+        try database.run(SharedCache.swapQuery(from: from, to: to), .text(key), Value(from), Value(to)) { _ in isSwapped = true }
+        return isSwapped
+      }
+      if isSwapped { live?[key] = to }
       return isSwapped
     }
     if isSwapped, from != to { version += 1 }
@@ -229,16 +321,20 @@ final class Storage: @unchecked Sendable {
     }
     if writes.isEmpty { return }
     do {
-      try database.transaction {
-        if writes.isCleared { try database.run("DELETE FROM items") }
-        for (key, value) in writes.items {
-          if let value {
-            try database.run("INSERT OR REPLACE INTO items (key, value) VALUES (?, ?)", .text(key), .text(value))
-          } else {
-            try database.run("DELETE FROM items WHERE key = ?", .text(key))
+      try database.recovering(carry: carry) {
+        try database.transaction {
+          if writes.isCleared { try database.run("DELETE FROM items") }
+          for (key, value) in writes.items {
+            if let value {
+              try database.run("INSERT OR REPLACE INTO items (key, value) VALUES (?, ?)", .text(key), .text(value))
+            } else {
+              try database.run("DELETE FROM items WHERE key = ?", .text(key))
+            }
           }
         }
       }
+      if writes.isCleared, live != nil { live = [:] }
+      for (key, value) in writes.items { live?[key] = value }
     } catch let error as StorageFailure where error.reason == .newer {
       log.error("a change wasn't saved: \(error.message, privacy: .public)")
     } catch {
@@ -283,11 +379,27 @@ final class DataStore: @unchecked Sendable {
   private let queue = DispatchQueue(label: "dev.nativium.data")
   private let file: URL
   private let database: Database
+  private var isOpened = false
+  private var damage: StorageFailure?
 
   private init(origin: String) {
     let name = origin.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "default"
     file = Database.folder.appending(path: "\(name).sqlite")
     database = Database(file, schema: "entries (key BLOB PRIMARY KEY NOT NULL, value BLOB NOT NULL)")
+  }
+
+  private func using<T>(_ body: () throws -> T) throws -> T {
+    if let damage { throw damage }
+    if !isOpened {
+      try database.recovering { try database.run("SELECT key FROM entries LIMIT 1") }
+      isOpened = true
+    }
+    do {
+      return try database.recovering(startsAgain: false, body)
+    } catch let error as StorageFailure where error.reason == .damaged {
+      damage = error
+      throw error
+    }
   }
 
   func read(
@@ -300,21 +412,23 @@ final class DataStore: @unchecked Sendable {
       let bound = limit.map { " LIMIT \(max(0, $0))" } ?? ""
       done(
         Result {
-          var out = Data()
-          for start in stride(from: 0, to: parts.count, by: 2) {
-            if start > 0 {
-              Self.append(Data(), to: &out)
-              Self.append(Data(), to: &out)
+          try using {
+            var out = Data()
+            for start in stride(from: 0, to: parts.count, by: 2) {
+              if start > 0 {
+                Self.append(Data(), to: &out)
+                Self.append(Data(), to: &out)
+              }
+              try database.run(
+                "SELECT key, value FROM entries WHERE key >= ?1 AND key < ?2 ORDER BY key \(order)\(bound)",
+                .blob(parts[start]), .blob(parts[start + 1])
+              ) { statement in
+                Self.append(Self.blob(statement, 0), to: &out)
+                Self.append(Self.blob(statement, 1), to: &out)
+              }
             }
-            try database.run(
-              "SELECT key, value FROM entries WHERE key >= ?1 AND key < ?2 ORDER BY key \(order)\(bound)",
-              .blob(parts[start]), .blob(parts[start + 1])
-            ) { statement in
-              Self.append(Self.blob(statement, 0), to: &out)
-              Self.append(Self.blob(statement, 1), to: &out)
-            }
+            return out
           }
-          return out
         })
     }
   }
@@ -322,24 +436,26 @@ final class DataStore: @unchecked Sendable {
   func write(_ ops: Data, isStrict: Bool, done: @escaping @Sendable (Error?) -> Void) {
     queue.async { [self] in
       do {
-        try database.transaction(isStrict: isStrict) {
-          var offset = ops.startIndex
-          while offset < ops.endIndex {
-            let op = ops[offset]
-            offset += 1
-            let first = Self.take(ops, &offset)
-            let second = Self.take(ops, &offset)
-            switch op {
-            case 0:
-              try database.run("INSERT OR REPLACE INTO entries (key, value) VALUES (?1, ?2)", .blob(first), .blob(second))
-            case 1: try database.run("DELETE FROM entries WHERE key = ?1", .blob(first))
-            default: try database.run("DELETE FROM entries WHERE key >= ?1 AND key < ?2", .blob(first), .blob(second))
-            }
-          }
-        }
+        try using { try database.transaction(isStrict: isStrict) { try apply(ops) } }
         done(nil)
       } catch {
         done(error)
+      }
+    }
+  }
+
+  private func apply(_ ops: Data) throws {
+    var offset = ops.startIndex
+    while offset < ops.endIndex {
+      let op = ops[offset]
+      offset += 1
+      let first = Self.take(ops, &offset)
+      let second = Self.take(ops, &offset)
+      switch op {
+      case 0:
+        try database.run("INSERT OR REPLACE INTO entries (key, value) VALUES (?1, ?2)", .blob(first), .blob(second))
+      case 1: try database.run("DELETE FROM entries WHERE key = ?1", .blob(first))
+      default: try database.run("DELETE FROM entries WHERE key >= ?1 AND key < ?2", .blob(first), .blob(second))
       }
     }
   }

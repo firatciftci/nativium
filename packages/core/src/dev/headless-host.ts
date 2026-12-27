@@ -1,16 +1,15 @@
-import type { DatabaseSync } from "node:sqlite";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import vm from "node:vm";
 import { CookieJar } from "tough-cookie";
 import type { NativeCore } from "#headless-internals";
-import type { Host, HostEnv, HostStorage } from "#host";
+import type { Host, HostEnv } from "#host";
 import { binding } from "#binding";
 import { headlessAudio } from "#headless-audio";
 import { canvasRun } from "#headless-canvas";
 import { codec, codecPush } from "#headless-codec";
-import { HeadlessData, openDatabase } from "#headless-data";
+import { HeadlessData, sqliteStorage } from "#headless-data";
 import { loadFontFace, trackLoadPolicy } from "#headless-fonts";
 import { headlessGL, headlessWebGPU, headlessWebRTC } from "#headless-gl";
 import { hermesGlobals } from "#headless-globals";
@@ -24,7 +23,6 @@ import { cookieList, HeadlessWeb, nodeFetch, transfer } from "#headless-web";
 import { HeadlessWorkers } from "#headless-workers";
 import { imageSize } from "#image-size";
 import { workerRuntime } from "#script-build";
-import { isNewerFormat } from "#web/data-store";
 import { withImports } from "#web/runtime-path";
 import { analyzeScript } from "#web/script-parser";
 import { CLIENT_PATH, ENGINE_URL } from "./protocol.ts";
@@ -41,81 +39,6 @@ const LAST_WRITES_MS = 3000;
 const hostListeners = new WeakSet<object>();
 const DYNAMIC_IMPORT = /\bimport\s*\(/;
 const EVENTS = 2;
-
-function sqliteStorage(path: string): HostStorage & { close: () => void } {
-  let opened: DatabaseSync | null = null;
-  let version = 0;
-  const database = (): DatabaseSync =>
-    (opened ??= openDatabase(
-      path,
-      "CREATE TABLE IF NOT EXISTS items (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
-    ));
-  const run = (sql: string, ...values: Array<string>): number =>
-    Number(
-      database()
-        .prepare(sql)
-        .run(...values).changes,
-    );
-  const save = (sql: string, ...values: Array<string>): void => {
-    version++;
-    try {
-      run(sql, ...values);
-    } catch (error) {
-      if (!isNewerFormat(error)) throw error;
-    }
-  };
-  return {
-    load: () => {
-      const items: Record<string, string> = {};
-      for (const row of database()
-        .prepare("SELECT key, value FROM items")
-        .all())
-        items[String(row.key)] = String(row.value);
-      return JSON.stringify(items);
-    },
-    set: (key, value) => {
-      if (value == null) save("DELETE FROM items WHERE key = ?", key);
-      else
-        save(
-          "INSERT INTO items (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-          key,
-          value,
-        );
-    },
-    swap: (key, from, to) => {
-      if (from == null && to == null)
-        return (
-          database().prepare("SELECT 1 FROM items WHERE key = ?").get(key) ==
-          null
-        );
-      const changes =
-        from == null
-          ? run(
-              "INSERT OR IGNORE INTO items (key, value) VALUES (?, ?)",
-              key,
-              to ?? "",
-            )
-          : to == null
-            ? run("DELETE FROM items WHERE key = ? AND value = ?", key, from)
-            : run(
-                "UPDATE items SET value = ? WHERE key = ? AND value = ?",
-                to,
-                key,
-                from,
-              );
-      if (changes === 0) return false;
-      version++;
-      return true;
-    },
-    clear: () => {
-      save("DELETE FROM items");
-    },
-    version: () => version,
-    close: () => {
-      if (opened?.isOpen === true) opened.close();
-    },
-  };
-}
 
 const scripts = new Map<string, { source: string; script: vm.Script }>();
 

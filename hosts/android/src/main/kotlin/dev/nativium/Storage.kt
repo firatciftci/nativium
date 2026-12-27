@@ -6,6 +6,7 @@ import android.database.DatabaseErrorHandler
 import android.database.DatabaseUtils
 import android.database.SQLException
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteDatabaseCorruptException
 import android.database.sqlite.SQLiteFullException
 import android.database.sqlite.SQLiteOpenHelper
 import android.os.StatFs
@@ -34,10 +35,17 @@ internal fun checkFormat(format: Int) {
   if (format > STORAGE_FORMAT) throw NewerFormat(format)
 }
 
-private class Database(context: Context, name: String, private val table: String) :
+private class Database(private val context: Context, name: String, private val table: String) :
   SQLiteOpenHelper(context, name, null, STORAGE_FORMAT, keepsDamagedFile) {
   private val file = context.getDatabasePath(name)
+  private val aside = File("${file.path}.damaging")
+  private val damaged = File("${file.path}.damaged")
+  private val carried = File("${file.path}.carried")
   private var isChecked = false
+
+  init {
+    setWriteAheadLoggingEnabled(true)
+  }
 
   val readable: SQLiteDatabase
     get() = checked().readableDatabase
@@ -47,6 +55,7 @@ private class Database(context: Context, name: String, private val table: String
 
   private fun checked(): Database {
     if (isChecked) return this
+    if (aside.exists()) setAside()
     if (file.exists()) {
       val flags = SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
       SQLiteDatabase.openDatabase(file.path, null, flags, keepsDamagedFile).use { checkFormat(it.version) }
@@ -55,8 +64,50 @@ private class Database(context: Context, name: String, private val table: String
     return this
   }
 
-  override fun onConfigure(db: SQLiteDatabase) {
-    db.enableWriteAheadLogging()
+  fun <T> recovering(startsAgain: Boolean = true, carry: (SQLiteOpenHelper) -> Unit = {}, body: () -> T): T =
+    try {
+      body()
+    } catch (first: SQLiteDatabaseCorruptException) {
+      reset()
+      try {
+        body()
+      } catch (error: SQLiteDatabaseCorruptException) {
+        SQLiteDatabase.deleteDatabase(carried)
+        val next = Database(context, carried.path, table)
+        try {
+          carry(next)
+        } finally {
+          next.close()
+        }
+        if (File("${carried.path}-wal").exists()) throw SQLException("what $file held couldn't be copied")
+        reset()
+        val outcome = if (carried.exists()) "all items were carried over" else "the storage starts empty"
+        aside.mkdirs()
+        setAside()
+        Log.e("Nativium", "$file is damaged, so it was moved to $damaged, and $outcome", error)
+        if (!startsAgain) throw error
+        body()
+      }
+    }
+
+  private fun reset() {
+    close()
+    isChecked = false
+  }
+
+  private fun setAside() {
+    fun move(from: File, to: File) {
+      if (from.exists() && !from.renameTo(to)) throw SQLException("$from is damaged, and couldn't be moved")
+    }
+    val kept = File(aside, file.name)
+    if (!kept.exists()) move(file, kept)
+    if (!file.exists()) {
+      move(File("${file.path}-wal"), File("${kept.path}-wal"))
+      File("${file.path}-shm").delete()
+      move(carried, file)
+    }
+    damaged.deleteRecursively()
+    move(aside, damaged)
   }
 
   override fun onCreate(db: SQLiteDatabase) = db.execSQL("CREATE TABLE $table")
@@ -159,6 +210,7 @@ internal class Storage private constructor(context: Context, name: String) {
   private var pending = Writes()
   private var isQueued = false
   private var isRetrying = false
+  private var live: JSONObject? = null
   var version = 0.0
     private set
 
@@ -177,22 +229,28 @@ internal class Storage private constructor(context: Context, name: String) {
       writer
         .submit<String> {
           drain()
-          val out = JSONObject()
-          val db = database.readable
-          db.rawQuery("SELECT rowid, ${whole("key", KEY)}, ${whole("value", VALUE)} FROM entries", null).use { cursor ->
-            while (cursor.moveToNext()) {
-              val row = "rowid = ${cursor.getLong(0)}"
-              val key = if (cursor.isNull(1)) textOf(db.inPieces(KEY, row, cursor.getLong(2))) else cursor.getString(1)
-              val value = if (cursor.isNull(3)) textOf(db.inPieces(VALUE, row, cursor.getLong(4))) else cursor.getString(3)
-              out.put(key, value)
-            }
-          }
+          val out = database.recovering(carry = ::carry) { items() }
+          live = out
           synchronized(this) { pending.applyTo(out) }.toString()
         }
         .get()
     } catch (error: ExecutionException) {
       throw error.cause ?: error
     }
+
+  private fun items(): JSONObject {
+    val out = JSONObject()
+    val db = database.readable
+    db.rawQuery("SELECT rowid, ${whole("key", KEY)}, ${whole("value", VALUE)} FROM entries", null).use { cursor ->
+      while (cursor.moveToNext()) {
+        val row = "rowid = ${cursor.getLong(0)}"
+        val key = if (cursor.isNull(1)) textOf(db.inPieces(KEY, row, cursor.getLong(2))) else cursor.getString(1)
+        val value = if (cursor.isNull(3)) textOf(db.inPieces(VALUE, row, cursor.getLong(4))) else cursor.getString(3)
+        out.put(key, value)
+      }
+    }
+    return out
+  }
 
   fun set(key: String, value: String?) {
     enqueue(Writes(items = hashMapOf(key to value)))
@@ -206,7 +264,7 @@ internal class Storage private constructor(context: Context, name: String) {
           .submit<Boolean> {
             drain()
             check(synchronized(this) { !pending.isCleared && key !in pending.items }) { "an earlier change to the storage isn't saved yet" }
-            swapStored(key, from, to)
+            database.recovering(carry = ::carry) { swapStored(key, from, to) }.also { if (it) live?.put(key, to) }
           }
           .get()
       } catch (error: ExecutionException) {
@@ -263,7 +321,8 @@ internal class Storage private constructor(context: Context, name: String) {
       }
     if (writes.isEmpty) return
     try {
-      save(writes)
+      database.recovering(carry = ::carry) { save(writes) }
+      live = live?.let(writes::applyTo)
     } catch (error: NewerFormat) {
       Log.e("Nativium", "a change wasn't saved", error)
     } catch (error: SQLException) {
@@ -276,8 +335,17 @@ internal class Storage private constructor(context: Context, name: String) {
     }
   }
 
-  private fun save(writes: Writes) {
-    val db = database.writable
+  private fun carry(next: SQLiteOpenHelper) {
+    val items =
+      try {
+        items()
+      } catch (_: SQLiteDatabaseCorruptException) {
+        live ?: return
+      }
+    save(Writes().apply { for (key in items.keys()) this.items[key] = items.getString(key) }, next.writableDatabase)
+  }
+
+  private fun save(writes: Writes, db: SQLiteDatabase = database.writable) {
     db.transact {
       if (writes.isCleared) db.delete("entries", null, null)
       for ((key, value) in writes.items) {
@@ -338,69 +406,92 @@ internal class DataStore private constructor(context: Context, scope: String) {
   private val database =
     Database(context.applicationContext, name, "entries (key BLOB PRIMARY KEY NOT NULL, value BLOB NOT NULL) WITHOUT ROWID")
   private val executor: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "nativium-data") }
+  private var isOpened = false
+  private var damage: SQLiteDatabaseCorruptException? = null
+
+  private fun <T> using(body: () -> T): T {
+    damage?.let { throw it }
+    if (!isOpened) {
+      database.recovering { DatabaseUtils.longForQuery(database.readable, "SELECT count(*) FROM (SELECT key FROM entries LIMIT 1)", null) }
+      isOpened = true
+    }
+    return try {
+      database.recovering(startsAgain = false, body = body)
+    } catch (error: SQLiteDatabaseCorruptException) {
+      damage = error
+      throw error
+    }
+  }
 
   fun read(range: ByteArray, limit: Int?, isReverse: Boolean, done: (ByteArray?, Exception?) -> Unit) =
     executor.execute {
       try {
-        val parts = split(range)
-        val db = database.readable
-        val out = ByteArrayOutputStream()
-        val order = if (isReverse) "DESC" else "ASC"
-        val bound = if (limit != null) " LIMIT ${limit.coerceAtLeast(0)}" else ""
-        for (start in 0 until parts.size - 1 step 2) {
-          if (start > 0) {
-            append(out, ByteArray(0))
-            append(out, ByteArray(0))
-          }
-          val query =
-            "SELECT key, ${whole("value")} FROM entries " +
-              "WHERE key >= ${hex(parts[start])} AND key < ${hex(parts[start + 1])} ORDER BY key $order$bound"
-          db.rawQuery(query, null).use { cursor ->
-            while (cursor.moveToNext()) {
-              val key = cursor.getBlob(0)
-              val value = if (cursor.isNull(1)) db.inPieces("value", "key = ${hex(key)}", cursor.getLong(2)) else cursor.getBlob(1)
-              append(out, key)
-              append(out, value)
-            }
-          }
-        }
-        done(out.toByteArray(), null)
+        done(using { entries(split(range), limit, isReverse) }, null)
       } catch (error: Exception) {
         done(null, error)
       }
     }
 
+  private fun entries(parts: List<ByteArray>, limit: Int?, isReverse: Boolean): ByteArray {
+    val db = database.readable
+    val out = ByteArrayOutputStream()
+    val order = if (isReverse) "DESC" else "ASC"
+    val bound = if (limit != null) " LIMIT ${limit.coerceAtLeast(0)}" else ""
+    for (start in 0 until parts.size - 1 step 2) {
+      if (start > 0) {
+        append(out, ByteArray(0))
+        append(out, ByteArray(0))
+      }
+      val query =
+        "SELECT key, ${whole("value")} FROM entries " +
+          "WHERE key >= ${hex(parts[start])} AND key < ${hex(parts[start + 1])} ORDER BY key $order$bound"
+      db.rawQuery(query, null).use { cursor ->
+        while (cursor.moveToNext()) {
+          val key = cursor.getBlob(0)
+          val value = if (cursor.isNull(1)) db.inPieces("value", "key = ${hex(key)}", cursor.getLong(2)) else cursor.getBlob(1)
+          append(out, key)
+          append(out, value)
+        }
+      }
+    }
+    return out.toByteArray()
+  }
+
   fun write(ops: ByteArray, isStrict: Boolean, done: (Exception?) -> Unit) =
     executor.execute {
       try {
-        val db = database.writable
-        db.execSQL("PRAGMA synchronous = ${if (isStrict) "FULL" else "NORMAL"}")
-        db.transact {
-          val put = db.compileStatement("INSERT OR REPLACE INTO entries (key, value) VALUES (?, coalesce(?, zeroblob(0)))")
-          val remove = db.compileStatement("DELETE FROM entries WHERE key = ?")
-          val range = db.compileStatement("DELETE FROM entries WHERE key >= ? AND key < ?")
-          val buffer = ByteBuffer.wrap(ops).order(ByteOrder.LITTLE_ENDIAN)
-          while (buffer.hasRemaining()) {
-            val op = buffer.get().toInt()
-            val first = take(buffer)
-            val second = take(buffer)
-            val statement =
-              when (op) {
-                0 -> put
-                1 -> remove
-                else -> range
-              }
-            statement.clearBindings()
-            statement.bindBlob(1, first)
-            if (op != 1) statement.bindBlob(2, second)
-            statement.executeUpdateDelete()
-          }
-        }
+        using { apply(ops, isStrict) }
         done(null)
       } catch (error: Exception) {
         done(error)
       }
     }
+
+  private fun apply(ops: ByteArray, isStrict: Boolean) {
+    val db = database.writable
+    db.execSQL("PRAGMA synchronous = ${if (isStrict) "FULL" else "NORMAL"}")
+    db.transact {
+      val put = db.compileStatement("INSERT OR REPLACE INTO entries (key, value) VALUES (?, coalesce(?, zeroblob(0)))")
+      val remove = db.compileStatement("DELETE FROM entries WHERE key = ?")
+      val range = db.compileStatement("DELETE FROM entries WHERE key >= ? AND key < ?")
+      val buffer = ByteBuffer.wrap(ops).order(ByteOrder.LITTLE_ENDIAN)
+      while (buffer.hasRemaining()) {
+        val op = buffer.get().toInt()
+        val first = take(buffer)
+        val second = take(buffer)
+        val statement =
+          when (op) {
+            0 -> put
+            1 -> remove
+            else -> range
+          }
+        statement.clearBindings()
+        statement.bindBlob(1, first)
+        if (op != 1) statement.bindBlob(2, second)
+        statement.executeUpdateDelete()
+      }
+    }
+  }
 
   fun estimate(): JSONObject {
     var usage = 0L
