@@ -1101,6 +1101,22 @@ const leavesNothing: Step = {
   },
 };
 
+const nests: Step = {
+  name: "a frame inside a frame loads, and is its window's first frame",
+  check: async (target) => {
+    await target.read(
+      `(() => { const outer = document.createElement("iframe"); outer.id = "outer"; outer.srcdoc = "<iframe srcdoc=inner></iframe>"; document.body.append(outer); })(), 1`,
+    );
+    const isNested = await isShowing(
+      target,
+      `(() => { const view = document.querySelector("#outer")?.contentWindow; const inner = view?.document.querySelector("iframe")?.contentWindow; return [view?.length, inner?.document.body?.textContent, inner != null && view[0] === inner, inner?.parent === view].join(); })()`,
+      "1,inner,true,true",
+    );
+    await target.read(`document.querySelector("#outer").remove(), 1`);
+    return isNested;
+  },
+};
+
 const playsAgain: Step = {
   name: "an animation goes on when its element scrolls back into view",
   check: async (target) => {
@@ -2248,6 +2264,7 @@ const APPS: Record<string, App> = {
             },
           ]
         : []),
+      nests,
       acts(
         ["tap", ".dialog-trigger"],
         'document.querySelector("#edit-profile").open === true',

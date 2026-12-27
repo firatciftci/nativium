@@ -53,7 +53,7 @@ import { decode, encode } from "./frame-wire.ts";
 import { treeHooks } from "./lists.ts";
 import { canReach, navigateFromView, navigatingSource } from "./navigation.ts";
 import { canOpenOutside, openFromView, openOutside } from "./popup.ts";
-import { incumbentWindow } from "./realms.ts";
+import { documentRealms, incumbentWindow } from "./realms.ts";
 import { canLeaveApp, isOpaque, sandboxOf, sandboxWithin } from "./sandbox.ts";
 import { selectionHooks } from "./selection.ts";
 import { SANDBOX_FLAGS } from "./token-list.ts";
@@ -845,19 +845,20 @@ function putIndex(global: object, index: number, value: unknown): void {
 }
 
 function syncIndices(owner: SNDocument): void {
-  const global = windowOf(owner);
-  if (typeof global !== "object" || global == null) return;
+  const window = windowOf(owner);
+  if (typeof window !== "object" || window == null) return;
+  const global = documentRealms.get(owner) ?? window;
   ownIndices(global);
   const order = childFrames(owner);
   const previous = indexed.get(global) ?? 0;
   indexed.set(global, order.length);
-  for (const [index, element] of order.entries())
-    putIndex(global, index, frameOf(element).contentWindow);
-  const stale = Array.from(
-    { length: Math.max(previous - order.length, 0) },
-    (_, offset) => order.length + offset,
-  );
-  for (const index of stale) putIndex(global, index, undefined);
+  const views = isOpaque(sandboxOf(owner)) ? [global, window] : [global];
+  for (const view of views) {
+    for (const [index, element] of order.entries())
+      putIndex(view, index, frameOf(element).contentWindow);
+    for (let index = order.length; index < previous; index += 1)
+      putIndex(view, index, undefined);
+  }
 }
 
 function syncAllIndices(): void {
