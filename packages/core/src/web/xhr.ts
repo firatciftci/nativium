@@ -8,7 +8,12 @@ import {
   ProgressEvent,
   withEventHandlers,
 } from "./events.ts";
-import { Request, setInitiator, synchronousFetch } from "./fetch.ts";
+import {
+  payloadSize,
+  Request,
+  setInitiator,
+  synchronousFetch,
+} from "./fetch.ts";
 import { Blob } from "./form-data.ts";
 import { idl, slotted } from "./idl.ts";
 import { HTTP_WHITESPACE, trimmed } from "./trim.ts";
@@ -262,11 +267,9 @@ class Transfer {
     hasBody: boolean,
   ): Promise<void> {
     try {
-      const payload = hasBody ? await request.clone().arrayBuffer() : null;
-      const size = payload?.byteLength ?? 0;
       const response = await exempt(async () => fetch(request));
       if (generation !== this.generation) return;
-      if (hasBody) this.uploaded(size);
+      if (hasBody) this.uploaded(payloadSize(request));
       this.response_ = response;
       this.readyState = HEADERS_RECEIVED;
       this.fire("readystatechange");

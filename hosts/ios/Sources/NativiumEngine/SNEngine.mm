@@ -694,6 +694,7 @@ static void wakePorts(void *context) {
   SnCore *_core;
   id<SNEngineDelegate> _delegate;
   __weak id<SNEngineDelegate> _owner;
+  id<SNRequests> _requests;
   SNProduce _produce;
   nativium::UnitQueue *_units;
   std::unique_ptr<facebook::hermes::HermesRuntime> _runtime;
@@ -1129,10 +1130,12 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
                      baseURL:(NSString *)baseURL
                          url:(NSString *)url
                        files:(NSString *)files
+                    requests:(id<SNRequests>)requests
                     delegate:(id<SNEngineDelegate>)delegate {
   if ((self = [super init])) {
     _core = core;
     _owner = delegate;
+    _requests = requests;
     _delegate = (id<SNEngineDelegate>)[[SNMainDelegate alloc] initWithTarget:delegate page:self];
     sn_core_set_view_measure(core, (__bridge void *)self, measureView);
     SNInstallImageCodec();
@@ -1169,11 +1172,12 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   return !_isClosed;
 }
 
-- (void)close:(dispatch_block_t)finished {
+- (void)close:(dispatch_block_t)stopped finished:(dispatch_block_t)finished {
   _isClosed = true;
   [_link invalidate];
   _link = nil;
   postJs(^{
+    dispatch_async(dispatch_get_main_queue(), stopped);
     bool isWriting = true;
     CFTimeInterval end = CACurrentMediaTime() + LastWritesSeconds;
     while (isWriting && CACurrentMediaTime() < end) {
@@ -1304,13 +1308,22 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     return out;
   });
   method(host, "request", 7, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
-    [engine->_delegate engineRequest:target(rt, args[0])
-                              method:string(rt, args[1])
-                                 url:string(rt, args[2])
-                             headers:headerList(rt, args[3])
-                                body:count >= 5 ? bodyData(rt, args[4]) : nil
-                         credentials:!args[5].isBool() || args[5].getBool()
-                           keepalive:count >= 7 && args[6].isString() ? string(rt, args[6]) : nil];
+    uint32_t request = target(rt, args[0]);
+    NSString *verb = string(rt, args[1]);
+    NSString *url = string(rt, args[2]);
+    NSArray<NSArray<NSString *> *> *headers = headerList(rt, args[3]);
+    NSData *body = count >= 5 ? bodyData(rt, args[4]) : nil;
+    bool hasCredentials = !args[5].isBool() || args[5].getBool();
+    NSString *keepalive = count >= 7 && args[6].isString() ? string(rt, args[6]) : nil;
+    onUi(true, [&] {
+      [engine->_requests engineRequest:request
+                                method:verb
+                                   url:url
+                               headers:headers
+                                  body:body
+                           credentials:hasCredentials
+                             keepalive:keepalive];
+    });
     return jsi::Value::undefined();
   });
   __weak id<SNEngineDelegate> delegate = _delegate;
@@ -1318,7 +1331,8 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     return requestThrough(delegate, request);
   }));
   method(host, "cancelRequest", 1, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
-    [engine->_delegate engineCancelRequest:target(rt, args[0])];
+    uint32_t request = target(rt, args[0]);
+    onUi(true, [&] { [engine->_requests engineCancelRequest:request]; });
     return jsi::Value::undefined();
   });
   method(host, "stats", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {

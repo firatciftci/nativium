@@ -372,6 +372,7 @@ function startImport(url: string, owner: unknown): void {
     return;
   }
   const loading = (async () => {
+    await Promise.resolve();
     try {
       const found = await loadSubresource({
         kind: "style",

@@ -39,20 +39,68 @@ enum LocalRoute: Sendable {
 }
 
 @MainActor
-final class Transport: NSObject, URLSessionDataDelegate {
+final class Connections: NSObject, URLSessionDataDelegate {
+  private var session: URLSession?
+  private var owners: Dictionary<Int, Transport> = [:]
+
+  func task(_ request: URLRequest, for owner: Transport) -> URLSessionDataTask {
+    let session =
+      self.session ?? URLSession(configuration: .default, delegate: self, delegateQueue: OperationQueue.main)
+    self.session = session
+    let task = session.dataTask(with: request)
+    owners[task.taskIdentifier] = owner
+    return task
+  }
+
+  func invalidate() {
+    session?.finishTasksAndInvalidate()
+    session = nil
+  }
+
+  nonisolated func urlSession(
+    _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+    completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void
+  ) {
+    completionHandler(MainActor.assumeIsolated { owners[dataTask.taskIdentifier]?.responded(dataTask, response) ?? .cancel })
+  }
+
+  nonisolated func urlSession(
+    _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
+  ) {
+    completionHandler(nil)
+  }
+
+  nonisolated func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+    MainActor.assumeIsolated { owners[dataTask.taskIdentifier]?.received(dataTask, data) }
+  }
+
+  nonisolated func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+    MainActor.assumeIsolated { owners.removeValue(forKey: task.taskIdentifier)?.completed(task, error) }
+  }
+}
+
+@MainActor
+final class Transport: NSObject, SNRequests {
   nonisolated static let detachedSession = URLSession(
     configuration: .default, delegate: ManualRedirects(), delegateQueue: nil)
   private static let keptFor = DispatchTimeInterval.seconds(30)
   weak var engine: SNEngine?
   var local: (URL, String) -> LocalRoute? = { _, _ in nil }
-  private var session: URLSession?
+  private let connections: Connections
+  private var deadline: DispatchTime?
+  private var isFinished = false
   private var files: Set<UInt32> = []
   private var requests: Dictionary<Int, UInt32> = [:]
   private var tasks: Dictionary<UInt32, URLSessionDataTask> = [:]
-  private var keepalives: Dictionary<Int, (state: String, deadline: DispatchTime?)> = [:]
+  private var keepalives: Dictionary<Int, String> = [:]
   private var hops: Dictionary<UInt32, KeepaliveHop> = [:]
 
-  func start(
+  init(_ connections: Connections) {
+    self.connections = connections
+  }
+
+  func engineRequest(
     _ id: UInt32, method: String, url: String, headers: Array<Array<String>>, body: Data?, credentials: Bool,
     keepalive: String?
   ) {
@@ -74,13 +122,11 @@ final class Transport: NSObject, URLSessionDataDelegate {
     }
     var request = Self.request(target, method: method, headers: headers, credentials: credentials)
     request.httpBody = body
-    let session =
-      self.session ?? URLSession(configuration: .default, delegate: self, delegateQueue: OperationQueue.main)
-    self.session = session
-    let task = session.dataTask(with: request)
+    let task = connections.task(request, for: self)
     requests[task.taskIdentifier] = id
-    keepalives[task.taskIdentifier] = keepalive.map { ($0, nil) }
+    keepalives[task.taskIdentifier] = keepalive
     tasks[id] = task
+    if let deadline { Self.cancel(task, at: deadline) }
     task.resume()
   }
 
@@ -102,10 +148,7 @@ final class Transport: NSObject, URLSessionDataDelegate {
     guard let input, let output else { return nil }
     var request = Self.request(target, method: method, headers: headers, credentials: credentials)
     request.httpBodyStream = input
-    let session =
-      self.session ?? URLSession(configuration: .default, delegate: self, delegateQueue: OperationQueue.main)
-    self.session = session
-    let task = session.dataTask(with: request)
+    let task = connections.task(request, for: self)
     requests[task.taskIdentifier] = id
     tasks[id] = task
     task.resume()
@@ -293,7 +336,7 @@ final class Transport: NSObject, URLSessionDataDelegate {
     engine.completed(id, error: nil)
   }
 
-  func cancel(_ id: UInt32) {
+  func engineCancelRequest(_ id: UInt32) {
     files.remove(id)
     hops[id] = nil
     guard let task = tasks.removeValue(forKey: id) else { return }
@@ -302,35 +345,42 @@ final class Transport: NSObject, URLSessionDataDelegate {
     task.cancel()
   }
 
-  func leave() {
+  private static func cancel(_ task: URLSessionTask, at deadline: DispatchTime) {
+    DispatchQueue.global().asyncAfter(deadline: deadline) { [weak task] in task?.cancel() }
+  }
+
+  func stop() {
     files.removeAll()
-    let deadline = DispatchTime.now() + Self.keptFor
-    for hop in hops.values { hop.send(until: deadline) }
-    hops = [:]
-    for task in tasks.values {
-      if keepalives[task.taskIdentifier] == nil {
-        task.cancel()
-      } else {
-        keepalives[task.taskIdentifier]?.deadline = deadline
-        DispatchQueue.global().asyncAfter(deadline: deadline) { [weak task] in task?.cancel() }
-      }
+    for (id, task) in tasks where keepalives[task.taskIdentifier] == nil {
+      tasks[id] = nil
+      requests[task.taskIdentifier] = nil
+      task.cancel()
     }
-    tasks = [:]
-    requests = [:]
   }
 
-  func invalidate() {
-    leave()
-    session?.finishTasksAndInvalidate()
-    session = nil
+  func leave() {
+    let deadline = DispatchTime.now() + Self.keptFor
+    self.deadline = deadline
+    for task in tasks.values { Self.cancel(task, at: deadline) }
   }
 
-  private func responded(_ task: URLSessionDataTask, _ response: URLResponse) -> URLSession.ResponseDisposition {
+  func finish() {
+    isFinished = true
+    stop()
+    for hop in hops.values { send(hop) }
+    hops = [:]
+  }
+
+  private func send(_ hop: KeepaliveHop) {
+    if let deadline { hop.send(until: deadline) }
+  }
+
+  fileprivate func responded(_ task: URLSessionDataTask, _ response: URLResponse) -> URLSession.ResponseDisposition {
     if Self.isCrossSite(task.originalRequest) { Self.storeCookies(response) }
     let kept = keepalives.removeValue(forKey: task.taskIdentifier)
-    let hop = kept.flatMap { KeepaliveHop.after($0.state, response) }
-    guard let id = requests[task.taskIdentifier] else {
-      if let deadline = kept?.deadline { hop?.send(until: deadline) }
+    let hop = kept.flatMap { KeepaliveHop.after($0, response) }
+    guard !isFinished, let id = requests[task.taskIdentifier] else {
+      if isFinished, let hop { send(hop) }
       return .cancel
     }
     hops[id] = hop
@@ -341,37 +391,15 @@ final class Transport: NSObject, URLSessionDataDelegate {
     return .allow
   }
 
-  private func received(_ task: URLSessionDataTask, _ data: Data) {
+  fileprivate func received(_ task: URLSessionDataTask, _ data: Data) {
     guard let id = requests[task.taskIdentifier] else { return }
     engine?.received(id, data: data)
   }
 
-  private func completed(_ task: URLSessionTask, _ error: (any Error)?) {
+  fileprivate func completed(_ task: URLSessionTask, _ error: (any Error)?) {
     keepalives[task.taskIdentifier] = nil
     guard let id = requests.removeValue(forKey: task.taskIdentifier) else { return }
     tasks[id] = nil
     engine?.completed(id, error: error.map { "Failed to fetch: \($0.localizedDescription)" })
-  }
-
-  nonisolated func urlSession(
-    _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
-    completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void
-  ) {
-    completionHandler(MainActor.assumeIsolated { responded(dataTask, response) })
-  }
-
-  nonisolated func urlSession(
-    _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
-  ) {
-    completionHandler(nil)
-  }
-
-  nonisolated func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-    MainActor.assumeIsolated { received(dataTask, data) }
-  }
-
-  nonisolated func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
-    MainActor.assumeIsolated { completed(task, error) }
   }
 }

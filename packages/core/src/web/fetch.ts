@@ -396,6 +396,10 @@ type RequestInit = {
 
 const NORMALIZED = new Set(["DELETE", "GET", "HEAD", "OPTIONS", "POST", "PUT"]);
 const payloads = new WeakMap<Request, Uint8Array<ArrayBuffer>>();
+
+export function payloadSize(request: Request): number {
+  return payloads.get(request)?.byteLength ?? 0;
+}
 const blobs = new WeakMap<Request, Blob | null>();
 
 function baseURL(): string | undefined {
@@ -1956,7 +1960,7 @@ type Pending = {
 };
 
 export const serviceFetch: {
-  handle: ((request: Request) => Promise<Response | null>) | null;
+  handle: ((request: Request) => Promise<Response | null> | null) | null;
   bypassed: WeakSet<object>;
 } = { handle: null, bypassed: new WeakSet() };
 
@@ -2198,10 +2202,7 @@ export function createFetch(
     const request = new Request(input, init);
     request.signal?.throwIfAborted();
     const isOwnLoad = isConnectExempt();
-    const size =
-      !isOwnLoad && request.keepalive
-        ? (payloads.get(request)?.byteLength ?? 0)
-        : 0;
+    const size = !isOwnLoad && request.keepalive ? payloadSize(request) : 0;
     if (size > 0 && keepalive.inflight + size > KEEPALIVE_QUOTA) throw failed();
     keepalive.inflight += size;
     const current = { id: 0 };

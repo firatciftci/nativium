@@ -90,7 +90,8 @@ final class Answer<Value>: @unchecked Sendable {
   let contentEditor = ContentEditor()
   private let edge = UIScreenEdgePanGestureRecognizer()
   private lazy var swipe = BackSwipe(owner: self) { [unowned self] animated in engine?.back(animated) ?? false }
-  let transport = Transport()
+  private let connections = Connections()
+  private(set) var transport: Transport!
   private var renderer: Renderer!
   private lazy var modules = makeModules()
   private(set) lazy var accessibility = Accessibility(
@@ -165,7 +166,6 @@ final class Answer<Value>: @unchecked Sendable {
     drawText.want = { [weak self] face in self?.want(face) }
     CanvasText.install()
     fonts.local = { [weak self] url in self?.bundled(url) }
-    transport.local = { [weak self] url, method in self?.route(url, method: method) }
     fonts.decode = { [weak self] data in self?.decodeFont(data) ?? Data() }
     fonts.onLoad = { [weak self] in self?.fontsLoaded() }
     fonts.onStatus = { [weak self] face in self?.fontStatus(face) }
@@ -287,26 +287,36 @@ final class Answer<Value>: @unchecked Sendable {
 
   isolated deinit {
     BackgroundSync.pages -= 1
-    closePage()
-    transport.invalidate()
+    let connections = connections
+    closePage { connections.invalidate() }
   }
 
   private func makeModules() -> NativeModules {
     NativeModules(page: NativePage(origin: storageOrigin, windowId: windowId, data: data))
   }
 
-  private func closePage() {
+  private func closePage(_ finished: @escaping () -> Void = {}) {
     let modules = modules
+    let transport: Transport = transport
     modules.leave()
-    engine?.close { modules.close() }
+    transport.leave()
+    engine?.close(
+      stopped: { transport.stop() },
+      finished: {
+        transport.finish()
+        modules.close()
+        finished()
+      })
     engine = nil
   }
 
   private func makeEngine() -> SNEngine {
     IntlFacts.install(files: files)
+    transport = Transport(connections)
+    transport.local = { [weak self] url, method in self?.route(url, method: method) }
     let engine = SNEngine(
       core: core, name: name, baseURL: baseURL?.absoluteString ?? "", url: url?.absoluteString ?? "",
-      files: files?.path ?? "", delegate: self)
+      files: files?.path ?? "", requests: transport, delegate: self)
     engine.produce = { [coreSide] core in coreSide.produce(core) }
     transport.engine = engine
     modules.attach(engine, to: self)
@@ -352,7 +362,6 @@ final class Answer<Value>: @unchecked Sendable {
   public func reset() {
     if let focusedControl { programmatic { _ = focusedControl.resignFirstResponder() } }
     contentEditor.end()
-    transport.leave()
     sweep?.stop()
     sweep = nil
     closePage()
@@ -1142,24 +1151,12 @@ final class Answer<Value>: @unchecked Sendable {
     return layout
   }
 
-  public func engineRequest(
-    _ request: UInt32, method: String, url: String, headers: Array<Array<String>>, body: Data?, credentials: Bool,
-    keepalive: String?
-  ) {
-    transport.start(
-      request, method: method, url: url, headers: headers, body: body, credentials: credentials, keepalive: keepalive)
-  }
-
   nonisolated public func engineRequestSync(
     _ method: String, url: String, headers: Array<Array<String>>, body: Data?, timeout: Double, credentials: Bool
   ) -> Array<Any> {
     Transport.requestSync(
       method, url: url, headers: headers, body: body, timeout: timeout, credentials: credentials,
       local: URL(string: url).flatMap { route($0, method: method) })
-  }
-
-  public func engineCancelRequest(_ request: UInt32) {
-    transport.cancel(request)
   }
 
   func editorBlurred() {

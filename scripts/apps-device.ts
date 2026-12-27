@@ -784,6 +784,79 @@ async function hasOwnSnaps(target: Target): Promise<boolean> {
   return isPassing;
 }
 
+async function hasSentWhileLeaving(target: Target): Promise<boolean> {
+  const calls: Array<[string, number]> = [];
+  const note = (call: string): void => {
+    calls.push([call, performance.now()]);
+  };
+  const timeOf = (name: string): number =>
+    calls.find(([call]) => call === name)?.[1] ?? NaN;
+  const server = createServer((request, response) => {
+    const { url = "/" } = request;
+    note(url);
+    if (url.startsWith("/held/")) {
+      response.on("close", () => {
+        note(`closed ${url}`);
+      });
+      return;
+    }
+    const next = /^\/hop(\/.*)$/u.exec(url)?.[1];
+    response.writeHead(next == null ? 204 : 307, {
+      "access-control-allow-origin": request.headers.origin ?? "*",
+      ...(next != null && { location: next }),
+    });
+    response.end();
+  });
+  const port = await listen(server, "127.0.0.1");
+  forward(`tcp:${port}`, `tcp:${port}`);
+  const url = `http://127.0.0.1:${port}`;
+  const busy =
+    "{ const end = performance.now() + 1500; while (performance.now() < end); }";
+  const post = (to: string, init = ""): string =>
+    `void fetch("${url}${to}", { method: "POST", body: "left", ${init} }).catch(() => {});`;
+  const hasFollowed = async (to: string): Promise<boolean> =>
+    isShowing(
+      target,
+      '(globalThis.hasAsked === true ? "same page" : "next page") + ", " + location.search',
+      `next page, ?to=${to}`,
+    );
+  try {
+    await target.read(
+      `{ globalThis.hasAsked = true; const rules = document.createElement("script"); rules.type = "speculationrules"; rules.textContent = '{"prerender":[{"urls":["/?to=ready"]}]}'; document.head.append(rules); } 1`,
+    );
+    await delay(5000);
+    await target.read(
+      `${post("/held/early")} setTimeout(() => { location.href = "/?to=ready"; ${busy} navigator.sendBeacon("${url}/beacon", "left"); ${post("/plain")} ${post("/held/plain")} { const xhr = new XMLHttpRequest(); xhr.open("POST", "${url}/xhr"); xhr.send("left"); } ${post("/held/kept", "keepalive: true")} ${post("/hop/moved", "keepalive: true")} ${busy} }, 500), 1`,
+    );
+    const hasActivated = await hasFollowed("ready");
+    await target.read(
+      `{ globalThis.hasAsked = true; const Native = URL; let isLeaving = false; globalThis.URL = class extends Native { constructor(...args) { super(...args); if (isLeaving || !String(args[0]).endsWith("/last") || args[1] == null) return; isLeaving = true; location.href = "/?to=left"; ${busy} } }; ${post("/hop/last", "keepalive: true")} } 1`,
+    );
+    const hasLeft = await hasFollowed("left");
+    await delay(3000);
+    const got = calls
+      .map(([call]) => call)
+      .toSorted((a, b) => a.localeCompare(b))
+      .join(" ");
+    const wanted =
+      "/beacon /held/early /held/kept /held/plain /hop/last /hop/moved /last /moved /plain /xhr closed /held/early closed /held/plain";
+    if (got !== wanted) say(`  wanted ${wanted}, got ${got}`);
+    const sentEarly = (["early", "plain"] as const).map(
+      (name) => timeOf(`closed /held/${name}`) - timeOf("/held/plain"),
+    );
+    const isInTask = sentEarly.every((time) => time > 1000);
+    if (!isInTask)
+      say(
+        `  wanted the last task's request over a second before the page's requests were canceled, got ${sentEarly.map((time) => time.toFixed(0)).join(" and ")} ms`,
+      );
+    return hasActivated && hasLeft && got === wanted && isInTask;
+  } finally {
+    forward("--remove", `tcp:${port}`);
+    server.closeAllConnections();
+    server.close();
+  }
+}
+
 function deviceShell(...args: Array<string>): string {
   return run(adb, ["-s", serial ?? "", "shell", ...args]);
 }
@@ -2154,6 +2227,10 @@ const APPS: Record<string, App> = {
             {
               name: "a scroller doesn't snap to the positions of the page before it",
               check: hasOwnSnaps,
+            },
+            {
+              name: "a page that is being replaced still sends its requests during its last task, each once",
+              check: hasSentWhileLeaving,
             },
           ]
         : []),

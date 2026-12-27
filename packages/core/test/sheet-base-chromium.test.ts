@@ -6,6 +6,7 @@ import { launch } from "@nativium/core/headless";
 import Counter from "./fixtures/Counter.ts";
 
 const origins: Array<string> = [];
+const asked: Array<string> = [];
 
 const SHEETS: Record<string, string> = {
   "/deep/a/style.css": `@import "../b/inner.css";
@@ -34,6 +35,7 @@ const servers = Array.from({ length: 2 }, () =>
       request.url ?? "/",
       "http://localhost",
     );
+    asked.push(pathname);
     response.setHeader("access-control-allow-origin", "*");
     if (pathname === "/redirect") {
       response.writeHead(302, { location: searchParams.get("to") ?? "" });
@@ -152,9 +154,13 @@ it("resolves the addresses in a sheet that loads while the app runs against the 
   await page.goto(`${own}/page/start.html`);
   const expected = await page.evaluate(probe, other);
   await browser.close();
+  asked.length = 0;
   const app = launch(Counter, { url: `${own}/page/start.html` });
   try {
     const found = await probe(other);
+    expect(
+      asked.filter((path) => Object.hasOwn(SHEETS, path)).toSorted(),
+    ).toEqual(Object.keys(SHEETS).toSorted());
     expect(found).toEqual(expected);
     expect(found.images).toMatchObject({
       linked: `url("${own}/deep/a/pic.png")`,

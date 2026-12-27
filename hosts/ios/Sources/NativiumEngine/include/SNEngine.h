@@ -59,6 +59,20 @@ FOUNDATION_EXPORT void SNWatchHealth(NSString *directory);
 @class SNFieldText;
 
 NS_SWIFT_UI_ACTOR
+@protocol SNRequests <NSObject>
+
+- (void)engineRequest:(uint32_t)request
+               method:(NSString *)method
+                  url:(NSString *)url
+              headers:(NSArray<NSArray<NSString *> *> *)headers
+                 body:(nullable NSData *)body
+          credentials:(BOOL)credentials
+            keepalive:(nullable NSString *)keepalive NS_SWIFT_NAME(engineRequest(_:method:url:headers:body:credentials:keepalive:));
+- (void)engineCancelRequest:(uint32_t)request;
+
+@end
+
+NS_SWIFT_UI_ACTOR
 @protocol SNEngineDelegate <NSObject>
 
 - (void)engineApply:(struct SnCommit *)commit from:(SNEngine *)page NS_SWIFT_NAME(engineApply(_:from:));
@@ -107,14 +121,6 @@ NS_SWIFT_UI_ACTOR
 - (id)engineStorageSwap:(NSString *)key from:(nullable NSString *)from to:(nullable NSString *)to scope:(NSInteger)scope NS_SWIFT_NAME(engineStorageSwap(_:from:to:scope:));
 - (void)engineStorageClear:(NSInteger)scope NS_SWIFT_NAME(engineStorageClear(_:));
 - (double)engineStorageVersion:(NSInteger)scope NS_SWIFT_NAME(engineStorageVersion(_:));
-- (void)engineRequest:(uint32_t)request
-               method:(NSString *)method
-                  url:(NSString *)url
-              headers:(NSArray<NSArray<NSString *> *> *)headers
-                 body:(nullable NSData *)body
-          credentials:(BOOL)credentials
-            keepalive:(nullable NSString *)keepalive NS_SWIFT_NAME(engineRequest(_:method:url:headers:body:credentials:keepalive:));
-- (void)engineCancelRequest:(uint32_t)request;
 - (NSArray *)engineRequestSync:(NSString *)method
                            url:(NSString *)url
                        headers:(NSArray<NSArray<NSString *> *> *)headers
@@ -153,13 +159,14 @@ NS_SWIFT_UI_ACTOR
                      baseURL:(NSString *)baseURL
                          url:(NSString *)url
                        files:(NSString *)files
+                    requests:(id<SNRequests>)requests
                     delegate:(id<SNEngineDelegate>)delegate NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
 
 @property(class, nonatomic, readonly) NSThread *javaScriptThread;
 
 - (void)evaluate:(NSData *)script sourceURL:(NSString *)sourceURL completion:(void (^)(BOOL))completion;
-- (void)close:(dispatch_block_t)finished NS_SWIFT_NAME(close(finished:));
+- (void)close:(dispatch_block_t)stopped finished:(dispatch_block_t)finished NS_SWIFT_NAME(close(stopped:finished:));
 - (void)dispatch:(uint32_t)target type:(NSString *)type x:(double)x y:(double)y NS_SWIFT_NAME(dispatch(_:type:x:y:));
 @property(nonatomic, copy, nullable) SNProduce produce;
 - (void)render;

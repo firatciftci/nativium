@@ -1123,10 +1123,11 @@ function referrerOf(request: Request): string {
     : location.href.replace(/#.*$/u, "");
 }
 
-async function handleFetch(request: Request): Promise<Response | null> {
-  const version = clientState.controller;
-  if (version == null || !(await isStarted(version)) || !version.hasFetch)
-    return null;
+async function handleFetch(
+  version: Version,
+  request: Request,
+): Promise<Response | null> {
+  if (!(await isStarted(version)) || !version.hasFetch) return null;
   const worker = version.worker;
   if (worker == null) return null;
   const body =
@@ -1223,9 +1224,10 @@ function reset(): void {
 export function installServiceWorkers(): Record<string, unknown> {
   if (nativeHost()?.workerStart == null) return {};
   reset();
-  serviceFetch.handle = async (request) => {
+  serviceFetch.handle = (request): Promise<Response | null> | null => {
     container();
-    return handleFetch(request);
+    const version = clientState.controller;
+    return version == null ? null : handleFetch(version, request);
   };
   listenToNotifications((record, response) => {
     const version = activeVersion(record.scope);
