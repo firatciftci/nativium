@@ -23,43 +23,56 @@ public struct SharedCache: Sendable {
     return names.filter { $0.hasSuffix(".sqlite") }.map { SharedCache(path: folder.appending(path: $0).path) }
   }
 
-  private func open() -> OpaquePointer? {
-    do {
-      _ = try StorageFormat.checked(path)
-    } catch {
-      log.error("reading \(path, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
-      return nil
+  private func rows(_ query: String, _ values: [String?], each: (OpaquePointer?) -> Void) throws {
+    _ = try StorageFormat.checked(path)
+    var database: OpaquePointer?
+    defer { sqlite3_close(database) }
+    var code = sqlite3_open_v2(path, &database, SQLITE_OPEN_READWRITE, nil)
+    guard code == SQLITE_OK else { throw StorageFailure(database, code) }
+    sqlite3_busy_timeout(database, 2000)
+    var statement: OpaquePointer?
+    defer { sqlite3_finalize(statement) }
+    code = sqlite3_prepare_v2(database, query, -1, &statement, nil)
+    guard code == SQLITE_OK else { throw StorageFailure(database, code) }
+    for (index, value) in values.enumerated() {
+      if let value { sqlite3_bind_text(statement, Int32(index + 1), value, -1, transient) }
     }
-    var handle: OpaquePointer?
-    guard sqlite3_open_v2(path, &handle, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK else {
-      sqlite3_close(handle)
-      return nil
+    code = sqlite3_step(statement)
+    while code == SQLITE_ROW {
+      each(statement)
+      code = sqlite3_step(statement)
     }
-    sqlite3_busy_timeout(handle, 2000)
-    return handle
+    guard code == SQLITE_DONE else { throw StorageFailure(database, code) }
+  }
+
+  func read(_ key: String) throws -> String? {
+    var value: String?
+    try rows("SELECT value FROM items WHERE key = ?", [key]) { row in
+      value = sqlite3_column_text(row, 0).map { String(cString: $0) }
+    }
+    return value
   }
 
   func value(_ key: String) -> String? {
-    guard let database = open() else { return nil }
-    defer { sqlite3_close(database) }
-    var statement: OpaquePointer?
-    guard sqlite3_prepare_v2(database, "SELECT value FROM items WHERE key = ?", -1, &statement, nil) == SQLITE_OK else { return nil }
-    defer { sqlite3_finalize(statement) }
-    sqlite3_bind_text(statement, 1, key, -1, transient)
-    guard sqlite3_step(statement) == SQLITE_ROW, let text = sqlite3_column_text(statement, 0) else { return nil }
-    return String(cString: text)
+    do {
+      return try read(key)
+    } catch {
+      report("reading \(key)", error)
+      return nil
+    }
   }
 
   func set(_ key: String, value: String?) {
-    guard let database = open() else { return }
-    defer { sqlite3_close(database) }
-    var statement: OpaquePointer?
     let query = value == nil ? "DELETE FROM items WHERE key = ?" : "INSERT OR REPLACE INTO items (key, value) VALUES (?, ?)"
-    guard sqlite3_prepare_v2(database, query, -1, &statement, nil) == SQLITE_OK else { return }
-    defer { sqlite3_finalize(statement) }
-    sqlite3_bind_text(statement, 1, key, -1, transient)
-    if let value { sqlite3_bind_text(statement, 2, value, -1, transient) }
-    sqlite3_step(statement)
+    do {
+      try rows(query, value == nil ? [key] : [key, value]) { _ in }
+    } catch {
+      report("saving \(key)", error)
+    }
+  }
+
+  func report(_ action: String, _ error: any Error) {
+    log.error("\(action, privacy: .public) in \(path, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
   }
 
   public static func swapQuery(from: String?, to: String?) -> String {
@@ -70,21 +83,13 @@ public struct SharedCache: Sendable {
   }
 
   func swap(_ key: String, from: String?, to: String?) -> Bool? {
-    guard let database = open() else { return nil }
-    defer { sqlite3_close(database) }
-    var statement: OpaquePointer?
-    guard sqlite3_prepare_v2(database, Self.swapQuery(from: from, to: to), -1, &statement, nil) == SQLITE_OK else { return nil }
-    defer { sqlite3_finalize(statement) }
-    for (index, value) in [key, from, to].enumerated() {
-      if let value { sqlite3_bind_text(statement, Int32(index + 1), value, -1, transient) }
-    }
     var isSwapped = false
-    while true {
-      switch sqlite3_step(statement) {
-      case SQLITE_ROW: isSwapped = true
-      case SQLITE_DONE: return isSwapped
-      default: return nil
-      }
+    do {
+      try rows(Self.swapQuery(from: from, to: to), [key, from, to]) { _ in isSwapped = true }
+      return isSwapped
+    } catch {
+      report("saving \(key)", error)
+      return nil
     }
   }
 }
@@ -161,6 +166,7 @@ final class ServiceBridge: NSObject, SNServiceWorkerHost, @unchecked Sendable {
   private let body: (@Sendable (String, Int) -> Data?)?
   private var first: UNNotificationContent?
   private var finished: ((UNNotificationContent?) -> Void)?
+  private var unread = Set<String>()
 
   init(
     cache: SharedCache, baseURL: String, files: String, original: UNNotificationContent? = nil, body: (@Sendable (String, Int) -> Data?)? = nil,
@@ -228,10 +234,21 @@ final class ServiceBridge: NSObject, SNServiceWorkerHost, @unchecked Sendable {
   }
 
   func serviceLoad(_ key: String) -> String? {
-    cache.value(key)
+    do {
+      let value = try cache.read(key)
+      unread.remove(key)
+      return value
+    } catch {
+      unread.insert(key)
+      cache.report("reading \(key)", error)
+      return nil
+    }
   }
 
   func serviceSave(_ key: String, value: String?) {
+    guard !unread.contains(key) else {
+      return log.error("\(key, privacy: .public) isn't saved, because its stored value couldn't be read")
+    }
     cache.set(key, value: value)
   }
 
@@ -312,9 +329,14 @@ public final class SyncWakes: @unchecked Sendable {
 
   public init() {}
 
-  public static func soonest() -> Date? {
-    let times = SharedCache.all().flatMap { entries($0.value(key)) }.map { $0["next"] as? Double ?? 0 }
-    return times.min().map { Date(timeIntervalSince1970: $0 / 1000) }
+  public static func soonest() throws -> Date? {
+    let stored = SharedCache.all().map { cache in Result { try cache.read(key) } }
+    let times = stored.flatMap { entries(try? $0.get()) }.map { $0["next"] as? Double ?? 0 }
+    guard let time = times.min() else {
+      for text in stored { _ = try text.get() }
+      return nil
+    }
+    return Date(timeIntervalSince1970: time / 1000)
   }
 
   private static func entries(_ text: String?) -> [[String: Any]] {

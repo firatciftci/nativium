@@ -1,12 +1,16 @@
 import BackgroundTasks
 import NativiumServiceExtension
+import OSLog
 import UIKit
+
+private let log = Logger(subsystem: "dev.nativium", category: "sync")
 
 @MainActor
 enum BackgroundSync {
   static var pages = 0
   private static var isRegistered = false
   private static let grace: TimeInterval = 25
+  private static let nextTry: TimeInterval = 15 * 60
 
   static func register() {
     let permitted = Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String] ?? []
@@ -18,7 +22,16 @@ enum BackgroundSync {
 
   static func schedule() {
     guard isRegistered else { return }
-    guard let soonest = SyncWakes.soonest() else {
+    let soonest: Date?
+    do {
+      soonest = try SyncWakes.soonest()
+    } catch let error as StorageFailure where error.reason == .newer {
+      return
+    } catch {
+      log.error("reading the next sync failed, and is tried again: \(error.localizedDescription, privacy: .public)")
+      soonest = Date(timeIntervalSinceNow: nextTry)
+    }
+    guard let soonest else {
       return BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: SyncWakes.identifier)
     }
     let request = BGAppRefreshTaskRequest(identifier: SyncWakes.identifier)

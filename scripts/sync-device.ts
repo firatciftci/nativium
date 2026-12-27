@@ -111,6 +111,7 @@ const WORKER = `async function run(tag) {
 
 addEventListener("sync", (event) => event.waitUntil(run(event.tag)));
 addEventListener("periodicsync", (event) => event.waitUntil(run(event.tag)));
+addEventListener("push", (event) => event.waitUntil(run("push")));
 `;
 
 served.script = WORKER;
@@ -245,6 +246,71 @@ async function wakeWithoutThePage(pid: number): Promise<void> {
   await happens("page opened", 2);
 }
 
+const BUDGET = JSON.stringify({
+  awarded: Date.now(),
+  chunks: [{ amount: 100, expires: Date.now() + 1e9 }],
+});
+
+const FAULTS = {
+  read: `ALTER TABLE items RENAME TO stored;
+CREATE VIEW items AS SELECT key, CASE key WHEN 'nativium:push-budget' THEN json('{') ELSE value END AS value FROM stored;
+CREATE TRIGGER planted INSTEAD OF INSERT ON items BEGIN INSERT OR REPLACE INTO stored VALUES (NEW.key, NEW.value); END;`,
+  write: `CREATE TRIGGER planted BEFORE INSERT ON items WHEN NEW.key = 'nativium:push-budget' BEGIN SELECT RAISE(ABORT, 'planted'); END;`,
+};
+
+async function budgetAfterPush(fault?: keyof typeof FAULTS): Promise<string> {
+  const container = (name: string): string =>
+    simctl(["get_app_container", udid, ID, name]).trim();
+  const folder = path.join(
+    container("groups").split("\t", 2).at(1) ?? container("data"),
+    "Library/Nativium",
+    ID,
+    "Engine",
+  );
+  const name = readdirSync(folder).find((file) => file.endsWith(".sqlite"));
+  if (name == null) throw new Error(`no records in ${folder}`);
+  const sql = (input: string): string =>
+    execFileSync("sqlite3", ["-bail", path.join(folder, name)], {
+      input: `.timeout 5000\n${input}\n`,
+      encoding: "utf8",
+    }).trim();
+  const [worker] = JSON.parse(
+    sql("SELECT value FROM items WHERE key = 'nativium:service-workers';"),
+  ) as Array<{ scope: string }>;
+  const subscriptions = JSON.stringify([
+    { id: "planted", scope: worker?.scope },
+  ]);
+  sql(`INSERT OR REPLACE INTO items VALUES ('nativium:push', '${subscriptions}'), ('nativium:push-budget', '${BUDGET}');
+DELETE FROM items WHERE key = 'nativium:extension-peak-footprint';
+${fault == null ? "" : FAULTS[fault]}`);
+  const pushes = events.filter((event) => event === "push by the wake").length;
+  const push = JSON.stringify({ nativium: { subscription: "planted" } });
+  launch(
+    "-nativiumServer",
+    url,
+    "-nativiumServicePush",
+    Buffer.from(push).toString("base64"),
+  );
+  await happens("push by the wake", pushes + 1);
+  const isHandled = await isEventually(
+    () =>
+      sql(
+        "SELECT value FROM items WHERE key = 'nativium:extension-peak-footprint';",
+      ) !== "",
+    30_000,
+  );
+  if (!isHandled) throw new Error("the push was never handled");
+  simctl(["terminate", udid, ID]);
+  const table = fault === "read" ? "stored" : "items";
+  const budget = sql(
+    `SELECT value FROM ${table} WHERE key = 'nativium:push-budget';`,
+  );
+  if (fault != null) sql("DROP TRIGGER planted;");
+  if (fault === "read")
+    sql("DROP VIEW items; ALTER TABLE stored RENAME TO items;");
+  return budget === BUDGET ? "kept" : "changed";
+}
+
 const FIRST = "send by the page, send by the wake";
 
 try {
@@ -314,6 +380,19 @@ try {
       "a sync whose worker can't load starts it once in a minute, which asks for its script twice",
       `${served.count} requests`,
       "2 requests",
+    );
+  } else {
+    simctl(["terminate", udid, ID]);
+    check("a silent push spends budget", await budgetAfterPush(), "changed");
+    check(
+      "a push that can't read the budget doesn't save over it",
+      await budgetAfterPush("read"),
+      "kept",
+    );
+    check(
+      "a push that can't save the budget keeps the one before",
+      await budgetAfterPush("write"),
+      "kept",
     );
   }
 } finally {
