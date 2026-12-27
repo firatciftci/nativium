@@ -4,6 +4,27 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-27: Which caches an app's native build uses
+
+- The generated Android project turns on Gradle's build cache, for the CLI and Android Studio alike. A clean build of the starter went from 40 to 52 s down to 22 to 23 s, and Gradle's part of it from 31 to 41 s down to 13 to 14 s. A second new app gains little (53 s before, 46 to 51 s after), because R8 has to run on its own code and takes 18 s of it. A build with no change or one edit gains nothing.
+- The cache can't serve an old result for the changes that matter. Each was tried once, on an app with native modules, from a folder without build output. A changed native module ran its own Kotlin compile and R8 again. Another NDK ran the native symbol step again. Another JDK ran every Kotlin compile again, and R8's result was reused because the classes came out the same. A changed Nativium library ran every Kotlin compile, the app's resources, and R8 again.
+- It lives in Gradle's own folder (`~/.gradle/caches/build-cache-1`), where Gradle removes entries that nothing has used for 7 days. It does so with `--no-daemon` too: in a test, a build removed an entry last used 8 days before and kept those from 6 days before. The starter adds 49 MB.
+- Gradle's configuration cache stays off. It saved nothing with `--no-daemon`, even when it was reused, and each edit discards it, because the project lists the app's assets while it configures.
+- Builds keep `--no-daemon`. A warm daemon takes a build with no change from about 15 s to 9 s, but it holds its memory between builds.
+- The iOS project doesn't set Xcode's compilation cache or explicit modules for a build started from Xcode. They saved about 6 s, once per computer. The CLI still passes the compilation cache on its own command line.
+- Projects don't share a folder of Swift package clones. SwiftPM's own cache already covers a new app: 1.1 to 1.3 s to resolve, against 0.9 s with a shared folder. A shared folder is also unsafe. With two apps that pin different versions of one package, building at once, both resolved without an error and reported their own version, but the folder held only the version written last, so the other app could compile the wrong one.
+- Seconds beside a blank Expo app (58.1.5), on this Mac. Other work ran at the same time, so the load average was 5 to 15, and highest for Expo on Android. Expo's first iOS build also needs 18 to 23 s for its pods, which isn't in the table.
+
+| Release build   | Nativium, iOS | Expo, iOS | Nativium, Android | Expo, Android |
+| --------------- | ------------- | --------- | ----------------- | ------------- |
+| First           | 16            | 38        | 55                | 114           |
+| No change       | 8 to 10       | 5         | 15 to 16          | 9             |
+| One edit        | 8 to 11       | 4         | 16 to 18          | 10            |
+| Clean           | 10 to 12      | 20        | 22 to 23          | 98            |
+| Another new app | 12 to 15      | 33        | 46 to 51          | 114           |
+
+- Prior art checked: Gradle's docs for the build cache, its cleanup, and the configuration cache, and React Native's and Expo's templates, which leave the build cache off.
+
 ### 2026-12-26: An app keeps the versions of its Swift packages, and its Android project has its own Gradle wrapper
 
 - The iOS project is generated on every build, so Xcode's own `Package.resolved` never outlived it, and an app whose native module names a package with `from` could get another version on every computer. `nativium` now keeps the file at the app's root, in Xcode's format, and copies it into the project before it resolves. It exists only for an app with a remote Swift package.

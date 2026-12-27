@@ -820,13 +820,16 @@ function generate(
     installHermes(android.checkout);
     writeHostSpecs(android.checkout);
   }
-  const properties = readFileSync(
+  const hostProperties = readFileSync(
     path.join(android.directory, "gradle.properties"),
     "utf8",
-  )
-    .split(/\r?\n/)
-    .filter((line) => !line.startsWith("hermesVersion="))
-    .join("\n");
+  );
+  const properties = [
+    "org.gradle.caching=true",
+    ...hostProperties
+      .split(/\r?\n/)
+      .filter((line) => !line.startsWith("hermesVersion=")),
+  ].join("\n");
   const { packages } = shell.linked;
   const modules = modulesOf(shell);
   if (existsSync(project)) removeStale(project, modules);
